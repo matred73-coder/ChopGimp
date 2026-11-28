@@ -11,8 +11,8 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
 ---
  app/actions/layers-actions.c                 | 1149 +++++-
  app/actions/select-actions.c                 |   10 +-
- app/core/gimpimage-undo.c                    |   64 +
- app/core/gimpimage-undo.h                    |   10 +
+ app/core/gimpimage-undo.c                    |  103 +
+ app/core/gimpimage-undo.h                    |   11 +
  app/dialogs/chopgimp-distort-dialog.c        |  307 ++
  app/dialogs/chopgimp-distort-dialog.h        |   25 +
  app/dialogs/chopgimp-material-dialogs.c      |  683 ++++
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 18585 insertions(+), 11 deletions(-)
+ 48 files changed, 18625 insertions(+), 11 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -1354,10 +1354,56 @@ index c74c9a8..d4a236e 100644
  
    SET_SENSITIVE ("select-cut-float",  g_list_length (drawables) == 1 && sel                 &&
 diff --git a/app/core/gimpimage-undo.c b/app/core/gimpimage-undo.c
-index 6869240..0131eca 100644
+index 6869240..901d980 100644
 --- a/app/core/gimpimage-undo.c
 +++ b/app/core/gimpimage-undo.c
-@@ -270,6 +270,66 @@ gimp_image_get_undo_group_count (GimpImage *image)
+@@ -131,6 +131,45 @@ gimp_image_undo (GimpImage *image)
+   return TRUE;
+ }
+ 
++/*  ChopGimp 4.2.11: forget the last step when it did nothing (a click of
++ *  the Move tool without a drag): undone, then dropped from the redo list,
++ *  without making the image « dirty forever » like gimp_image_undo_free_redo()
++ *  (it would, the image being clean again after the undo)
++ */
++gboolean
++chopgimp_image_undo_drop_last (GimpImage *image)
++{
++  GimpImagePrivate *private;
++  GimpContainer    *container;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), FALSE);
++
++  private = GIMP_IMAGE_GET_PRIVATE (image);
++
++  if (private->pushing_undo_group != GIMP_UNDO_GROUP_NONE ||
++      ! gimp_image_undo_is_enabled (image)                ||
++      ! gimp_undo_stack_peek (private->undo_stack))
++    return FALSE;
++
++  gimp_image_undo_pop_stack (image,
++                             private->undo_stack,
++                             private->redo_stack,
++                             GIMP_UNDO_MODE_UNDO);
++
++  container = private->redo_stack->undos;
++
++  while (gimp_container_get_n_children (container) > 0)
++    {
++      GimpUndo *freed = gimp_undo_stack_free_bottom (private->redo_stack,
++                                                     GIMP_UNDO_MODE_REDO);
++
++      gimp_image_undo_event (image, GIMP_UNDO_EVENT_REDO_EXPIRED, freed);
++      g_object_unref (freed);
++    }
++
++  return TRUE;
++}
++
+ gboolean
+ gimp_image_redo (GimpImage *image)
+ {
+@@ -270,6 +309,66 @@ gimp_image_get_undo_group_count (GimpImage *image)
    return GIMP_IMAGE_GET_PRIVATE (image)->group_count;
  }
  
@@ -1424,7 +1470,7 @@ index 6869240..0131eca 100644
  gboolean
  gimp_image_undo_group_start (GimpImage    *image,
                               GimpUndoType  undo_type,
-@@ -285,6 +345,8 @@ gimp_image_undo_group_start (GimpImage    *image,
+@@ -285,6 +384,8 @@ gimp_image_undo_group_start (GimpImage    *image,
  
    private = GIMP_IMAGE_GET_PRIVATE (image);
  
@@ -1433,7 +1479,7 @@ index 6869240..0131eca 100644
    if (! name)
      name = gimp_undo_type_to_name (undo_type);
  
-@@ -372,6 +434,8 @@ gimp_image_undo_push (GimpImage     *image,
+@@ -372,6 +473,8 @@ gimp_image_undo_push (GimpImage     *image,
  
    private = GIMP_IMAGE_GET_PRIVATE (image);
  
@@ -1443,10 +1489,18 @@ index 6869240..0131eca 100644
     * image dirty, even if we can't actually push the undo.
     */
 diff --git a/app/core/gimpimage-undo.h b/app/core/gimpimage-undo.h
-index 66bff2a..126a974 100644
+index 66bff2a..b4f2cc9 100644
 --- a/app/core/gimpimage-undo.h
 +++ b/app/core/gimpimage-undo.h
-@@ -36,6 +36,16 @@ GimpUndoStack * gimp_image_get_redo_stack       (GimpImage     *image);
+@@ -25,6 +25,7 @@ gboolean        gimp_image_undo_freeze          (GimpImage     *image);
+ gboolean        gimp_image_undo_thaw            (GimpImage     *image);
+ 
+ gboolean        gimp_image_undo                 (GimpImage     *image);
++gboolean        chopgimp_image_undo_drop_last   (GimpImage     *image);
+ gboolean        gimp_image_redo                 (GimpImage     *image);
+ 
+ gboolean        gimp_image_strong_undo          (GimpImage     *image);
+@@ -36,6 +37,16 @@ GimpUndoStack * gimp_image_get_redo_stack       (GimpImage     *image);
  void            gimp_image_undo_free            (GimpImage     *image);
  
  gint            gimp_image_get_undo_group_count (GimpImage     *image);

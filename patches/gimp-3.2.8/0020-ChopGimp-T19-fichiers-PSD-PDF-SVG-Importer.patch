@@ -5,6 +5,11 @@ Subject: [PATCH 20/23] ChopGimp T19: fichiers : PSD, PDF, SVG, Importer
 
 Anciens patchs : 0079, 0080, 0081, 0163, 0172.
 ---
+ app/widgets/gimpfiledialog.c        |  453 +++-
+ app/widgets/gimpfiledialog.h        |    8 +
+ app/widgets/gimpfileprocview.c      |  201 ++
+ app/widgets/gimpfileprocview.h      |    6 +
+ app/widgets/gimpsavedialog.c        |    9 +
  plug-ins/common/file-pdf-chopgimp.h | 2014 ++++++++++++++++
  plug-ins/common/file-pdf-export.c   |  190 +-
  plug-ins/file-psd/meson.build       |    1 +
@@ -12,11 +17,796 @@ Anciens patchs : 0079, 0080, 0081, 0163, 0172.
  plug-ins/file-psd/psd-chopgimp.h    |   38 +
  plug-ins/file-psd/psd-export.c      |   53 +-
  plug-ins/file-psd/psd.c             |   89 +-
- 7 files changed, 5710 insertions(+), 23 deletions(-)
+ 12 files changed, 6380 insertions(+), 30 deletions(-)
  create mode 100644 plug-ins/common/file-pdf-chopgimp.h
  create mode 100644 plug-ins/file-psd/psd-chopgimp.c
  create mode 100644 plug-ins/file-psd/psd-chopgimp.h
 
+diff --git a/app/widgets/gimpfiledialog.c b/app/widgets/gimpfiledialog.c
+index 92864f2..c95ff0f 100644
+--- a/app/widgets/gimpfiledialog.c
++++ b/app/widgets/gimpfiledialog.c
+@@ -124,6 +124,9 @@ static void     gimp_file_dialog_update_preview          (GtkFileChooser      *c
+ static void     gimp_file_dialog_proc_changed            (GimpFileProcView    *view,
+                                                           GimpFileDialog      *dialog);
+ 
++static gboolean chopgimp_file_dialog_use_side            (GimpFileDialog      *dialog);
++static void     chopgimp_file_dialog_build_side          (GimpFileDialog      *dialog);
++static void     chopgimp_file_dialog_sync_chips          (GimpFileDialog      *dialog);
+ static void     gimp_file_dialog_help_func               (const gchar         *help_id,
+                                                           gpointer             help_data);
+ 
+@@ -327,6 +330,428 @@ gimp_file_dialog_get_property (GObject    *object,
+     }
+ }
+ 
++/*  ChopGimp 4.2.11: the Save and Export dialogs get a column on the
++ *  right (Photoshop / macOS like): preview, file name, the file types
++ *  with a search field and quick buttons for the usual formats, the
++ *  options (compression, compatibility), then Help, Cancel and Save
++ *  together at the bottom. GTK's own buttons (header bar) are hidden but
++ *  kept: the responses still go through them for the sensitivity.
++ *  CHOPGIMP_CLASSIC_FILE_DIALOG=1 keeps GIMP's dialog.
++ */
++static gboolean
++chopgimp_file_dialog_use_side (GimpFileDialog *dialog)
++{
++  return ((dialog->file_proc_group == GIMP_FILE_PROCEDURE_GROUP_SAVE ||
++           dialog->file_proc_group == GIMP_FILE_PROCEDURE_GROUP_EXPORT) &&
++          ! g_getenv ("CHOPGIMP_CLASSIC_FILE_DIALOG"));
++}
++
++static GtkWidget *
++chopgimp_file_dialog_heading (const gchar *text)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  gtk_style_context_add_class (gtk_widget_get_style_context (label),
++                               "chopgimp-file-heading");
++  gtk_widget_set_visible (label, TRUE);
++
++  return label;
++}
++
++static void
++chopgimp_file_dialog_response_clicked (GtkWidget      *button,
++                                       GimpFileDialog *dialog)
++{
++  gtk_dialog_response (GTK_DIALOG (dialog),
++                       GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button),
++                                                           "chopgimp-response")));
++}
++
++static GtkWidget *
++chopgimp_file_dialog_button (GimpFileDialog *dialog,
++                             const gchar    *label,
++                             gint            response)
++{
++  GtkWidget *button = gtk_button_new_with_mnemonic (label);
++
++  g_object_set_data (G_OBJECT (button), "chopgimp-response",
++                     GINT_TO_POINTER (response));
++  g_signal_connect (button, "clicked",
++                    G_CALLBACK (chopgimp_file_dialog_response_clicked),
++                    dialog);
++  gtk_widget_set_visible (button, TRUE);
++
++  return button;
++}
++
++static void
++chopgimp_file_dialog_search_changed (GtkSearchEntry *entry,
++                                     GimpFileDialog *dialog)
++{
++  gimp_file_proc_view_set_search (GIMP_FILE_PROC_VIEW (dialog->proc_view),
++                                  gtk_entry_get_text (GTK_ENTRY (entry)));
++}
++
++static void
++chopgimp_file_dialog_search_activate (GtkEntry       *entry,
++                                      GimpFileDialog *dialog)
++{
++  gimp_file_proc_view_select_first_match (GIMP_FILE_PROC_VIEW (dialog->proc_view));
++}
++
++static void
++chopgimp_file_dialog_chip_toggled (GtkToggleButton *chip,
++                                   GimpFileDialog  *dialog)
++{
++  GimpPlugInProcedure *proc = g_object_get_data (G_OBJECT (chip), "chopgimp-proc");
++
++  if (g_object_get_data (G_OBJECT (dialog), "chopgimp-chip-sync"))
++    return;
++
++  if (gtk_toggle_button_get_active (chip))
++    {
++      gtk_entry_set_text (GTK_ENTRY (dialog->proc_search), "");
++      gimp_file_proc_view_set_proc (GIMP_FILE_PROC_VIEW (dialog->proc_view), proc);
++    }
++  else
++    {
++      /*  a chip is unset by choosing another format, not by itself  */
++      chopgimp_file_dialog_sync_chips (dialog);
++    }
++}
++
++static void
++chopgimp_file_dialog_sync_chips (GimpFileDialog *dialog)
++{
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-chip-sync", GINT_TO_POINTER (TRUE));
++
++  for (GList *l = dialog->proc_chips; l; l = l->next)
++    gtk_toggle_button_set_active (l->data,
++                                  g_object_get_data (G_OBJECT (l->data), "chopgimp-proc") ==
++                                  (gpointer) dialog->file_proc);
++
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-chip-sync", NULL);
++}
++
++/*  the usual formats as buttons above the list (Export only: Save has
++ *  the XCF variants alone)
++ */
++static GtkWidget *
++chopgimp_file_dialog_chips (GimpFileDialog *dialog)
++{
++  static const struct { const gchar *label; const gchar *ext; } usual[] =
++    {
++      { "PNG",  "png"  }, { "JPEG", "jpg"  }, { "WebP", "webp" },
++      { "PSD",  "psd"  }, { "PDF",  "pdf"  }, { "TIFF", "tif"  },
++      { "GIF",  "gif"  }, { "SVG",  "svg"  }
++    };
++  GtkWidget *flow;
++
++  if (dialog->file_proc_group != GIMP_FILE_PROCEDURE_GROUP_EXPORT)
++    return NULL;
++
++  flow = gtk_flow_box_new ();
++  gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (flow), GTK_SELECTION_NONE);
++  gtk_flow_box_set_homogeneous (GTK_FLOW_BOX (flow), TRUE);
++  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (flow), 4);
++  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (flow), 4);
++  gtk_flow_box_set_row_spacing (GTK_FLOW_BOX (flow), 4);
++  gtk_flow_box_set_column_spacing (GTK_FLOW_BOX (flow), 4);
++  gtk_style_context_add_class (gtk_widget_get_style_context (flow),
++                               "chopgimp-file-chips");
++
++  for (gint i = 0; i < G_N_ELEMENTS (usual); i++)
++    {
++      GimpPlugInProcedure *found = NULL;
++      GtkWidget           *chip;
++
++      for (GSList *l = dialog->file_procs; l && ! found; l = l->next)
++        {
++          GimpPlugInProcedure *proc = l->data;
++
++          if (proc->prefixes_list)
++            continue;
++
++          for (GSList *e = proc->extensions_list; e && ! found; e = e->next)
++            if (! g_ascii_strcasecmp (e->data, usual[i].ext))
++              found = proc;
++        }
++
++      if (! found)
++        continue;
++
++      chip = gtk_toggle_button_new_with_label (usual[i].label);
++      gtk_widget_set_tooltip_text (chip,
++                                   gimp_procedure_get_label (GIMP_PROCEDURE (found)));
++      g_object_set_data (G_OBJECT (chip), "chopgimp-proc", found);
++      g_signal_connect (chip, "toggled",
++                        G_CALLBACK (chopgimp_file_dialog_chip_toggled),
++                        dialog);
++      gtk_container_add (GTK_CONTAINER (flow), chip);
++      gtk_widget_set_visible (chip, TRUE);
++
++      dialog->proc_chips = g_list_append (dialog->proc_chips, chip);
++    }
++
++  if (! dialog->proc_chips)
++    {
++      g_object_ref_sink (flow);
++      g_object_unref (flow);
++      return NULL;
++    }
++
++  gtk_widget_set_visible (flow, TRUE);
++
++  return flow;
++}
++
++/*  when shown: GTK has made its file name field (header bar title) and
++ *  its buttons by now; the field moves into the column, the buttons hide
++ *  (ours are the visible ones), the options heading shows only when there
++ *  are options
++ */
++static void
++chopgimp_file_dialog_side_show (GtkWidget      *widget,
++                                GimpFileDialog *dialog)
++{
++  GtkWidget *header = gtk_dialog_get_header_bar (GTK_DIALOG (dialog));
++  gint       responses[] = { GTK_RESPONSE_OK, GTK_RESPONSE_CANCEL, GTK_RESPONSE_HELP };
++  GList     *options;
++
++  if (header && GTK_IS_HEADER_BAR (header) &&
++      ! g_object_get_data (G_OBJECT (dialog), "chopgimp-name-moved"))
++    {
++      GtkWidget *title = gtk_header_bar_get_custom_title (GTK_HEADER_BAR (header));
++
++      if (title)
++        {
++          g_object_ref (title);
++          gtk_header_bar_set_custom_title (GTK_HEADER_BAR (header), NULL);
++          gtk_widget_set_hexpand (title, TRUE);
++          gtk_widget_set_halign (title, GTK_ALIGN_FILL);
++          gtk_box_pack_start (GTK_BOX (dialog->side_name_box), title, FALSE, FALSE, 0);
++          gtk_widget_set_visible (title, TRUE);
++          g_object_unref (title);
++
++          /*  « Nom » is the heading already; the entry takes the width  */
++          if (GTK_IS_CONTAINER (title))
++            {
++              GList *kids = gtk_container_get_children (GTK_CONTAINER (title));
++
++              for (GList *k = kids; k; k = k->next)
++                {
++                  if (GTK_IS_LABEL (k->data))
++                    gtk_widget_set_visible (k->data, FALSE);
++                  else
++                    gtk_widget_set_hexpand (k->data, TRUE);
++                }
++
++              g_list_free (kids);
++            }
++
++          gtk_widget_set_visible (dialog->side_name_box, TRUE);
++          g_object_set_data (G_OBJECT (dialog), "chopgimp-name-moved",
++                             GINT_TO_POINTER (TRUE));
++        }
++    }
++
++  for (gint i = 0; i < G_N_ELEMENTS (responses); i++)
++    {
++      GtkWidget *button = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog),
++                                                              responses[i]);
++      if (button)
++        gtk_widget_set_visible (button, FALSE);
++    }
++
++  options = gtk_container_get_children (GTK_CONTAINER (dialog->extra_vbox));
++  gtk_widget_set_visible (dialog->side_options_label, options != NULL);
++  gtk_widget_set_visible (dialog->extra_vbox,          options != NULL);
++  g_list_free (options);
++
++  /*  Enter in the name field, a double-click on a file: our button  */
++  gtk_widget_set_can_default (dialog->side_ok_button, TRUE);
++  gtk_widget_grab_default (dialog->side_ok_button);
++}
++
++static void
++chopgimp_file_dialog_build_side (GimpFileDialog *dialog)
++{
++  GtkWidget *content = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
++  GtkWidget *chooser = NULL;
++  GtkWidget *hbox;
++  GtkWidget *side;
++  GtkWidget *scrolled;
++  GtkWidget *chips;
++  GtkWidget *checkbox;
++  GtkWidget *buttons;
++  GtkWidget *button;
++  GList     *children;
++
++  /*  the file chooser widget of the dialog, put beside the column  */
++  children = gtk_container_get_children (GTK_CONTAINER (content));
++  for (GList *l = children; l && ! chooser; l = l->next)
++    if (GTK_IS_FILE_CHOOSER_WIDGET (l->data))
++      chooser = l->data;
++  g_list_free (children);
++
++  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++  gtk_box_pack_start (GTK_BOX (content), hbox, TRUE, TRUE, 0);
++  gtk_box_reorder_child (GTK_BOX (content), hbox, 0);
++  gtk_widget_set_visible (hbox, TRUE);
++
++  if (chooser)
++    {
++      g_object_ref (chooser);
++      gtk_container_remove (GTK_CONTAINER (content), chooser);
++      gtk_box_pack_start (GTK_BOX (hbox), chooser, TRUE, TRUE, 0);
++      g_object_unref (chooser);
++    }
++
++  side = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++  gtk_widget_set_size_request (side, 300, -1);
++  gtk_style_context_add_class (gtk_widget_get_style_context (side),
++                               "chopgimp-file-side");
++  gtk_widget_set_hexpand (side, FALSE);
++  gtk_box_pack_end (GTK_BOX (hbox), side, FALSE, TRUE, 0);
++  gtk_widget_set_visible (side, TRUE);
++  dialog->side_panel = side;
++
++  /*  preview of the file under the cursor  */
++  if (dialog->gimp->config->thumbnail_size > 0)
++    {
++      g_signal_connect (dialog, "selection-changed",
++                        G_CALLBACK (gimp_file_dialog_selection_changed),
++                        dialog);
++
++      dialog->thumb_box = gimp_thumb_box_new (gimp_get_user_context (dialog->gimp));
++      gtk_widget_set_sensitive (GTK_WIDGET (dialog->thumb_box), FALSE);
++      gtk_box_pack_start (GTK_BOX (side), dialog->thumb_box, FALSE, FALSE, 0);
++      gtk_widget_set_visible (dialog->thumb_box, TRUE);
++    }
++
++  /*  file name (GTK's field, moved here when the dialog shows)  */
++  dialog->side_name_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
++  gtk_box_pack_start (GTK_BOX (dialog->side_name_box),
++                      chopgimp_file_dialog_heading ("Nom"), FALSE, FALSE, 0);
++  gtk_box_pack_start (GTK_BOX (side), dialog->side_name_box, FALSE, FALSE, 0);
++
++  /*  file types: search, usual formats, list  */
++  gtk_box_pack_start (GTK_BOX (side),
++                      chopgimp_file_dialog_heading ("Format"), FALSE, FALSE, 0);
++
++  dialog->proc_search = gtk_search_entry_new ();
++  gtk_entry_set_placeholder_text (GTK_ENTRY (dialog->proc_search),
++                                  "Rechercher un format (nom ou extension)");
++  gtk_box_pack_start (GTK_BOX (side), dialog->proc_search, FALSE, FALSE, 0);
++  gtk_widget_set_visible (dialog->proc_search, TRUE);
++
++  g_signal_connect (dialog->proc_search, "search-changed",
++                    G_CALLBACK (chopgimp_file_dialog_search_changed),
++                    dialog);
++  g_signal_connect (dialog->proc_search, "activate",
++                    G_CALLBACK (chopgimp_file_dialog_search_activate),
++                    dialog);
++
++  chips = chopgimp_file_dialog_chips (dialog);
++  if (chips)
++    gtk_box_pack_start (GTK_BOX (side), chips, FALSE, FALSE, 0);
++
++  scrolled = gtk_scrolled_window_new (NULL, NULL);
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled),
++                                  GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scrolled),
++                                       GTK_SHADOW_IN);
++  gtk_widget_set_size_request (scrolled, -1, 140);
++  gtk_box_pack_start (GTK_BOX (side), scrolled, TRUE, TRUE, 0);
++  gtk_widget_set_visible (scrolled, TRUE);
++
++  dialog->proc_view = gimp_file_proc_view_new (dialog->gimp,
++                                               dialog->file_procs,
++                                               dialog->file_proc_group,
++                                               dialog->automatic_label,
++                                               dialog->automatic_help_id);
++  gtk_tree_view_set_headers_visible (GTK_TREE_VIEW (dialog->proc_view), FALSE);
++
++  /*  long names end with « … »: the column keeps its width  */
++  {
++    GtkTreeViewColumn *column = gtk_tree_view_get_column (GTK_TREE_VIEW (dialog->proc_view), 0);
++    GList             *cells  = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (column));
++
++    if (cells)
++      g_object_set (cells->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
++
++    g_list_free (cells);
++  }
++  gtk_container_add (GTK_CONTAINER (scrolled), dialog->proc_view);
++  gtk_widget_set_visible (dialog->proc_view, TRUE);
++
++  g_signal_connect (dialog->proc_view, "changed",
++                    G_CALLBACK (gimp_file_dialog_proc_changed),
++                    dialog);
++
++  gimp_file_proc_view_set_proc (GIMP_FILE_PROC_VIEW (dialog->proc_view), NULL);
++
++  checkbox = gimp_prop_check_button_new (G_OBJECT (dialog),
++                                         "show-all-files",
++                                         _("Show _All Files"));
++  gtk_box_pack_start (GTK_BOX (side), checkbox, FALSE, FALSE, 0);
++
++  /*  options of the dialog (compression, compatibility…)  */
++  dialog->side_options_label = chopgimp_file_dialog_heading ("Options");
++  gtk_box_pack_start (GTK_BOX (side), dialog->side_options_label, FALSE, FALSE, 0);
++
++  dialog->extra_vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
++  gtk_box_pack_start (GTK_BOX (side), dialog->extra_vbox, FALSE, FALSE, 0);
++  gtk_widget_set_visible (dialog->extra_vbox, TRUE);
++
++  /*  Help, Cancel, Save  */
++  buttons = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
++  gtk_style_context_add_class (gtk_widget_get_style_context (buttons),
++                               "chopgimp-file-buttons");
++  gtk_box_pack_end (GTK_BOX (side), buttons, FALSE, FALSE, 0);
++  gtk_widget_set_visible (buttons, TRUE);
++
++  if (dialog->help_id &&
++      GIMP_GUI_CONFIG (dialog->gimp->config)->show_help_button)
++    {
++      button = chopgimp_file_dialog_button (dialog, "?", GTK_RESPONSE_HELP);
++      gtk_widget_set_tooltip_text (button, "Aide");
++      gtk_style_context_add_class (gtk_widget_get_style_context (button),
++                                   "chopgimp-file-help");
++      gtk_box_pack_start (GTK_BOX (buttons), button, FALSE, FALSE, 0);
++    }
++
++  dialog->side_ok_button = chopgimp_file_dialog_button (dialog,
++                                                        dialog->ok_button_label,
++                                                        GTK_RESPONSE_OK);
++  gtk_style_context_add_class (gtk_widget_get_style_context (dialog->side_ok_button),
++                               "suggested-action");
++  gtk_box_pack_end (GTK_BOX (buttons), dialog->side_ok_button, FALSE, FALSE, 0);
++
++  button = chopgimp_file_dialog_button (dialog, _("_Cancel"), GTK_RESPONSE_CANCEL);
++  gtk_box_pack_end (GTK_BOX (buttons), button, FALSE, FALSE, 0);
++
++  /*  same sensitivity as GTK's buttons (busy while saving)  */
++  {
++    GtkWidget *real;
++
++    real = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
++    if (real)
++      g_object_bind_property (real, "sensitive", dialog->side_ok_button, "sensitive",
++                              G_BINDING_SYNC_CREATE);
++
++    real = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
++    if (real)
++      g_object_bind_property (real, "sensitive", button, "sensitive",
++                              G_BINDING_SYNC_CREATE);
++  }
++
++  g_signal_connect_after (dialog, "show",
++                          G_CALLBACK (chopgimp_file_dialog_side_show),
++                          dialog);
++}
++
+ static void
+ gimp_file_dialog_constructed (GObject *object)
+ {
+@@ -367,14 +792,24 @@ gimp_file_dialog_constructed (GObject *object)
+   gimp_file_dialog_add_user_dir (dialog, G_USER_DIRECTORY_PICTURES);
+   gimp_file_dialog_add_user_dir (dialog, G_USER_DIRECTORY_DOCUMENTS);
+ 
+-  gimp_file_dialog_add_preview (dialog);
++  if (chopgimp_file_dialog_use_side (dialog))
++    {
++      /*  ChopGimp 4.2.11: preview, name, file types, options and buttons
++       *  in one column on the right
++       */
++      chopgimp_file_dialog_build_side (dialog);
++    }
++  else
++    {
++      gimp_file_dialog_add_preview (dialog);
+ 
+-  dialog->extra_vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+-  gtk_file_chooser_set_extra_widget (GTK_FILE_CHOOSER (dialog),
+-                                     dialog->extra_vbox);
+-  gtk_widget_set_visible (dialog->extra_vbox, TRUE);
++      dialog->extra_vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
++      gtk_file_chooser_set_extra_widget (GTK_FILE_CHOOSER (dialog),
++                                         dialog->extra_vbox);
++      gtk_widget_set_visible (dialog->extra_vbox, TRUE);
+ 
+-  gimp_file_dialog_add_proc_selection (dialog);
++      gimp_file_dialog_add_proc_selection (dialog);
++    }
+ 
+   dialog->progress = gimp_progress_box_new ();
+   gtk_box_pack_end (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
+@@ -395,6 +830,7 @@ gimp_file_dialog_dispose (GObject *object)
+   dialog->progress = NULL;
+ 
+   g_clear_pointer (&dialog->help_id,           g_free);
++  g_clear_pointer (&dialog->proc_chips,        g_list_free);
+   g_clear_pointer (&dialog->ok_button_label,   g_free);
+   g_clear_pointer (&dialog->automatic_help_id, g_free);
+   g_clear_pointer (&dialog->automatic_label,   g_free);
+@@ -824,7 +1260,10 @@ gimp_file_dialog_proc_changed (GimpFileProcView *view,
+   else
+     label = g_strdup (_("Select File _Type"));
+ 
+-  gtk_expander_set_label (GTK_EXPANDER (dialog->proc_expander), label);
++  if (dialog->proc_expander)
++    gtk_expander_set_label (GTK_EXPANDER (dialog->proc_expander), label);
++
++  chopgimp_file_dialog_sync_chips (dialog);
+ 
+   g_free (label);
+   g_free (name);
+diff --git a/app/widgets/gimpfiledialog.h b/app/widgets/gimpfiledialog.h
+index 14ef181..3475af3 100644
+--- a/app/widgets/gimpfiledialog.h
++++ b/app/widgets/gimpfiledialog.h
+@@ -62,6 +62,14 @@ struct _GimpFileDialog
+   GSList                 *file_procs_all_images;
+ 
+   gboolean                show_all_files;
++
++  /*  ChopGimp 4.2.11: Save / Export with a panel on the right  */
++  GtkWidget              *side_panel;
++  GtkWidget              *side_name_box;
++  GtkWidget              *side_options_label;
++  GtkWidget              *side_ok_button;
++  GtkWidget              *proc_search;
++  GList                  *proc_chips;
+ };
+ 
+ struct _GimpFileDialogClass
+diff --git a/app/widgets/gimpfileprocview.c b/app/widgets/gimpfileprocview.c
+index ca3f4d9..7a47b0f 100644
+--- a/app/widgets/gimpfileprocview.c
++++ b/app/widgets/gimpfileprocview.c
+@@ -305,6 +305,14 @@ gimp_file_proc_view_set_proc (GimpFileProcView    *view,
+ 
+   g_return_val_if_fail (GIMP_IS_FILE_PROC_VIEW (view), FALSE);
+ 
++  /*  ChopGimp 4.2.11: a format chosen elsewhere (extension typed, quick
++   *  buttons) is shown even if the search hid it
++   */
++  if (g_object_get_data (G_OBJECT (view), "chopgimp-search"))
++    gimp_file_proc_view_set_search (view, NULL);
++
++  g_object_set_data (G_OBJECT (view), "chopgimp-kept-set", NULL);
++
+   model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
+ 
+   for (iter_valid = gtk_tree_model_get_iter_first (model, &iter);
+@@ -331,6 +339,16 @@ gimp_file_proc_view_set_proc (GimpFileProcView    *view,
+       selection = gtk_tree_view_get_selection (GTK_TREE_VIEW (view));
+ 
+       gtk_tree_selection_select_iter (selection, &iter);
++
++      /*  ChopGimp 4.2.11: the chosen format is shown in the list  */
++      if (gtk_widget_get_realized (GTK_WIDGET (view)))
++        {
++          GtkTreePath *path = gtk_tree_model_get_path (model, &iter);
++
++          gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (view), path, NULL,
++                                        TRUE, 0.3, 0.0);
++          gtk_tree_path_free (path);
++        }
+     }
+ 
+   return iter_valid;
+@@ -365,9 +383,192 @@ static void
+ gimp_file_proc_view_selection_changed (GtkTreeSelection *selection,
+                                        GimpFileProcView *view)
+ {
++  /*  ChopGimp 4.2.11: filtering the list (search) loses the selection
++   *  for a while: the chosen format does not change for it
++   */
++  if (g_object_get_data (G_OBJECT (view), "chopgimp-filtering"))
++    return;
++
+   g_signal_emit (view, view_signals[CHANGED], 0);
+ }
+ 
++/*  ChopGimp 4.2.11: search in the list of file types (name or extension).
++ *  The list is shown through a filter model; the « automatic » row (no
++ *  procedure) always stays. The format chosen before the search is kept
++ *  while it is hidden, and selected again when it shows up.
++ */
++static gboolean
++chopgimp_file_proc_view_visible (GtkTreeModel *model,
++                                 GtkTreeIter  *iter,
++                                 gpointer      data)
++{
++  GimpFileProcView    *view = data;
++  const gchar         *text = g_object_get_data (G_OBJECT (view), "chopgimp-search");
++  GimpPlugInProcedure *proc = NULL;
++  gchar               *label = NULL;
++  gchar               *exts  = NULL;
++  gboolean             visible;
++
++  if (! text || ! *text)
++    return TRUE;
++
++  gtk_tree_model_get (model, iter,
++                      COLUMN_PROC,       &proc,
++                      COLUMN_LABEL,      &label,
++                      COLUMN_EXTENSIONS, &exts,
++                      -1);
++
++  if (! proc)
++    {
++      visible = TRUE;
++    }
++  else
++    {
++      gchar *hay = g_utf8_casefold (label ? label : "", -1);
++      gchar *ext = g_utf8_casefold (exts  ? exts  : "", -1);
++
++      visible = (strstr (hay, text) != NULL || strstr (ext, text) != NULL);
++
++      g_free (hay);
++      g_free (ext);
++      g_object_unref (proc);
++    }
++
++  g_free (label);
++  g_free (exts);
++
++  return visible;
++}
++
++static gboolean
++chopgimp_file_proc_view_select_silently (GimpFileProcView    *view,
++                                         GimpPlugInProcedure *proc,
++                                         gboolean             any)
++{
++  GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
++  GtkTreeIter   iter;
++  gboolean      valid;
++
++  for (valid = gtk_tree_model_get_iter_first (model, &iter);
++       valid;
++       valid = gtk_tree_model_iter_next (model, &iter))
++    {
++      GimpPlugInProcedure *this;
++
++      gtk_tree_model_get (model, &iter, COLUMN_PROC, &this, -1);
++
++      if (this)
++        g_object_unref (this);
++
++      if (this == proc && (this || any))
++        {
++          GtkTreePath *path = gtk_tree_model_get_path (model, &iter);
++
++          gtk_tree_selection_select_iter (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)),
++                                          &iter);
++          gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (view), path, NULL,
++                                        FALSE, 0.0, 0.0);
++          gtk_tree_path_free (path);
++
++          return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
++void
++gimp_file_proc_view_set_search (GimpFileProcView *view,
++                                const gchar      *text)
++{
++  GtkTreeModel        *filter;
++  GimpPlugInProcedure *kept;
++  gboolean             had_selection;
++  gchar               *folded = NULL;
++
++  g_return_if_fail (GIMP_IS_FILE_PROC_VIEW (view));
++
++  filter = g_object_get_data (G_OBJECT (view), "chopgimp-filter");
++
++  if (! filter)
++    {
++      GtkTreeModel *store = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
++
++      if (! text || ! *text)
++        return;
++
++      filter = gtk_tree_model_filter_new (store, NULL);
++      gtk_tree_model_filter_set_visible_func (GTK_TREE_MODEL_FILTER (filter),
++                                              chopgimp_file_proc_view_visible,
++                                              view, NULL);
++      g_object_set_data_full (G_OBJECT (view), "chopgimp-filter",
++                              filter, g_object_unref);
++    }
++
++  if (text && *text)
++    folded = g_utf8_casefold (text, -1);
++
++  g_object_set_data_full (G_OBJECT (view), "chopgimp-search", folded, g_free);
++
++  /*  the format in use, kept over the search  */
++  had_selection = gtk_tree_selection_get_selected (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)),
++                                                   NULL, NULL);
++  kept = g_object_get_data (G_OBJECT (view), "chopgimp-kept");
++
++  if (had_selection)
++    {
++      kept = gimp_file_proc_view_get_proc (view, NULL, NULL);
++      g_object_set_data (G_OBJECT (view), "chopgimp-kept", kept);
++      g_object_set_data (G_OBJECT (view), "chopgimp-kept-set", GINT_TO_POINTER (TRUE));
++    }
++
++  g_object_set_data (G_OBJECT (view), "chopgimp-filtering", GINT_TO_POINTER (TRUE));
++
++  if (gtk_tree_view_get_model (GTK_TREE_VIEW (view)) != filter)
++    gtk_tree_view_set_model (GTK_TREE_VIEW (view), filter);
++
++  gtk_tree_model_filter_refilter (GTK_TREE_MODEL_FILTER (filter));
++
++  if (g_object_get_data (G_OBJECT (view), "chopgimp-kept-set"))
++    chopgimp_file_proc_view_select_silently (view, kept, TRUE);
++
++  g_object_set_data (G_OBJECT (view), "chopgimp-filtering", NULL);
++}
++
++/*  the first format the search shows (not the « automatic » row): Enter
++ *  in the search field takes it
++ */
++gboolean
++gimp_file_proc_view_select_first_match (GimpFileProcView *view)
++{
++  GtkTreeModel *model;
++  GtkTreeIter   iter;
++  gboolean      valid;
++
++  g_return_val_if_fail (GIMP_IS_FILE_PROC_VIEW (view), FALSE);
++
++  model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
++
++  for (valid = gtk_tree_model_get_iter_first (model, &iter);
++       valid;
++       valid = gtk_tree_model_iter_next (model, &iter))
++    {
++      GimpPlugInProcedure *proc;
++
++      gtk_tree_model_get (model, &iter, COLUMN_PROC, &proc, -1);
++
++      if (proc)
++        {
++          g_object_unref (proc);
++          gtk_tree_selection_select_iter (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)),
++                                          &iter);
++          return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
+ /**
+  * gimp_file_proc_view_process_procedure:
+  * @file_proc:
+diff --git a/app/widgets/gimpfileprocview.h b/app/widgets/gimpfileprocview.h
+index 2406bd7..5dac989 100644
+--- a/app/widgets/gimpfileprocview.h
++++ b/app/widgets/gimpfileprocview.h
+@@ -61,3 +61,9 @@ gboolean              gimp_file_proc_view_set_proc    (GimpFileProcView        *
+                                                        GimpPlugInProcedure     *proc);
+ 
+ gchar               * gimp_file_proc_view_get_help_id (GimpFileProcView        *view);
++
++/*  ChopGimp 4.2.11: search in the file types  */
++void                  gimp_file_proc_view_set_search  (GimpFileProcView        *view,
++                                                       const gchar             *text);
++gboolean              gimp_file_proc_view_select_first_match
++                                                      (GimpFileProcView        *view);
+diff --git a/app/widgets/gimpsavedialog.c b/app/widgets/gimpsavedialog.c
+index 6bb5a33..cde0313 100644
+--- a/app/widgets/gimpsavedialog.c
++++ b/app/widgets/gimpsavedialog.c
+@@ -328,6 +328,12 @@ gimp_save_dialog_add_extra_widgets (GimpSaveDialog *dialog)
+                                _("On edge cases, better compression algorithms might still "
+                                  "end up on bigger file size; manual check recommended"));
+ 
++  /*  ChopGimp 4.2.11: the options sit in a narrow column (file dialog)  */
++  gtk_label_set_line_wrap (GTK_LABEL (gtk_bin_get_child (GTK_BIN (compression_toggle))),
++                           TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (gtk_bin_get_child (GTK_BIN (compression_toggle))),
++                                 30);
++
+   dialog->compression_frame = gimp_frame_new (NULL);
+   gtk_frame_set_label_widget (GTK_FRAME (dialog->compression_frame), compression_toggle);
+   gtk_widget_set_visible (compression_toggle, TRUE);
+@@ -341,8 +347,11 @@ gimp_save_dialog_add_extra_widgets (GimpSaveDialog *dialog)
+   gtk_expander_set_label_widget (GTK_EXPANDER (dialog->compat_info), label);
+   gtk_widget_set_visible (label, TRUE);
+   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), 30);
+ 
+   reasons = gtk_text_view_new ();
++  gtk_text_view_set_wrap_mode (GTK_TEXT_VIEW (reasons), GTK_WRAP_WORD);
+   gtk_text_view_set_editable (GTK_TEXT_VIEW (reasons), FALSE);
+   gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (reasons), FALSE);
+   gtk_container_add (GTK_CONTAINER (dialog->compat_info), reasons);
 diff --git a/plug-ins/common/file-pdf-chopgimp.h b/plug-ins/common/file-pdf-chopgimp.h
 new file mode 100644
 index 0000000..3bb131b

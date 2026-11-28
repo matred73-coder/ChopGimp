@@ -153,9 +153,12 @@ paned > separator.wide {
   border: 1px solid @edge-border-color;
 }
 
+/* 4.2.11 : survol discret (le bleu plein attirait l'œil) : un gris à
+ * peine teinté d'accent, le bord un peu plus marqué
+ */
 paned > separator.wide:hover {
-  background-color: @ps-accent;
-  border-color: @ps-accent;
+  background-color: mix(@ps-chrome, @ps-accent, 0.22);
+  border-color: mix(@edge-border-color, @ps-accent, 0.40);
 }
 
 /* Boutons de groupe (réduire, menu, fermer) au bout de la barre d'onglets */
@@ -1381,4 +1384,60 @@ scrollbar:hover slider {
 checkbutton check:checked,
 radiobutton radio:checked {
   color: @ps-accent;
+}
+
+/* ── 4.2.11 : Enregistrer sous / Exporter, colonne de droite ───────
+ * (app/widgets/gimpfiledialog.c, chopgimp_file_dialog_build_side)
+ * aperçu, nom, format (recherche, formats courants, liste), options,
+ * puis Aide / Annuler / Enregistrer regroupés en bas
+ */
+.chopgimp-file-side {
+  background-color: @ps-chrome;
+  border-left: 1px solid @edge-border-color;
+  padding: var(--sp-3);
+}
+
+.chopgimp-file-heading {
+  color: @dimmed-fg-color;
+  font-weight: bold;
+  font-size: 0.85rem;
+  margin-top: var(--sp-2);
+}
+
+.chopgimp-file-side scrolledwindow {
+  background-color: @ps-list;
+}
+
+.chopgimp-file-chips flowboxchild {
+  padding: 0;
+}
+
+.chopgimp-file-chips button {
+  min-height: 22px;
+  padding: 0 var(--sp-1);
+  font-size: 0.85rem;
+}
+
+.chopgimp-file-chips button:checked {
+  background-color: @ps-accent;
+  border-color: @ps-accent;
+  color: @ps-on-accent;
+}
+
+.chopgimp-file-buttons {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid @edge-border-color;
+}
+
+.chopgimp-file-buttons button {
+  min-height: 28px;
+  padding: 0 var(--sp-3);
+}
+
+.chopgimp-file-buttons button.chopgimp-file-help {
+  min-width: 28px;
+  padding: 0;
+  border-radius: 14px;
+  font-weight: bold;
 }

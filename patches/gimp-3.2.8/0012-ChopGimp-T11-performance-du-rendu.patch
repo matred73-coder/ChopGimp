@@ -32,7 +32,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/core/meson.build                          |   12 +
  app/display/gimpcanvasboundary.c              |   65 +-
  app/display/gimpdisplayshell-selection.c      |  296 +-
- app/display/gimpdisplayshell.c                |   12 +
+ app/display/gimpdisplayshell.c                |   36 +
  app/gegl/gimp-gegl-graph-lock.c               |  781 +++++
  app/gegl/gimp-gegl-graph-lock.h               |   60 +
  app/gegl/gimptilehandlervalidate.c            |   51 +
@@ -58,12 +58,13 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/widgets/gimpdrawabletreeview-filters.c    |  149 +-
  app/widgets/gimphistogrameditor.c             |  463 ++-
  app/widgets/gimphistogrameditor.h             |    6 +
- app/widgets/gimpitemtreeview.c                |  107 +-
+ app/widgets/gimpitemtreeview.c                |  176 +-
+ app/widgets/gimpitemtreeview.h                |    4 +
  app/widgets/gimpviewrenderer.c                |   89 +-
  app/xcf/xcf-load.c                            |   66 +
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
- 58 files changed, 15796 insertions(+), 283 deletions(-)
+ 59 files changed, 15893 insertions(+), 283 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -8656,10 +8657,54 @@ index 44a4c19..cf61280 100644
  
    return G_SOURCE_CONTINUE;
 diff --git a/app/display/gimpdisplayshell.c b/app/display/gimpdisplayshell.c
-index 51f28da..7f0f078 100644
+index 51f28da..7cb82ab 100644
 --- a/app/display/gimpdisplayshell.c
 +++ b/app/display/gimpdisplayshell.c
-@@ -2153,6 +2153,18 @@ gimp_display_shell_update_priority_rect (GimpDisplayShell *shell)
+@@ -55,6 +55,7 @@
+ 
+ #include "widgets/gimpdevices.h"
+ #include "widgets/gimphelp-ids.h"
++#include "widgets/gimpitemtreeview.h"
+ #include "widgets/gimpuimanager.h"
+ #include "widgets/gimpwidgets-utils.h"
+ 
+@@ -211,12 +212,35 @@ G_DEFINE_TYPE_WITH_CODE (GimpDisplayShell, gimp_display_shell,
+ static guint display_shell_signals[LAST_SIGNAL] = { 0 };
+ 
+ 
++/*  ChopGimp 4.2.11: the Layers panel gives the keyboard back to the
++ *  image of the context (see gimpitemtreeview.c), when both are in the
++ *  same window (single-window mode)
++ */
++static void
++chopgimp_display_shell_focus_canvas (GimpContext *context,
++                                     GtkWidget   *from)
++{
++  GimpDisplay      *display = gimp_context_get_display (context);
++  GimpDisplayShell *shell;
++
++  if (! display)
++    return;
++
++  shell = gimp_display_get_shell (display);
++
++  if (shell && shell->canvas &&
++      gtk_widget_get_toplevel (shell->canvas) == gtk_widget_get_toplevel (from))
++    gtk_widget_grab_focus (shell->canvas);
++}
++
+ static void
+ gimp_display_shell_class_init (GimpDisplayShellClass *klass)
+ {
+   GObjectClass   *object_class = G_OBJECT_CLASS (klass);
+   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+ 
++  chopgimp_item_tree_view_focus_canvas_hook = chopgimp_display_shell_focus_canvas;
++
+   display_shell_signals[SCALED] =
+     g_signal_new ("scaled",
+                   G_TYPE_FROM_CLASS (klass),
+@@ -2153,6 +2177,18 @@ gimp_display_shell_update_priority_rect (GimpDisplayShell *shell)
        gint            x, y;
        gint            width, height;
  
@@ -17778,7 +17823,7 @@ index cf03826..949b5a1 100644
    GtkWidget            *box;
    GtkWidget            *labels[7];
 diff --git a/app/widgets/gimpitemtreeview.c b/app/widgets/gimpitemtreeview.c
-index b4c06e9..d31971e 100644
+index b4c06e9..5e3540a 100644
 --- a/app/widgets/gimpitemtreeview.c
 +++ b/app/widgets/gimpitemtreeview.c
 @@ -60,6 +60,8 @@
@@ -17821,7 +17866,90 @@ index b4c06e9..d31971e 100644
    view->priv->model_column_visible =
      gimp_container_tree_store_columns_add (tree_view->model_columns,
                                             &tree_view->n_model_columns,
-@@ -502,6 +514,26 @@ gimp_item_tree_view_constructed (GObject *object)
+@@ -403,6 +415,70 @@ gimp_item_tree_view_init (GimpItemTreeView *view)
+   gimp_container_tree_view_set_dnd_drop_to_empty (tree_view, TRUE);
+ }
+ 
++/*  ChopGimp 4.2.11 (Photoshop): after a click on a row of the panel, the
++ *  keyboard goes back to the image, so that the arrows move the selected
++ *  layers with the Move tool instead of changing the selection in the
++ *  list. Not while a name is being edited (the entry keeps the keyboard).
++ *  The display code sets the hook (widgets/ does not know the canvas).
++ *  CHOPGIMP_NO_PANEL_FOCUS_RETURN=1 keeps the keyboard in the panel.
++ */
++void (* chopgimp_item_tree_view_focus_canvas_hook) (GimpContext *context,
++                                                     GtkWidget   *from) = NULL;
++
++static gboolean
++chopgimp_item_tree_view_focus_idle (gpointer data)
++{
++  GimpItemTreeView *view = data;
++  GtkWidget        *tree = GTK_WIDGET (GIMP_CONTAINER_TREE_VIEW (view)->view);
++  GtkWidget        *top  = gtk_widget_get_toplevel (tree);
++  GtkWidget        *focus;
++  GimpContext      *context;
++
++  g_object_set_data (G_OBJECT (view), "chopgimp-focus-idle", NULL);
++
++  if (! GTK_IS_WINDOW (top))
++    return G_SOURCE_REMOVE;
++
++  /*  only when the list itself has the keyboard: a name being edited
++   *  (its entry), a search field… keep it
++   */
++  focus = gtk_window_get_focus (GTK_WINDOW (top));
++  if (focus != tree)
++    return G_SOURCE_REMOVE;
++
++  context = gimp_container_view_get_context (GIMP_CONTAINER_VIEW (view));
++
++  if (context && chopgimp_item_tree_view_focus_canvas_hook)
++    chopgimp_item_tree_view_focus_canvas_hook (context, tree);
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++chopgimp_item_tree_view_event_after (GtkWidget        *widget,
++                                     GdkEvent         *event,
++                                     GimpItemTreeView *view)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_PANEL_FOCUS_RETURN");
++
++  if (! enabled                                        ||
++      gdk_event_get_event_type (event) != GDK_BUTTON_RELEASE ||
++      ((GdkEventButton *) event)->button != 1          ||
++      g_object_get_data (G_OBJECT (view), "chopgimp-focus-idle"))
++    return;
++
++  /*  after the tree view has started a name edition (double-click)  */
++  g_object_set_data (G_OBJECT (view), "chopgimp-focus-idle",
++                     GUINT_TO_POINTER (
++                       g_idle_add_full (G_PRIORITY_LOW,
++                                        chopgimp_item_tree_view_focus_idle,
++                                        g_object_ref (view),
++                                        g_object_unref)));
++}
++
+ static void
+ gimp_item_tree_view_constructed (GObject *object)
+ {
+@@ -423,6 +499,11 @@ gimp_item_tree_view_constructed (GObject *object)
+                     G_CALLBACK (gimp_item_tree_view_key_press_event),
+                     tree_view);
+ 
++  /*  ChopGimp 4.2.11: after a click, the keyboard goes back to the image  */
++  g_signal_connect (tree_view->view, "event-after",
++                    G_CALLBACK (chopgimp_item_tree_view_event_after),
++                    item_view);
++
+   gtk_tree_view_set_headers_visible (tree_view->view, TRUE);
+ 
+   gtk_widget_style_get (GTK_WIDGET (item_view),
+@@ -502,6 +583,26 @@ gimp_item_tree_view_constructed (GObject *object)
                      G_CALLBACK (gimp_item_tree_view_lock_clicked),
                      item_view);
  
@@ -17848,7 +17976,7 @@ index b4c06e9..d31971e 100644
    /*  disable the default GimpContainerView drop handler  */
    gimp_container_view_set_dnd_widget (GIMP_CONTAINER_VIEW (item_view), NULL);
  
-@@ -1213,27 +1245,77 @@ gimp_item_tree_view_key_press_event (GtkTreeView      *tree_view,
+@@ -1213,27 +1314,77 @@ gimp_item_tree_view_key_press_event (GtkTreeView      *tree_view,
    return FALSE;
  }
  
@@ -17931,7 +18059,7 @@ index b4c06e9..d31971e 100644
  
    return G_SOURCE_REMOVE;
  }
-@@ -2127,8 +2209,10 @@ gimp_item_tree_view_item_pre_clicked (GimpCellRendererViewable *cell,
+@@ -2127,8 +2278,10 @@ gimp_item_tree_view_item_pre_clicked (GimpCellRendererViewable *cell,
  
    path = gtk_tree_path_new_from_string (path_str);
  
@@ -17944,7 +18072,7 @@ index b4c06e9..d31971e 100644
        ! (modifiers & ~(GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_CONTROL_MASK)) &&
        gtk_tree_model_get_iter (tree_view->model, &iter, path))
      {
-@@ -2141,7 +2225,14 @@ gimp_item_tree_view_item_pre_clicked (GimpCellRendererViewable *cell,
+@@ -2141,7 +2294,14 @@ gimp_item_tree_view_item_pre_clicked (GimpCellRendererViewable *cell,
        if (renderer)
          {
            GimpItem       *item = GIMP_ITEM (renderer->viewable);
@@ -17960,6 +18088,18 @@ index b4c06e9..d31971e 100644
  
            gimp_item_to_selection (item, op,
                                    TRUE, FALSE, 0.0, 0.0);
+diff --git a/app/widgets/gimpitemtreeview.h b/app/widgets/gimpitemtreeview.h
+index 0a6cc1c..65fe1c5 100644
+--- a/app/widgets/gimpitemtreeview.h
++++ b/app/widgets/gimpitemtreeview.h
+@@ -149,3 +149,7 @@ gint        gimp_item_tree_view_get_drop_index    (GimpItemTreeView *view,
+                                                    GimpViewable     *dest_viewable,
+                                                    GtkTreeViewDropPosition drop_pos,
+                                                    GimpViewable    **parent);
++
++/*  ChopGimp 4.2.11: set by the display code, see gimpitemtreeview.c  */
++extern void (* chopgimp_item_tree_view_focus_canvas_hook) (GimpContext *context,
++                                                            GtkWidget   *from);
 diff --git a/app/widgets/gimpviewrenderer.c b/app/widgets/gimpviewrenderer.c
 index 195e8d0..d722151 100644
 --- a/app/widgets/gimpviewrenderer.c

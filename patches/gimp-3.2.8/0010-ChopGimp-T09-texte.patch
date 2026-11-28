@@ -13,6 +13,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  app/display/chopgimp-canvashighlight.h |   38 +
  app/text/chopgimp-textfx.c             | 1729 +++++++++++++++
  app/text/chopgimp-textfx.h             |   61 +
+ app/text/gimpfontfactory.c             |  211 ++
  app/text/gimptext.c                    |   44 +-
  app/text/gimptext.h                    |    2 +
  app/text/gimptextlayer.c               |  407 +++-
@@ -28,7 +29,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  app/widgets/gimptextbuffer.h           |   19 +
  app/widgets/gimptextproxy.c            |   32 +-
  menus/dialogs-menuitems.ui.in          |    9 +
- 23 files changed, 6642 insertions(+), 24 deletions(-)
+ 24 files changed, 6853 insertions(+), 24 deletions(-)
  create mode 100644 app/dialogs/chopgimp-textpanels.c
  create mode 100644 app/dialogs/chopgimp-textpanels.h
  create mode 100644 app/display/chopgimp-canvashighlight.c
@@ -4891,6 +4892,260 @@ index 0000000..64b28d4
 +
 +/*  a pattern as a cairo surface (in gimptextlayer.c)  */
 +cairo_surface_t * chopgimp_text_layer_pattern_surface (GimpPattern *pattern);
+diff --git a/app/text/gimpfontfactory.c b/app/text/gimpfontfactory.c
+index f74a741..a5b4e43 100644
+--- a/app/text/gimpfontfactory.c
++++ b/app/text/gimpfontfactory.c
+@@ -29,6 +29,7 @@
+ #endif
+ 
+ #include <fcntl.h>
++#include <string.h>
+ #include <glib/gstdio.h>
+ #include <gdk-pixbuf/gdk-pixbuf.h>
+ #include <pango/pangocairo.h>
+@@ -65,10 +66,19 @@ struct _GimpFontFactoryPrivate
+   gchar        *sysconf;
+   PangoContext *pango_context;
+   gchar        *pending_error;
++
++  /*  ChopGimp 4.2.11: the font folders are watched, a font installed
++   *  while ChopGimp runs appears in the lists without a rescan
++   */
++  GList        *monitors;
++  guint         watch_id;
+ };
+ 
+ #define GET_PRIVATE(obj) (((GimpFontFactory *) (obj))->priv)
+ 
++static void       chopgimp_font_watch_start         (GimpFontFactory *factory);
++static void       chopgimp_font_watch_stop          (GimpFontFactory *factory);
++
+ 
+ static void       gimp_font_factory_data_init       (GimpDataFactory *factory,
+                                                      GimpContext     *context);
+@@ -175,6 +185,7 @@ gimp_font_factory_finalize (GObject  *object)
+   g_free (GET_PRIVATE (font_factory)->conf);
+   g_free (GET_PRIVATE (font_factory)->pending_error);
+   g_clear_object (&GET_PRIVATE (font_factory)->pango_context);
++  chopgimp_font_watch_stop (font_factory);
+   FcConfigDestroy (FcConfigGetCurrent ());
+ 
+   G_OBJECT_CLASS (parent_class)->finalize (object);
+@@ -276,6 +287,8 @@ gimp_font_factory_load_async_callback (GimpAsync       *async,
+       /* only create aliases if there is at least one font available */
+       if (num_fonts > 0)
+         gimp_font_factory_load_aliases (container, context);
++
++      chopgimp_font_watch_start (factory);
+     }
+ 
+   gimp_container_thaw (container);
+@@ -397,6 +410,204 @@ gimp_font_factory_load (GimpFontFactory *factory)
+   g_object_unref (async);
+ }
+ 
++/*  ChopGimp 4.2.11: watch the font folders (fontconfig's list, which
++ *  holds the subfolders too, plus ChopGimp's own font folders). The
++ *  system tells us when a file changes: nothing runs while no font is
++ *  installed. A font added or removed rescans the list 2 seconds after
++ *  the last change, like « Rescan Font List ». CHOPGIMP_NO_FONT_WATCH=1
++ *  turns it off.
++ */
++static gboolean
++chopgimp_font_watch_is_font (GFile *file)
++{
++  static const gchar *exts[] = { ".ttf", ".otf", ".ttc", ".otc", ".pfa",
++                                 ".pfb", ".woff", ".woff2", ".pcf", ".bdf",
++                                 ".dfont", ".t1", ".gz", NULL };
++  gchar    *base;
++  gchar    *low;
++  gboolean  ret = FALSE;
++
++  if (! file)
++    return FALSE;
++
++  base = g_file_get_basename (file);
++  low  = g_ascii_strdown (base ? base : "", -1);
++
++  for (gint i = 0; exts[i] && ! ret; i++)
++    ret = g_str_has_suffix (low, exts[i]);
++
++  /*  a new folder of fonts (unzipped family…): no extension, no dot  */
++  if (! ret && low[0] != '.' && ! strchr (low, '.'))
++    ret = TRUE;
++
++  g_free (low);
++  g_free (base);
++
++  return ret;
++}
++
++static gboolean
++chopgimp_font_watch_timeout (gpointer data)
++{
++  GimpFontFactory *factory = data;
++  GimpDataFactory *dfac    = GIMP_DATA_FACTORY (factory);
++
++  /*  a scan is already running: try again a bit later  */
++  if (! gimp_async_set_is_empty (gimp_data_factory_get_async_set (dfac)))
++    return G_SOURCE_CONTINUE;
++
++  GET_PRIVATE (factory)->watch_id = 0;
++
++  gimp_data_factory_data_refresh (dfac,
++                                  gimp_get_user_context (gimp_data_factory_get_gimp (dfac)));
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++chopgimp_font_watch_changed (GFileMonitor      *monitor,
++                             GFile             *file,
++                             GFile             *other,
++                             GFileMonitorEvent  event,
++                             GimpFontFactory   *factory)
++{
++  switch (event)
++    {
++    case G_FILE_MONITOR_EVENT_CREATED:
++    case G_FILE_MONITOR_EVENT_DELETED:
++    case G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT:
++    case G_FILE_MONITOR_EVENT_MOVED_IN:
++    case G_FILE_MONITOR_EVENT_MOVED_OUT:
++    case G_FILE_MONITOR_EVENT_RENAMED:
++      break;
++
++    default:
++      return;
++    }
++
++  /*  fontconfig's own files (.uuid, caches) are not fonts: no loop  */
++  if (! chopgimp_font_watch_is_font (file) &&
++      ! chopgimp_font_watch_is_font (other))
++    return;
++
++  if (GET_PRIVATE (factory)->watch_id)
++    g_source_remove (GET_PRIVATE (factory)->watch_id);
++
++  GET_PRIVATE (factory)->watch_id =
++    g_timeout_add_seconds (2, chopgimp_font_watch_timeout, factory);
++}
++
++static void
++chopgimp_font_watch_add (GimpFontFactory *factory,
++                         GHashTable      *seen,
++                         GFile           *dir)
++{
++  GFileMonitor *monitor;
++  gchar        *path = g_file_get_path (dir);
++
++  if (! path || g_hash_table_contains (seen, path) ||
++      ! g_file_test (path, G_FILE_TEST_IS_DIR))
++    {
++      g_free (path);
++      return;
++    }
++
++  g_hash_table_add (seen, path);
++
++  monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES,
++                                      NULL, NULL);
++  if (! monitor)
++    return;
++
++  g_signal_connect (monitor, "changed",
++                    G_CALLBACK (chopgimp_font_watch_changed),
++                    factory);
++
++  GET_PRIVATE (factory)->monitors =
++    g_list_prepend (GET_PRIVATE (factory)->monitors, monitor);
++}
++
++static void
++chopgimp_font_watch_stop (GimpFontFactory *factory)
++{
++  GimpFontFactoryPrivate *priv = GET_PRIVATE (factory);
++
++  if (priv->watch_id)
++    {
++      g_source_remove (priv->watch_id);
++      priv->watch_id = 0;
++    }
++
++  for (GList *l = priv->monitors; l; l = l->next)
++    {
++      g_signal_handlers_disconnect_by_func (l->data,
++                                            chopgimp_font_watch_changed,
++                                            factory);
++      g_file_monitor_cancel (l->data);
++      g_object_unref (l->data);
++    }
++
++  g_clear_pointer (&priv->monitors, g_list_free);
++}
++
++static void
++chopgimp_font_watch_start (GimpFontFactory *factory)
++{
++  GHashTable *seen;
++  FcStrList  *dirs;
++  FcChar8    *dir;
++  GList      *path;
++  gchar      *user_fonts;
++
++  /*  rebuilt after each scan: a new subfolder gets its watch too  */
++  chopgimp_font_watch_stop (factory);
++
++  if (g_getenv ("CHOPGIMP_NO_FONT_WATCH"))
++    return;
++
++  seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++
++  dirs = FcConfigGetFontDirs (FcConfigGetCurrent ());
++  if (dirs)
++    {
++      while ((dir = FcStrListNext (dirs)))
++        {
++          GFile *file = g_file_new_for_path ((const gchar *) dir);
++
++          chopgimp_font_watch_add (factory, seen, file);
++          g_object_unref (file);
++        }
++
++      FcStrListDone (dirs);
++    }
++
++  path = gimp_data_factory_get_data_path (GIMP_DATA_FACTORY (factory));
++  for (GList *l = path; l; l = l->next)
++    chopgimp_font_watch_add (factory, seen, l->data);
++  g_list_free_full (path, (GDestroyNotify) g_object_unref);
++
++  /*  the personal font folders, even when fontconfig did not list them  */
++  user_fonts = g_build_filename (g_get_user_data_dir (), "fonts", NULL);
++  {
++    GFile *file = g_file_new_for_path (user_fonts);
++
++    chopgimp_font_watch_add (factory, seen, file);
++    g_object_unref (file);
++  }
++  g_free (user_fonts);
++
++  user_fonts = g_build_filename (g_get_home_dir (), ".fonts", NULL);
++  {
++    GFile *file = g_file_new_for_path (user_fonts);
++
++    chopgimp_font_watch_add (factory, seen, file);
++    g_object_unref (file);
++  }
++  g_free (user_fonts);
++
++  g_hash_table_unref (seen);
++}
++
+ static gboolean
+ gimp_font_factory_load_fonts_conf (FcConfig *config,
+                                    GFile    *fonts_conf)
 diff --git a/app/text/gimptext.c b/app/text/gimptext.c
 index d704d93..1e2561b 100644
 --- a/app/text/gimptext.c

@@ -40,7 +40,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/path/chopgimp-vrecolor.h                |  159 +
  app/path/gimpvectorlayer.c                  |  174 +-
  app/path/gimpvectorlayer.h                  |    3 +
- app/tools/chopgimp-vobjecttool.c            | 1710 ++++
+ app/tools/chopgimp-vobjecttool.c            | 1712 ++++
  app/tools/chopgimp-vobjecttool.h            |   93 +
  app/tools/chopgimp-vsnap.c                  | 1422 +++
  app/tools/chopgimp-vsnap.h                  |   93 +
@@ -56,7 +56,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/meson.build                     |   10 +
  plug-ins/common/file-svg-vobjects.h         | 2222 +++++
  plug-ins/common/file-svg.c                  |  165 +-
- 46 files changed, 31009 insertions(+), 41 deletions(-)
+ 46 files changed, 31011 insertions(+), 41 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -20099,10 +20099,10 @@ index cde9e07..536881a 100644
  struct _GimpVectorLayerClass
 diff --git a/app/tools/chopgimp-vobjecttool.c b/app/tools/chopgimp-vobjecttool.c
 new file mode 100644
-index 0000000..50d570f
+index 0000000..2864016
 --- /dev/null
 +++ b/app/tools/chopgimp-vobjecttool.c
-@@ -0,0 +1,1710 @@
+@@ -0,0 +1,1712 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -20177,6 +20177,7 @@ index 0000000..50d570f
 +#include "display/gimpdisplayshell.h"
 +#include "display/gimpdisplayshell-transform.h"
 +
++#include "chopgimp-tools.h"
 +#include "chopgimp-vobjecttool.h"
 +#include "chopgimp-vsnap.h"
 +#include "gimpdrawtool.h"
@@ -20440,7 +20441,8 @@ index 0000000..50d570f
 +  if (! chopgimp_vobjects_enabled () || ! auto_select)
 +    return active;
 +
-+  picked = gimp_image_pick_layer (image, coords->x, coords->y, NULL);
++  /*  4.2.11: same picking as the Move tool (a text by its frame)  */
++  picked = chopgimp_pick_layer (image, coords->x, coords->y);
 +
 +  if (! picked || GIMP_LAYER (active) == picked)
 +    return active;
