@@ -25,6 +25,9 @@ vanilla = "--vanilla" in sys.argv
 m = json.load(open(os.path.join(FP, "upstream", "org.gimp.GIMP.json")))
 m["app-id"] = APP_ID
 m["finish-args"] = [a for a in m["finish-args"] if not a.startswith("--filesystem=xdg-config/GIMP")]
+# 4.2.15 : Aide > Rechercher une mise à jour installe le nouveau paquet
+# (flatpak-spawn --host flatpak install --bundle)
+m["finish-args"].append("--talk-name=org.freedesktop.Flatpak")
 m.pop("add-extensions", None)
 m["tags"] = ["GTK+3", "photogimp"]
 

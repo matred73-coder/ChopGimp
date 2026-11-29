@@ -85,6 +85,7 @@ done
 cp "$SRC/config/toolrc" "$ETC/toolrc"
 cp "$SRC/config/templaterc" "$ETC/templaterc"
 cp "$SRC/config/shortcutsrc" "$ETC/shortcutsrc"          # lu grâce au patch 0001
+cp "$SRC/config/mybrush-categories.ini" "$ETC/mybrush-categories.ini"  # 4.2.12 : brosses MyPaint par catégorie
 python3 "$SRC/tools/wheel_ps.py" "$ETC/controllerrc"
 python3 "$SRC/tools/tool_options.py" "$ETC/tool-options"  # lu grâce au patch 0001
 

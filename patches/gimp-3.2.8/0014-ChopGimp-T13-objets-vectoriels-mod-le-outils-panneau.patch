@@ -29,7 +29,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/display/gimpdisplayshell-appearance.h   |    4 +
  app/display/gimptoolpath.c                  |  290 +-
  app/display/gimptoolpath.h                  |    4 +
- app/gui/gui.c                               |  270 +
+ app/gui/gui.c                               |  308 +
  app/path/chopgimp-vcolors.c                 |  654 ++
  app/path/chopgimp-vcolors.h                 |  101 +
  app/path/chopgimp-vobject-ops.c             | 2701 ++++++
@@ -50,13 +50,15 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/chopgimp-appearance-editor.h    |   21 +
  app/widgets/chopgimp-global-colors-editor.c |  947 ++
  app/widgets/chopgimp-global-colors-editor.h |   25 +
+ app/widgets/chopgimp-harmony-editor.c       |  743 ++
+ app/widgets/chopgimp-harmony-editor.h       |   26 +
  app/widgets/chopgimp-objects-strip.c        | 1323 +++
  app/widgets/chopgimp-objects-strip.h        |   24 +
  app/widgets/gimphelp-ids.h                  |    1 +
- app/widgets/meson.build                     |   10 +
+ app/widgets/meson.build                     |   11 +
  plug-ins/common/file-svg-vobjects.h         | 2222 +++++
  plug-ins/common/file-svg.c                  |  165 +-
- 46 files changed, 31011 insertions(+), 41 deletions(-)
+ 48 files changed, 31819 insertions(+), 41 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -79,6 +81,8 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  create mode 100644 app/widgets/chopgimp-appearance-editor.h
  create mode 100644 app/widgets/chopgimp-global-colors-editor.c
  create mode 100644 app/widgets/chopgimp-global-colors-editor.h
+ create mode 100644 app/widgets/chopgimp-harmony-editor.c
+ create mode 100644 app/widgets/chopgimp-harmony-editor.h
  create mode 100644 app/widgets/chopgimp-objects-strip.c
  create mode 100644 app/widgets/chopgimp-objects-strip.h
  create mode 100644 plug-ins/common/file-svg-vobjects.h
@@ -4673,7 +4677,7 @@ index 7c44e23..2f3001a 100644
  void             gimp_tool_path_shift_start     (GimpToolPath     *tool_path);
  void             gimp_tool_path_insert_anchor   (GimpToolPath     *tool_path);
 diff --git a/app/gui/gui.c b/app/gui/gui.c
-index 74a7ced..0501b74 100644
+index 74a7ced..896d9f5 100644
 --- a/app/gui/gui.c
 +++ b/app/gui/gui.c
 @@ -18,6 +18,9 @@
@@ -4705,16 +4709,19 @@ index 74a7ced..0501b74 100644
  
  #include "tools/gimp-tools.h"
  #include "tools/gimptool.h"
-@@ -112,6 +120,8 @@
+@@ -111,7 +119,11 @@
+ 
  #endif /* GDK_WINDOWING_QUARTZ */
  
++#include "pdb/gimppdb.h"
++
  #include "gimp-intl.h"
 +#include "chopgimp-crash.h"
 +#include "chopgimp-autosave.h"
  
  
  /*  local function prototypes  */
-@@ -173,6 +183,42 @@ static GimpUIConfigurer *ui_configurer    = NULL;
+@@ -173,6 +185,42 @@ static GimpUIConfigurer *ui_configurer    = NULL;
  static GdkMonitor       *initial_monitor  = NULL;
  
  
@@ -4757,7 +4764,7 @@ index 74a7ced..0501b74 100644
  /*  public functions  */
  
  void
-@@ -298,6 +344,7 @@ gui_init (Gimp         *gimp,
+@@ -298,6 +346,7 @@ gui_init (Gimp         *gimp,
  
    gimp_dnd_init (gimp);
  
@@ -4765,7 +4772,7 @@ index 74a7ced..0501b74 100644
    themes_init (gimp);
    gimp_canvas_styles_init ();
  
-@@ -622,6 +669,190 @@ gui_restore_callback (Gimp               *gimp,
+@@ -622,6 +671,217 @@ gui_restore_callback (Gimp               *gimp,
    gimp_tools_restore (gimp);
  }
  
@@ -4909,6 +4916,33 @@ index 74a7ced..0501b74 100644
 + *  le rapport complet est dans <gimpdir>/crash-reports/, celui du
 + *  traceur dans CrashLog/)
 + */
++/*  ChopGimp 4.2.15: Aide > Rechercher une mise à jour, in its automatic
++ *  mode (plug-in chopgimp_update)
++ */
++static gboolean
++chopgimp_update_check (gpointer data)
++{
++  Gimp           *gimp  = data;
++  GError         *error = NULL;
++  GimpValueArray *rv;
++
++  if (! gimp_pdb_lookup_procedure (gimp->pdb, "chopgimp-update-check"))
++    return G_SOURCE_REMOVE;
++
++  rv = gimp_pdb_execute_procedure_by_name (gimp->pdb,
++                                           gimp_get_user_context (gimp),
++                                           NULL, &error,
++                                           "chopgimp-update-check",
++                                           GIMP_TYPE_RUN_MODE, GIMP_RUN_NONINTERACTIVE,
++                                           G_TYPE_BOOLEAN,     TRUE,
++                                           G_TYPE_NONE);
++  if (rv)
++    gimp_value_array_unref (rv);
++  g_clear_error (&error);
++
++  return G_SOURCE_REMOVE;
++}
++
 +static gboolean
 +chopgimp_crash_previous (gpointer data)
 +{
@@ -4956,7 +4990,7 @@ index 74a7ced..0501b74 100644
  static void
  gui_restore_after_callback (Gimp               *gimp,
                              GimpInitStatusFunc  status_callback)
-@@ -716,6 +947,31 @@ gui_restore_after_callback (Gimp               *gimp,
+@@ -716,6 +976,37 @@ gui_restore_after_callback (Gimp               *gimp,
    /*  indicate that the application has finished loading  */
    gdk_notify_startup_complete ();
  
@@ -4976,6 +5010,12 @@ index 74a7ced..0501b74 100644
 +
 +  /*  ChopGimp: recent brushes of the popup palette, from the start  */
 +  chopgimp_popup_palette_track (gimp);
++
++  /*  ChopGimp 4.2.15: is there a newer ChopGimp? (the plug-in checks at
++   *  most once a day and says nothing unless there is one)
++   */
++  if (! g_getenv ("CHOPGIMP_NO_UPDATE_CHECK") && ! gimp->no_interface)
++    g_timeout_add_seconds (20, chopgimp_update_check, gimp);
 +  if (g_getenv ("CHOPGIMP_CRASH_TEST"))
 +    {
 +      const gchar *v      = g_getenv ("CHOPGIMP_CRASH_TEST");
@@ -4988,7 +5028,7 @@ index 74a7ced..0501b74 100644
    /*  clear startup monitor variables  */
    initial_monitor = NULL;
  }
-@@ -752,6 +1008,20 @@ gui_exit_callback (Gimp     *gimp,
+@@ -752,6 +1043,20 @@ gui_exit_callback (Gimp     *gimp,
  
    gimp->message_handler = GIMP_CONSOLE;
  
@@ -5009,6 +5049,16 @@ index 74a7ced..0501b74 100644
    gui_unique_exit ();
  
    /* If any modifier is set when quitting (typically when exiting with
+@@ -763,6 +1068,9 @@ gui_exit_callback (Gimp     *gimp,
+   if  (active_tool && active_tool->focus_display)
+     gimp_tool_set_modifier_state  (active_tool, 0, active_tool->focus_display);
+ 
++  /*  ChopGimp 4.2.12: the session keeps the panels of before the mode Toile  */
++  windows_canvas_mode_leave (gimp);
++
+   if (gui_config->save_session_info)
+     session_save (gimp, FALSE);
+ 
 diff --git a/app/path/chopgimp-vcolors.c b/app/path/chopgimp-vcolors.c
 new file mode 100644
 index 0000000..bedb751
@@ -28324,6 +28374,787 @@ index 0000000..b931e52
 +                                               gint               size);
 +void        chopgimp_global_swatch_set_color  (GtkWidget         *swatch,
 +                                               GeglColor         *color);
+diff --git a/app/widgets/chopgimp-harmony-editor.c b/app/widgets/chopgimp-harmony-editor.c
+new file mode 100644
+index 0000000..05cb166
+--- /dev/null
++++ b/app/widgets/chopgimp-harmony-editor.c
+@@ -0,0 +1,743 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-harmony-editor.c — ChopGimp 4.2.13: the « Harmonies » dockable,
++ * colors that go together, always at hand while painting
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*  « Harmonies »:
++ *
++ *    [Triade ▾]
++ *        ◯  the hue ring, a marker per color of the harmony; dragging
++ *           any marker turns the whole harmony
++ *    ▫ ▫ ▫    lighter tints
++ *    ■ ■ ■    the colors of the harmony (bigger)
++ *    ▪ ▪ ▪    darker shades
++ *    [Enregistrer en palette]
++ *
++ *  The harmony is built on the foreground color (its hue, saturation and
++ *  value). A click on a swatch makes it the foreground color, Maj+clic
++ *  the background color; the harmony stays where it is (the panel does
++ *  not re-base on the colors it sets itself). Any other change of the
++ *  foreground color re-bases it.
++ *
++ *  The harmonies are those of « Harmonies de couleurs… » and of
++ *  Objet > Redéfinir les couleurs (path/chopgimp-vrecolor.c).
++ */
++
++#include "config.h"
++
++#include <math.h>
++#include <string.h>
++
++#include <gegl.h>
++#include <gtk/gtk.h>
++
++#include "libgimpbase/gimpbase.h"
++#include "libgimpcolor/gimpcolor.h"
++#include "libgimpwidgets/gimpwidgets.h"
++
++#include "widgets-types.h"
++
++#include "core/gimp.h"
++#include "core/gimpcontext.h"
++#include "core/gimpdatafactory.h"
++#include "core/gimppalette.h"
++
++#include "gimpeditor.h"
++#include "gimphelp-ids.h"
++
++#include "chopgimp-harmony-editor.h"
++
++#include "gimp-intl.h"
++
++
++#define N_SHADES   5          /*  rows: 2 tints, the color, 2 shades  */
++#define MAX_COLORS 4
++#define RING_WIDTH 18.0
++
++/*  degrees, the base first (as in path/chopgimp-vrecolor.c)  */
++static const struct { const gchar *name; gint n; gdouble offsets[MAX_COLORS]; } harmonies[] =
++{
++  { N_("Complémentaire"),             2, { 0, 180 } },
++  { N_("Triade"),                     3, { 0, 120, 240 } },
++  { N_("Analogues"),                  3, { 0, -30, 30 } },
++  { N_("Tétrade"),                    4, { 0, 90, 180, 270 } },
++  { N_("Complémentaires adjacentes"), 3, { 0, 150, 210 } }
++};
++
++typedef struct
++{
++  Gimp        *gimp;
++  GimpContext *context;
++  GtkWidget   *editor;
++  GtkWidget   *combo;
++  GtkWidget   *wheel;
++  GtkWidget   *grid;
++
++  gdouble      hsv[3];        /*  the base, 0..1  */
++  gint         harmony;
++  gint         drag_offset;   /*  index of the marker being dragged, or -1  */
++  gboolean     setting;       /*  the panel is setting the foreground  */
++  GtkWidget   *save;
++  guint        label_id;
++  gdouble      colors[MAX_COLORS][N_SHADES][3];   /*  R'G'B' 0..1  */
++} Panel;
++
++
++/*  ─── colors ────────────────────────────────────────────────────────── */
++
++/*  HSV ↔ R'G'B', all 0..1  */
++static void
++panel_hsv_to_rgb (const gdouble *hsv,
++                  gdouble       *rgb)
++{
++  gdouble h = fmod (hsv[0], 1.0) * 6.0;
++  gdouble s = CLAMP (hsv[1], 0.0, 1.0);
++  gdouble v = CLAMP (hsv[2], 0.0, 1.0);
++  gint    i;
++  gdouble f, a, b, c;
++
++  if (h < 0.0)
++    h += 6.0;
++
++  i = (gint) floor (h) % 6;
++  f = h - floor (h);
++  a = v * (1.0 - s);
++  b = v * (1.0 - s * f);
++  c = v * (1.0 - s * (1.0 - f));
++
++  switch (i)
++    {
++    case 0:  rgb[0] = v; rgb[1] = c; rgb[2] = a; break;
++    case 1:  rgb[0] = b; rgb[1] = v; rgb[2] = a; break;
++    case 2:  rgb[0] = a; rgb[1] = v; rgb[2] = c; break;
++    case 3:  rgb[0] = a; rgb[1] = b; rgb[2] = v; break;
++    case 4:  rgb[0] = c; rgb[1] = a; rgb[2] = v; break;
++    default: rgb[0] = v; rgb[1] = a; rgb[2] = b; break;
++    }
++}
++
++static void
++panel_rgb_to_hsv (const gdouble *rgb,
++                  gdouble       *hsv)
++{
++  gdouble max = MAX (rgb[0], MAX (rgb[1], rgb[2]));
++  gdouble min = MIN (rgb[0], MIN (rgb[1], rgb[2]));
++  gdouble d   = max - min;
++  gdouble h   = 0.0;
++
++  if (d > 0.0)
++    {
++      if (max == rgb[0])
++        h = fmod ((rgb[1] - rgb[2]) / d, 6.0);
++      else if (max == rgb[1])
++        h = (rgb[2] - rgb[0]) / d + 2.0;
++      else
++        h = (rgb[0] - rgb[1]) / d + 4.0;
++
++      h /= 6.0;
++      if (h < 0.0)
++        h += 1.0;
++    }
++
++  hsv[0] = h;
++  hsv[1] = max > 0.0 ? d / max : 0.0;
++  hsv[2] = max;
++}
++
++static gdouble
++panel_wrap (gdouble hue)
++{
++  hue = fmod (hue, 1.0);
++
++  return hue < 0.0 ? hue + 1.0 : hue;
++}
++
++/*  the colors of the harmony and their tints / shades: toward white
++ *  (less saturation, more value) above, toward black below
++ */
++static void
++panel_compute (Panel *p)
++{
++  gint n = harmonies[p->harmony].n;
++
++  for (gint c = 0; c < n; c++)
++    {
++      gdouble base[3] = { panel_wrap (p->hsv[0] + harmonies[p->harmony].offsets[c] / 360.0),
++                          p->hsv[1], p->hsv[2] };
++
++      for (gint s = 0; s < N_SHADES; s++)
++        {
++          gdouble hsv[3] = { base[0], base[1], base[2] };
++          gdouble t;
++
++          if (s < N_SHADES / 2)          /*  tints  */
++            {
++              t      = (N_SHADES / 2 - s) / (gdouble) (N_SHADES / 2 + 1);
++              hsv[1] = base[1] * (1.0 - t);
++              hsv[2] = base[2] + (1.0 - base[2]) * t;
++            }
++          else if (s > N_SHADES / 2)     /*  shades  */
++            {
++              t      = (s - N_SHADES / 2) / (gdouble) (N_SHADES / 2 + 1);
++              hsv[2] = base[2] * (1.0 - t);
++            }
++
++          panel_hsv_to_rgb (hsv, p->colors[c][s]);
++        }
++    }
++}
++
++static void
++panel_from_foreground (Panel *p)
++{
++  GeglColor *fg = gimp_context_get_foreground (p->context);
++  gdouble    rgb[3] = { 0, 0, 0 };
++  gdouble    hsv[3];
++  gdouble    old_hue = p->hsv[0];
++
++  if (fg)
++    gegl_color_get_pixel (fg, babl_format ("R'G'B' double"), rgb);
++
++  panel_rgb_to_hsv (rgb, hsv);
++
++  p->hsv[0] = hsv[0];
++  p->hsv[1] = hsv[1];
++  p->hsv[2] = hsv[2];
++
++  /*  a gray, black or white has no hue: keep the markers where they
++   *  were and show colors (the foreground itself is left as it is)
++   */
++  if (hsv[1] < 0.05 || hsv[2] < 0.05)
++    {
++      p->hsv[0] = old_hue;
++      p->hsv[1] = 0.65;
++      p->hsv[2] = 0.85;
++    }
++}
++
++static void
++panel_refresh (Panel *p)
++{
++  panel_compute (p);
++
++  if (p->wheel)
++    gtk_widget_queue_draw (p->wheel);
++
++  if (p->grid)
++    gtk_widget_queue_draw (p->grid);
++}
++
++static void
++panel_set_paint (Panel         *p,
++                 const gdouble *rgb,
++                 gboolean       background)
++{
++  GeglColor *color = gegl_color_new (NULL);
++
++  gegl_color_set_pixel (color, babl_format ("R'G'B' double"), rgb);
++
++  p->setting = TRUE;
++  if (background)
++    gimp_context_set_background (p->context, color);
++  else
++    gimp_context_set_foreground (p->context, color);
++  p->setting = FALSE;
++
++  g_object_unref (color);
++}
++
++static void
++panel_foreground_changed (GimpContext *context,
++                          GeglColor   *color,
++                          Panel       *p)
++{
++  if (p->setting)
++    return;
++
++  panel_from_foreground (p);
++  panel_refresh (p);
++}
++
++
++/*  ─── the wheel ─────────────────────────────────────────────────────── */
++
++static void
++wheel_geometry (GtkWidget *widget,
++                gdouble   *cx,
++                gdouble   *cy,
++                gdouble   *radius)
++{
++  gint w = gtk_widget_get_allocated_width (widget);
++  gint h = gtk_widget_get_allocated_height (widget);
++
++  *cx     = w / 2.0;
++  *cy     = h / 2.0;
++  *radius = MIN (w, h) / 2.0 - 8.0;
++}
++
++/*  hue 0 (red) at the top, turning clockwise  */
++static void
++wheel_point (gdouble  cx,
++             gdouble  cy,
++             gdouble  r,
++             gdouble  hue,
++             gdouble *x,
++             gdouble *y)
++{
++  gdouble a = hue * 2.0 * G_PI - G_PI / 2.0;
++
++  *x = cx + r * cos (a);
++  *y = cy + r * sin (a);
++}
++
++static gboolean
++wheel_draw (GtkWidget *widget,
++            cairo_t   *cr,
++            Panel     *p)
++{
++  gdouble cx, cy, radius, mid;
++  gint    n = harmonies[p->harmony].n;
++
++  wheel_geometry (widget, &cx, &cy, &radius);
++
++  if (radius < RING_WIDTH)
++    return TRUE;
++
++  mid = radius - RING_WIDTH / 2.0;
++
++  /*  the hue ring, at the saturation and value of the base  */
++  for (gint i = 0; i < 360; i++)
++    {
++      gdouble hsv[3] = { i / 360.0, MAX (p->hsv[1], 0.35), MAX (p->hsv[2], 0.55) };
++      gdouble rgb[3];
++      gdouble a0 = (i - 0.6) / 360.0 * 2.0 * G_PI - G_PI / 2.0;
++      gdouble a1 = (i + 0.6) / 360.0 * 2.0 * G_PI - G_PI / 2.0;
++
++      panel_hsv_to_rgb (hsv, rgb);
++      cairo_set_source_rgb (cr, rgb[0], rgb[1], rgb[2]);
++      cairo_arc (cr, cx, cy, radius, a0, a1);
++      cairo_arc_negative (cr, cx, cy, radius - RING_WIDTH, a1, a0);
++      cairo_close_path (cr);
++      cairo_fill (cr);
++    }
++
++  /*  the spokes and the polygon of the harmony  */
++  cairo_set_line_width (cr, 1.5);
++  cairo_set_source_rgba (cr, 1, 1, 1, 0.55);
++
++  for (gint c = 0; c < n; c++)
++    {
++      gdouble x, y;
++
++      wheel_point (cx, cy, mid, p->hsv[0] + harmonies[p->harmony].offsets[c] / 360.0,
++                   &x, &y);
++      if (c == 0)
++        cairo_move_to (cr, x, y);
++      else
++        cairo_line_to (cr, x, y);
++    }
++
++  if (n > 2)
++    cairo_close_path (cr);
++  cairo_stroke (cr);
++
++  /*  the color of the base in the middle  */
++  cairo_set_source_rgb (cr, p->colors[0][N_SHADES / 2][0],
++                        p->colors[0][N_SHADES / 2][1],
++                        p->colors[0][N_SHADES / 2][2]);
++  cairo_arc (cr, cx, cy, MAX (6.0, (radius - RING_WIDTH) * 0.32), 0, 2 * G_PI);
++  cairo_fill_preserve (cr);
++  cairo_set_source_rgba (cr, 0, 0, 0, 0.5);
++  cairo_set_line_width (cr, 1.0);
++  cairo_stroke (cr);
++
++  /*  the markers, the base bigger  */
++  for (gint c = n - 1; c >= 0; c--)
++    {
++      gdouble x, y;
++      gdouble r = (c == 0) ? 9.0 : 7.0;
++
++      wheel_point (cx, cy, mid, p->hsv[0] + harmonies[p->harmony].offsets[c] / 360.0,
++                   &x, &y);
++
++      cairo_arc (cr, x, y, r, 0, 2 * G_PI);
++      cairo_set_source_rgb (cr, p->colors[c][N_SHADES / 2][0],
++                            p->colors[c][N_SHADES / 2][1],
++                            p->colors[c][N_SHADES / 2][2]);
++      cairo_fill_preserve (cr);
++      cairo_set_source_rgb (cr, 1, 1, 1);
++      cairo_set_line_width (cr, 2.5);
++      cairo_stroke_preserve (cr);
++      cairo_set_source_rgba (cr, 0, 0, 0, 0.6);
++      cairo_set_line_width (cr, 1.0);
++      cairo_stroke (cr);
++    }
++
++  return TRUE;
++}
++
++static gdouble
++wheel_hue_at (GtkWidget *widget,
++              gdouble    x,
++              gdouble    y)
++{
++  gdouble cx, cy, radius;
++
++  wheel_geometry (widget, &cx, &cy, &radius);
++
++  return panel_wrap ((atan2 (y - cy, x - cx) + G_PI / 2.0) / (2.0 * G_PI));
++}
++
++/*  the base follows the dragged marker; the foreground color too  */
++static void
++wheel_drag_to (Panel   *p,
++               gdouble  x,
++               gdouble  y)
++{
++  gdouble hue = wheel_hue_at (p->wheel, x, y);
++
++  p->hsv[0] = panel_wrap (hue - harmonies[p->harmony].offsets[p->drag_offset] / 360.0);
++
++  /*  a gray foreground: the harmony shows colors  */
++  if (p->hsv[1] < 0.05)
++    p->hsv[1] = 0.6;
++  if (p->hsv[2] < 0.05)
++    p->hsv[2] = 0.8;
++
++  panel_compute (p);
++  panel_set_paint (p, p->colors[0][N_SHADES / 2], FALSE);
++  panel_refresh (p);
++}
++
++static gboolean
++wheel_button_press (GtkWidget      *widget,
++                    GdkEventButton *event,
++                    Panel          *p)
++{
++  gdouble cx, cy, radius, mid;
++  gdouble best = G_MAXDOUBLE;
++  gint    n    = harmonies[p->harmony].n;
++
++  if (event->button != 1 || event->type != GDK_BUTTON_PRESS)
++    return FALSE;
++
++  wheel_geometry (widget, &cx, &cy, &radius);
++  mid = radius - RING_WIDTH / 2.0;
++
++  /*  the nearest marker; a click elsewhere on the ring moves the base  */
++  p->drag_offset = 0;
++
++  for (gint c = 0; c < n; c++)
++    {
++      gdouble x, y, d;
++
++      wheel_point (cx, cy, mid, p->hsv[0] + harmonies[p->harmony].offsets[c] / 360.0,
++                   &x, &y);
++      d = hypot (event->x - x, event->y - y);
++
++      if (d < 14.0 && d < best)
++        {
++          best           = d;
++          p->drag_offset = c;
++        }
++    }
++
++  wheel_drag_to (p, event->x, event->y);
++
++  return TRUE;
++}
++
++static gboolean
++wheel_motion (GtkWidget      *widget,
++              GdkEventMotion *event,
++              Panel          *p)
++{
++  if (p->drag_offset < 0 || ! (event->state & GDK_BUTTON1_MASK))
++    return FALSE;
++
++  wheel_drag_to (p, event->x, event->y);
++  gdk_event_request_motions (event);
++
++  return TRUE;
++}
++
++static gboolean
++wheel_button_release (GtkWidget      *widget,
++                      GdkEventButton *event,
++                      Panel          *p)
++{
++  p->drag_offset = -1;
++
++  return FALSE;
++}
++
++
++/*  ─── the swatches ──────────────────────────────────────────────────── */
++
++static gboolean
++grid_cell (Panel   *p,
++           gdouble  x,
++           gdouble  y,
++           gint    *color,
++           gint    *shade)
++{
++  gint n = harmonies[p->harmony].n;
++  gint w = gtk_widget_get_allocated_width (p->grid);
++  gint h = gtk_widget_get_allocated_height (p->grid);
++
++  if (x < 0 || y < 0 || x >= w || y >= h || n < 1)
++    return FALSE;
++
++  *color = CLAMP ((gint) (x / (w / (gdouble) n)), 0, n - 1);
++  *shade = CLAMP ((gint) (y / (h / (gdouble) N_SHADES)), 0, N_SHADES - 1);
++
++  return TRUE;
++}
++
++static gboolean
++grid_draw (GtkWidget *widget,
++           cairo_t   *cr,
++           Panel     *p)
++{
++  gint    n  = harmonies[p->harmony].n;
++  gdouble w  = gtk_widget_get_allocated_width (widget);
++  gdouble h  = gtk_widget_get_allocated_height (widget);
++  gdouble cw = w / n;
++  gdouble ch = h / N_SHADES;
++
++  for (gint c = 0; c < n; c++)
++    for (gint s = 0; s < N_SHADES; s++)
++      {
++        gdouble inset = (s == N_SHADES / 2) ? 1.0 : 3.0;
++        gdouble x     = c * cw + inset;
++        gdouble y     = s * ch + inset;
++
++        cairo_rectangle (cr, x, y, cw - 2 * inset, ch - 2 * inset);
++        cairo_set_source_rgb (cr, p->colors[c][s][0], p->colors[c][s][1],
++                              p->colors[c][s][2]);
++        cairo_fill_preserve (cr);
++        cairo_set_source_rgba (cr, 0, 0, 0, 0.45);
++        cairo_set_line_width (cr, 1.0);
++        cairo_stroke (cr);
++      }
++
++  return TRUE;
++}
++
++static gboolean
++grid_button_press (GtkWidget      *widget,
++                   GdkEventButton *event,
++                   Panel          *p)
++{
++  gint c, s;
++
++  if (event->button != 1 || event->type != GDK_BUTTON_PRESS ||
++      ! grid_cell (p, event->x, event->y, &c, &s))
++    return FALSE;
++
++  panel_set_paint (p, p->colors[c][s], (event->state & GDK_SHIFT_MASK) != 0);
++
++  return TRUE;
++}
++
++static gboolean
++grid_query_tooltip (GtkWidget  *widget,
++                    gint        x,
++                    gint        y,
++                    gboolean    keyboard,
++                    GtkTooltip *tooltip,
++                    Panel      *p)
++{
++  gint   c, s;
++  gchar *text;
++
++  if (keyboard || ! grid_cell (p, x, y, &c, &s))
++    return FALSE;
++
++  text = g_strdup_printf (_("#%02x%02x%02x\nClic : premier plan · Maj+clic : arrière-plan"),
++                          (gint) lround (p->colors[c][s][0] * 255),
++                          (gint) lround (p->colors[c][s][1] * 255),
++                          (gint) lround (p->colors[c][s][2] * 255));
++  gtk_tooltip_set_text (tooltip, text);
++  g_free (text);
++
++  return TRUE;
++}
++
++
++/*  ─── actions ───────────────────────────────────────────────────────── */
++
++static void
++combo_changed (GtkComboBox *combo,
++               Panel       *p)
++{
++  p->harmony = CLAMP (gtk_combo_box_get_active (combo), 0,
++                      (gint) G_N_ELEMENTS (harmonies) - 1);
++  panel_refresh (p);
++}
++
++static gboolean
++save_label_reset (gpointer data)
++{
++  Panel *p = data;
++
++  gtk_button_set_label (GTK_BUTTON (p->save), _("Enregistrer en palette"));
++  p->label_id = 0;
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++save_clicked (GtkWidget *button,
++              Panel     *p)
++{
++  GimpDataFactory *factory = p->gimp->palette_factory;
++  GimpData        *data;
++  GimpPalette     *palette;
++  gchar           *name;
++  gint             n = harmonies[p->harmony].n;
++
++  name = g_strdup_printf (_("Harmonie — %s"), _(harmonies[p->harmony].name));
++  data = gimp_data_factory_data_new (factory, p->context, name);
++  g_free (name);
++
++  if (! GIMP_IS_PALETTE (data))
++    return;
++
++  palette = GIMP_PALETTE (data);
++
++  /*  by color: the color, then its tints and shades  */
++  for (gint c = 0; c < n; c++)
++    for (gint s = 0; s < N_SHADES; s++)
++      {
++        GeglColor *color = gegl_color_new (NULL);
++
++        gegl_color_set_pixel (color, babl_format ("R'G'B' double"), p->colors[c][s]);
++        gimp_palette_add_entry (palette, -1, NULL, color);
++        g_object_unref (color);
++      }
++
++  gimp_palette_set_columns (palette, N_SHADES);
++  gimp_data_factory_data_save_single (factory, data, NULL);
++  gimp_context_set_palette (p->context, palette);
++
++  /*  a short confirmation on the button rather than a dialog  */
++  gtk_button_set_label (GTK_BUTTON (button), _("✓ Palette créée (panneau Palettes)"));
++  if (p->label_id)
++    g_source_remove (p->label_id);
++  p->label_id = g_timeout_add_seconds (2, save_label_reset, p);
++}
++
++
++/*  ─── construction ──────────────────────────────────────────────────── */
++
++static void
++panel_free (Panel *p)
++{
++  if (p->label_id)
++    g_source_remove (p->label_id);
++
++  g_signal_handlers_disconnect_by_data (p->context, p);
++  g_free (p);
++}
++
++GtkWidget *
++chopgimp_harmony_editor_new (GimpDialogFactory *factory,
++                             GimpContext       *context,
++                             GimpUIManager     *ui_manager,
++                             gint               view_size)
++{
++  Panel     *p      = g_new0 (Panel, 1);
++  GtkWidget *editor = g_object_new (GIMP_TYPE_EDITOR, NULL);
++  GtkWidget *box    = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++  GtkWidget *scrolled;
++  GtkWidget *button;
++
++  p->gimp        = context->gimp;
++  p->context     = gimp_get_user_context (context->gimp);
++  p->editor      = editor;
++  p->harmony     = 1;     /*  Triade  */
++  p->drag_offset = -1;
++
++  gtk_style_context_add_class (gtk_widget_get_style_context (editor),
++                               "chopgimp-harmonies");
++
++  /*  short docks (mode Toile, Peinture): the panel scrolls  */
++  scrolled = gtk_scrolled_window_new (NULL, NULL);
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled),
++                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scrolled), TRUE);
++  gtk_box_pack_start (GTK_BOX (editor), scrolled, TRUE, TRUE, 0);
++  gtk_widget_show (scrolled);
++
++  gtk_container_set_border_width (GTK_CONTAINER (box), 6);
++  gtk_container_add (GTK_CONTAINER (scrolled), box);
++
++  g_object_set_data_full (G_OBJECT (editor), "chopgimp-panel", p,
++                          (GDestroyNotify) panel_free);
++
++  p->combo = gtk_combo_box_text_new ();
++  for (guint i = 0; i < G_N_ELEMENTS (harmonies); i++)
++    gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (p->combo), _(harmonies[i].name));
++  gtk_combo_box_set_active (GTK_COMBO_BOX (p->combo), p->harmony);
++  gimp_help_set_help_data (p->combo, _("Type d'harmonie, construite sur la couleur de "
++                                       "premier plan"), NULL);
++  gtk_box_pack_start (GTK_BOX (box), p->combo, FALSE, FALSE, 0);
++
++  p->wheel = gtk_drawing_area_new ();
++  gtk_widget_set_size_request (p->wheel, 130, 130);
++  gtk_widget_add_events (p->wheel, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
++                                   GDK_BUTTON1_MOTION_MASK | GDK_POINTER_MOTION_HINT_MASK);
++  gimp_help_set_help_data (p->wheel, _("Faites tourner un repère : toute l'harmonie "
++                                       "suit, et la couleur de base devient la couleur "
++                                       "de premier plan"), NULL);
++  gtk_box_pack_start (GTK_BOX (box), p->wheel, TRUE, TRUE, 0);
++
++  p->grid = gtk_drawing_area_new ();
++  gtk_widget_set_size_request (p->grid, 130, 20 * N_SHADES);
++  gtk_widget_add_events (p->grid, GDK_BUTTON_PRESS_MASK);
++  gtk_widget_set_has_tooltip (p->grid, TRUE);
++  gtk_box_pack_start (GTK_BOX (box), p->grid, FALSE, FALSE, 0);
++
++  button = p->save = gtk_button_new_with_label (_("Enregistrer en palette"));
++  gimp_help_set_help_data (button, _("Crée une palette avec ces couleurs et leurs "
++                                     "nuances"), NULL);
++  gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
++
++  gtk_widget_show_all (box);
++
++  g_signal_connect (p->combo, "changed", G_CALLBACK (combo_changed), p);
++  g_signal_connect (p->wheel, "draw", G_CALLBACK (wheel_draw), p);
++  g_signal_connect (p->wheel, "button-press-event", G_CALLBACK (wheel_button_press), p);
++  g_signal_connect (p->wheel, "motion-notify-event", G_CALLBACK (wheel_motion), p);
++  g_signal_connect (p->wheel, "button-release-event", G_CALLBACK (wheel_button_release), p);
++  g_signal_connect (p->grid, "draw", G_CALLBACK (grid_draw), p);
++  g_signal_connect (p->grid, "button-press-event", G_CALLBACK (grid_button_press), p);
++  g_signal_connect (p->grid, "query-tooltip", G_CALLBACK (grid_query_tooltip), p);
++  g_signal_connect (button, "clicked", G_CALLBACK (save_clicked), p);
++
++  g_signal_connect (p->context, "foreground-changed",
++                    G_CALLBACK (panel_foreground_changed), p);
++
++  p->hsv[0] = 0.0;
++  panel_from_foreground (p);
++  panel_compute (p);
++
++  return editor;
++}
+diff --git a/app/widgets/chopgimp-harmony-editor.h b/app/widgets/chopgimp-harmony-editor.h
+new file mode 100644
+index 0000000..f7cdf9b
+--- /dev/null
++++ b/app/widgets/chopgimp-harmony-editor.h
+@@ -0,0 +1,26 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-harmony-editor.h — ChopGimp 4.2.13: the « Harmonies » dockable
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++GtkWidget * chopgimp_harmony_editor_new (GimpDialogFactory *factory,
++                                         GimpContext       *context,
++                                         GimpUIManager     *ui_manager,
++                                         gint               view_size);
 diff --git a/app/widgets/chopgimp-objects-strip.c b/app/widgets/chopgimp-objects-strip.c
 new file mode 100644
 index 0000000..107ba8f
@@ -29696,16 +30527,17 @@ index 0164c30..171a70d 100644
  #define GIMP_HELP_VIEW_SHOW_RULERS                "gimp-view-show-rulers"
  #define GIMP_HELP_VIEW_SHOW_SCROLLBARS            "gimp-view-show-scrollbars"
 diff --git a/app/widgets/meson.build b/app/widgets/meson.build
-index d51b375..2c2953c 100644
+index d51b375..0e10733 100644
 --- a/app/widgets/meson.build
 +++ b/app/widgets/meson.build
-@@ -256,6 +256,16 @@ libappwidgets_sources = [
+@@ -256,6 +256,17 @@ libappwidgets_sources = [
    'gimpviewrenderer.c',
    'gimpviewrendererbrush.c',
    'gimpviewrendererbuffer.c',
 +  'chopgimp-appearance-editor.c',
 +  'chopgimp-width-profile-box.c',
 +  'chopgimp-global-colors-editor.c',
++  'chopgimp-harmony-editor.c',
 +  'chopgimp-symbols-editor.c',
 +  'chopgimp-transform-editor.c',
 +  'chopgimp-fx-strip.c',

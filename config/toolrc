@@ -174,9 +174,16 @@
         (GimpToolInfo "gimp-perspective-clone-tool"
             (icon-name "gimp-tool-perspective-clone")
             (visible yes))))
-(GimpToolInfo "gimp-direct-select-tool"
-    (icon-name "chopgimp-tool-direct-select")
-    (visible yes))
+(GimpToolGroup "tool group"
+    (visible yes)
+    (active-tool "gimp-direct-select-tool")
+    (children
+        (GimpToolInfo "gimp-direct-select-tool"
+            (icon-name "chopgimp-tool-direct-select")
+            (visible yes))
+        (GimpToolInfo "gimp-direct-lasso-tool"
+            (icon-name "chopgimp-tool-direct-lasso")
+            (visible yes))))
 (GimpToolGroup "tool group"
     (visible yes)
     (active-tool "gimp-path-tool")

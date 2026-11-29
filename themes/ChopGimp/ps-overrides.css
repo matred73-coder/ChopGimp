@@ -1441,3 +1441,28 @@ radiobutton radio:checked {
   border-radius: 14px;
   font-weight: bold;
 }
+
+/* 4.2.12 : mode Toile — « Quitter le mode Toile » dans la barre d'options */
+button.chopgimp-canvas-exit {
+  background-color: @ps-accent;
+  border: 1px solid @ps-accent;
+  border-radius: 12px;
+  padding: 1px 12px;
+  color: @ps-on-accent;
+}
+
+button.chopgimp-canvas-exit label,
+button.chopgimp-canvas-exit image {
+  color: @ps-on-accent;
+}
+
+button.chopgimp-canvas-exit:hover {
+  background-color: @ps-accent-hover;
+  border-color: @ps-accent-hover;
+}
+
+/* 4.2.12 : liste « Brosse » : description de la catégorie */
+menu.chopgimp-brush-menu menuitem.chopgimp-brush-menu-heading label,
+.chopgimp-brush-menu-heading label {
+  font-style: italic;
+}

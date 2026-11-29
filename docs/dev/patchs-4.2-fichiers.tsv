@@ -315,6 +315,8 @@ app/propgui/meson.build	T11
 app/propgui/propgui-types.h	T11
 app/text/chopgimp-textfx.c	T09
 app/text/chopgimp-textfx.h	T09
+app/text/gimpfont.c	T09
+app/text/gimpfont.h	T09
 app/text/gimpfontfactory.c	T09
 app/text/gimptext.c	T09
 app/text/gimptext.h	T09
@@ -406,6 +408,8 @@ app/widgets/chopgimp-fx-strip.c	T07
 app/widgets/chopgimp-fx-strip.h	T07
 app/widgets/chopgimp-global-colors-editor.c	T13
 app/widgets/chopgimp-global-colors-editor.h	T13
+app/widgets/chopgimp-harmony-editor.c	T13
+app/widgets/chopgimp-harmony-editor.h	T13
 app/widgets/chopgimp-objects-strip.c	T13
 app/widgets/chopgimp-objects-strip.h	T13
 app/widgets/chopgimp-panels.h	T07

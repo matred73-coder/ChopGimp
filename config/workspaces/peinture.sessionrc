@@ -20,6 +20,10 @@
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))
+            (dockable "chopgimp-harmonies"
+                (tab-style automatic)
+                (aux-info
+                    (show-button-bar "true")))
             (dockable "gimp-palette-editor"
                 (tab-style automatic)
                 (aux-info

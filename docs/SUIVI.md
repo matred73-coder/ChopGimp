@@ -1775,6 +1775,40 @@ Patchs 0170 à 0173 (nouveaux commits, aucun patch réécrit).
 - Outil Dégradé sur un dégradé libre : mêmes règles de sélection et de couleur que le Filet ; textes d'aide à jour (T15).
 - Non fait : l'outil Pipette (I) remplace toujours le filet d'un objet sélectionné par une couleur unie (comme Illustrator) — utiliser Ctrl+clic dans le Filet ; pas de rectangle de sélection dans l'outil Dégradé.
 
+## 4.2.15 — Mise à jour du logiciel
+
+- **Aide > Rechercher une mise à jour…** (greffon `plug-ins/chopgimp_update`) : lit la dernière Release GitHub (`matred73-coder/ChopGimp`), compare à `share/chopgimp/VERSION`, affiche les notes de version ; « Mettre à jour » télécharge le paquet du système (barre de progression), vérifie le SHA-256 quand la Release fournit `SHA256SUMS-*`, puis :
+  - Linux : `flatpak-spawn --host flatpak install --user|--system --reinstall --bundle` (permission `--talk-name=org.freedesktop.Flatpak` ajoutée au manifeste) ; sans cette permission, le paquet est ouvert par le gestionnaire de logiciels ;
+  - Windows : l'installateur est lancé, il faut fermer ChopGimp.
+- **Au démarrage** : 20 s après l'ouverture, au plus une fois par jour, en silence ; la fenêtre ne s'ouvre que si une version plus récente existe. Case « Rechercher les mises à jour au démarrage » dans la fenêtre (réglage dans `chopgimp-update.ini`), interrupteur `CHOPGIMP_NO_UPDATE_CHECK=1`. Aucune donnée envoyée (lecture de la page publique des Releases).
+- **Sécurité** : la permission Flatpak permet à ChopGimp de lancer des commandes sur le système ; elle n'est utilisée que pour `flatpak install`.
+
+## 4.2.14 — Sélecteur de polices
+
+- **Barre d'options de l'outil Texte** : le choix de police est un bouton avec le nom de la police dans sa propre forme ; il ouvre le sélecteur (celui du panneau Caractère) sous le bouton. La police choisie va dans les options de l'outil. Interrupteur `CHOPGIMP_NO_FONT_PICKER` (ancienne boîte de GIMP).
+- **Thèmes** : Avec empattement, Sans empattement, Manuscrites, Décoratives / fantaisie, Chasse fixe, Symboles, lus dans le fichier de la police (chasse fixe, PANOSE et classe IBM de la table OS/2, absence de lettres latines) par `chopgimp_font_get_category` (`gimpfont.c`), le nom ne servant plus qu'en dernier recours. **Thèmes personnels** : clic droit sur une police > Thèmes > cocher un thème ou « Nouveau thème… » (champ dans le sélecteur) ; ils apparaissent avec 🏷 dans la liste ; clic droit > « Supprimer le thème » quand il est affiché. Favorites aussi au clic droit.
+- **Masquer les polices du système** : ne garde que les polices de `~/.local/share/fonts`, `~/.fonts`, du dossier de ChopGimp et celles fournies avec ChopGimp (`chopgimp_font_is_user`). Choix retenu.
+- **Aperçu** : texte tapé (gardé pendant la session, sinon le texte du calque) et curseur de taille (10 à 48, retenu).
+- **Polices gratuites ▾** : DaFont, Google Fonts, Font Squirrel, 1001 Fonts, Velvetyne, et comment installer une police (elle apparaît seule grâce à la surveillance des dossiers).
+
+## 4.2.13 — Panneau Harmonies
+
+- **Panneau « Harmonies »** (Fenêtres > Harmonies ; dans le mode Toile et l'espace de travail Peinture, à côté des couleurs) : `app/widgets/chopgimp-harmony-editor.c`.
+  - type d'harmonie : Complémentaire, Triade (par défaut), Analogues, Tétrade, Complémentaires adjacentes (les mêmes que « Harmonies de couleurs… » et Redéfinir les couleurs) ;
+  - roue chromatique avec un repère par couleur ; faire tourner un repère tourne toute l'harmonie, et la couleur de base devient la couleur de premier plan ;
+  - grille : les couleurs de l'harmonie, 2 teintes plus claires au-dessus, 2 plus foncées en dessous ; clic = premier plan, Maj+clic = arrière-plan, code couleur en info-bulle ;
+  - l'harmonie suit la couleur de premier plan, sauf quand c'est le panneau qui la change (elle ne se décale pas quand on prend une de ses pastilles) ;
+  - « Enregistrer en palette » : palette « Harmonie — Triade » (couleurs et nuances, 5 colonnes), devient la palette active.
+
+## 4.2.12 — Mode Toile, brosses par catégorie, gouache
+
+- **Mode Toile** (Fenêtres > Mode Toile, Ctrl+Maj+F) : plein écran avec seulement la boîte à outils, la palette / les couleurs et les brosses (espace de travail `config/workspaces/toile.sessionrc`, généré par `tools/build_layout.py`). La disposition d'avant est gardée dans `chopgimp-toile-avant.sessionrc` et rétablie en sortant ; bouton « Quitter le mode Toile » (couleur d'accent) à droite de la barre d'options ; en quittant ChopGimp en mode Toile, la session garde les panneaux d'avant. Interrupteur `CHOPGIMP_NO_CANVAS_FULLSCREEN` (mode Toile sans plein écran).
+- **Liste « Brosse » de la barre d'options** : bouton avec la vignette et le nom de la brosse, menu des brosses avec vignettes. Pinceau MyPaint : brosses rangées en 10 catégories (Mélange, Peinture couvrante, Fondre et étaler, Aquarelle, Crayon / fusain / pastel, Encre / stylo / feutre, Aérographe, Textures et effets, Pixel art, Gommes) avec une phrase qui dit à quoi elles servent ; les brosses ajoutées vont dans « Autres ». Catégories : `config/mybrush-categories.ini`, généré par `tools/build_mybrush_categories.py` (`--check` vérifie que les 196 brosses sont rangées). Les autres outils de peinture : même liste, sans catégories. Interrupteurs `CHOPGIMP_NO_BRUSH_MENU` (ancienne boîte de GIMP pour les brosses normales), `CHOPGIMP_NO_MYBRUSH_CATEGORIES` (liste à plat).
+- **Pinceau MyPaint** : réglages « Pigment » (mélange réaliste des couleurs, calculé par GIMP mais jamais affiché) et « Pression » (gain) dans la barre d'options.
+- **Préréglage « Gouache (mélange) »** : Pinceau MyPaint, brosse acrylic 03 with water, Pigment 1. L'ancien préréglage « Gouache » (pinceau normal, texture de papier) reste.
+- `config/toolrc` régénéré : le Lasso direct (4.2.0) manquait dans la boîte à outils d'usine.
+- **Non fait** : étiquettes de catégories dans le panneau Brosses MyPaint (il faudrait écrire dans `tags.xml` de l'utilisateur) ; éditeur des réglages internes des brosses MyPaint (GIMP n'en a pas).
+
 ## 4.2.11 — Déplacement multiple, polices, Enregistrer / Exporter
 
 - Outil Déplacement (sélection automatique) : un texte est pris n'importe où dans son cadre, plus seulement sur ses pixels (un clic entre deux lettres prenait le calque du dessous) ; même règle pour les objets vectoriels (`chopgimp_pick_layer`, `chopgimp-tools.c`, T05 ; `chopgimp-vobjecttool.c`, T13). `CHOPGIMP_NO_TEXT_FRAME_PICK=1` revient aux pixels.

@@ -354,6 +354,8 @@
 (action "windows-hide-docks" "Tab")
 # Masquer les panneaux de droite
 (action "windows-hide-right-docks" "<Shift>Tab")
+# Mode Toile
+(action "windows-canvas-mode" "<Primary><Shift>f")
 # Réinitialiser la rotation
 (action "view-rotate-reset" "<Shift>Escape")
 # Épreuve écran (couleurs d'impression)

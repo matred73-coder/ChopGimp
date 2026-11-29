@@ -126,12 +126,20 @@ def workspace_books(name):
                            dockable("gimp-sample-point-editor")]),
                 book(330, layers3))
     if name == "peinture":
-        return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
-                            dockable("gimp-pattern-grid")]),
+        return (book(None, [dockable("gimp-color-editor"), dockable("chopgimp-harmonies"),
+                            dockable("gimp-palette-editor"), dockable("gimp-pattern-grid")]),
                 book(250, [dockable("gimp-brush-grid"), dockable("gimp-mypaint-brush-grid"),
                            dockable("gimp-tool-preset-list"), dockable("gimp-dynamics-list")]),
                 book(330, [dockable("gimp-layer-list", tab="name", preview=32),
                            dockable("gimp-navigation-view"), dockable("gimp-symmetry-editor")]))
+    if name == "toile":
+        # 4.2.12 : mode Toile (Fenêtres > Mode Toile) : la boîte à outils,
+        # les couleurs et les brosses, rien d'autre
+        return (book(None, [dockable("gimp-color-editor"), dockable("chopgimp-harmonies"),
+                            dockable("gimp-palette-editor")]),
+                book(470, [dockable("gimp-mypaint-brush-list", preview=24),
+                           dockable("gimp-brush-grid")]),
+                "")
     if name == "typographie":
         return (book(None, [dockable("chopgimp-character"), dockable("chopgimp-paragraph")]),
                 book(250, [dockable("chopgimp-fonts"), dockable("chopgimp-document-texts"),
@@ -154,7 +162,8 @@ def workspace_books(name):
     return None
 
 
-WORKSPACES = ["essentiel", "photographie", "peinture", "typographie", "illustration"]
+WORKSPACES = ["essentiel", "photographie", "peinture", "typographie", "illustration",
+              "toile"]   # 4.2.12 : toile = mode Toile, hors du menu des espaces de travail
 
 
 def sessionrc(workspace="essentiel"):

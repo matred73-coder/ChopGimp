@@ -85,7 +85,7 @@ PANNEAUX = [["dialogs-layers", "dialogs-channels", "dialogs-paths",
              "dialogs-appearance", "dialogs-stroke", "dialogs-global-colors",
              "dialogs-symbols", "dialogs-transform", "dialogs-vbrushes",
              "dialogs-artboards"],
-            ["dialogs-colors", "dialogs-palettes", "dialogs-gradients", "dialogs-patterns",
+            ["dialogs-colors", "dialogs-harmonies", "dialogs-palettes", "dialogs-gradients", "dialogs-patterns",
              "dialogs-brushes", "dialogs-fonts"],
             ["dialogs-character", "dialogs-paragraph", "dialogs-glyphs", "dialogs-text-styles",
              "dialogs-fonts-preview", "dialogs-document-texts"],
@@ -109,6 +109,8 @@ espace = ["      <section>",
      '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
      "        </section>",
      "      </submenu>",
+     # 4.2.12 : mode Toile
+     '      <item><attribute name="action">app.windows-canvas-mode</attribute></item>',
      '      <item><attribute name="action">app.windows-edit-toolbar</attribute></item>',
      "      </section>"]
 fenetre = get["_Windows"][:2] + espace + panneaux + get["_Windows"][2:]
@@ -690,6 +692,8 @@ affichage = insert_after_section_of(affichage, "app.image-configure-grid<",
 
 # Aide : « Rechercher » est dans Édition (Ctrl+F)
 aide = get["_Help"]
+# 4.2.15 : Rechercher une mise à jour (plug-in chopgimp_update)
+aide = insert_before_close(aide, sec_(acts(["chopgimp-update-check"], 6)))
 
 order = [
     fichier,

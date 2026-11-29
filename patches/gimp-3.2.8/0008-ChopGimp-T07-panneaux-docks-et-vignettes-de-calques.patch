@@ -8,8 +8,8 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  app/actions/dockable-actions.c          |  15 +-
  app/actions/dockable-commands.c         |  19 +
  app/actions/dockable-commands.h         |   6 +
- app/display/gimpimagewindow.c           | 373 +++++++++++-
- app/display/gimpimagewindow.h           |   6 +
+ app/display/gimpimagewindow.c           | 423 ++++++++++++-
+ app/display/gimpimagewindow.h           |   9 +
  app/widgets/chopgimp-fx-strip.c         | 722 ++++++++++++++++++++++
  app/widgets/chopgimp-fx-strip.h         |  20 +
  app/widgets/chopgimp-panels.h           |  37 ++
@@ -35,7 +35,7 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  libgimpwidgets/gimpcolorselect.c        | 129 +++-
  menus/dockable-menu.ui.in.in            |   2 +
  menus/image-menu.ui.in.in               |   5 +
- 30 files changed, 3859 insertions(+), 53 deletions(-)
+ 30 files changed, 3912 insertions(+), 53 deletions(-)
  create mode 100644 app/widgets/chopgimp-fx-strip.c
  create mode 100644 app/widgets/chopgimp-fx-strip.h
  create mode 100644 app/widgets/chopgimp-panels.h
@@ -116,7 +116,7 @@ index f89b433..44b70ba 100644
                                                GVariant   *value,
                                                gpointer    data);
 diff --git a/app/display/gimpimagewindow.c b/app/display/gimpimagewindow.c
-index 228a067..d195ac3 100644
+index 228a067..e54a933 100644
 --- a/app/display/gimpimagewindow.c
 +++ b/app/display/gimpimagewindow.c
 @@ -19,6 +19,8 @@
@@ -172,7 +172,19 @@ index 228a067..d195ac3 100644
    GHashTable        *pad_controllers;
  
    GdkWindowState     window_state;
-@@ -226,6 +237,8 @@ static GimpDialogFactory *
+@@ -160,6 +171,11 @@ struct _GimpImageWindowPrivate
+   gint               suspend_keep_pos;
+ 
+   gint               update_ui_manager_idle_id;
++
++  /*  ChopGimp 4.2.12: mode Toile  */
++  GtkWidget         *options_bar;
++  gboolean           canvas_mode;
++  gboolean           canvas_was_fullscreen;
+ };
+ 
+ typedef struct
+@@ -226,6 +242,8 @@ static GimpDialogFactory *
  static GimpUIManager *
                   gimp_image_window_dock_container_get_ui_manager
                                                         (GimpDockContainer   *dock_container);
@@ -181,13 +193,15 @@ index 228a067..d195ac3 100644
  static void      gimp_image_window_add_dock            (GimpDockContainer   *dock_container,
                                                          GimpDock            *dock,
                                                          GimpSessionInfoDock *dock_info);
-@@ -582,6 +595,15 @@ gimp_image_window_constructed (GObject *object)
+@@ -582,6 +600,17 @@ gimp_image_window_constructed (GObject *object)
          }
      }
  
 +  /*  PhotoGIMP Pro: Photoshop-like tool options bar below the menubar  */
 +  {
 +    GtkWidget *options_bar = gimp_options_bar_new (private->gimp);
++
++    private->options_bar = options_bar;
 +
 +    gtk_box_pack_start (GTK_BOX (private->main_vbox), options_bar,
 +                        FALSE, FALSE, 0);
@@ -197,7 +211,7 @@ index 228a067..d195ac3 100644
  #ifdef GDK_WINDOWING_QUARTZ
    menus_quartz_app_menu (private->gimp);
  #else
-@@ -662,6 +684,29 @@ gimp_image_window_constructed (GObject *object)
+@@ -662,6 +691,29 @@ gimp_image_window_constructed (GObject *object)
                     FALSE, FALSE);
    gtk_widget_set_visible (private->right_docks, config->single_window_mode);
  
@@ -227,7 +241,57 @@ index 228a067..d195ac3 100644
    g_signal_connect_object (config, "notify::single-window-mode",
                             G_CALLBACK (gimp_image_window_config_notify),
                             window, G_CONNECT_SWAPPED);
-@@ -2147,6 +2192,211 @@ gimp_image_window_show_tooltip (GimpUIManager   *manager,
+@@ -1675,6 +1727,49 @@ gimp_image_window_set_fullscreen (GimpImageWindow *window,
+     }
+ }
+ 
++/*  ChopGimp 4.2.12: mode Toile — full screen, and the « Quitter le mode
++ *  Toile » button of the options bar; the panels are arranged by the
++ *  action (windows-commands.c)
++ */
++void
++gimp_image_window_set_canvas_mode (GimpImageWindow *window,
++                                   gboolean         canvas_mode)
++{
++  GimpImageWindowPrivate *private;
++
++  g_return_if_fail (GIMP_IS_IMAGE_WINDOW (window));
++
++  private = GIMP_IMAGE_WINDOW_GET_PRIVATE (window);
++
++  if (canvas_mode == private->canvas_mode)
++    return;
++
++  private->canvas_mode = canvas_mode;
++
++  if (canvas_mode)
++    {
++      private->canvas_was_fullscreen = gimp_image_window_get_fullscreen (window);
++
++      if (! g_getenv ("CHOPGIMP_NO_CANVAS_FULLSCREEN"))
++        gimp_image_window_set_fullscreen (window, TRUE);
++    }
++  else
++    {
++      gimp_image_window_set_fullscreen (window, private->canvas_was_fullscreen);
++    }
++
++  if (private->options_bar)
++    gimp_options_bar_set_canvas_mode (private->options_bar, canvas_mode);
++}
++
++gboolean
++gimp_image_window_get_canvas_mode (GimpImageWindow *window)
++{
++  g_return_val_if_fail (GIMP_IS_IMAGE_WINDOW (window), FALSE);
++
++  return GIMP_IMAGE_WINDOW_GET_PRIVATE (window)->canvas_mode;
++}
++
+ gboolean
+ gimp_image_window_get_fullscreen (GimpImageWindow *window)
+ {
+@@ -2147,6 +2242,211 @@ gimp_image_window_show_tooltip (GimpUIManager   *manager,
                         NULL, "%s", tooltip);
  }
  
@@ -439,7 +503,7 @@ index 228a067..d195ac3 100644
  static void
  gimp_image_window_config_notify (GimpImageWindow *window,
                                   GParamSpec      *pspec,
-@@ -2168,7 +2418,7 @@ gimp_image_window_config_notify (GimpImageWindow *window,
+@@ -2168,7 +2468,7 @@ gimp_image_window_config_notify (GimpImageWindow *window,
  
            gimp_image_window_keep_canvas_pos (window);
            gtk_widget_set_visible (private->left_docks, show_docks);
@@ -448,7 +512,7 @@ index 228a067..d195ac3 100644
  
            /* If docks are being shown, and we are in multi-window-mode,
             * and this is the window of the active display, try to set
-@@ -2742,6 +2992,88 @@ gimp_image_window_shell_close_button_callback (GimpDisplayShell *shell)
+@@ -2742,6 +3042,88 @@ gimp_image_window_shell_close_button_callback (GimpDisplayShell *shell)
      gimp_display_shell_close (shell, FALSE);
  }
  
@@ -537,7 +601,7 @@ index 228a067..d195ac3 100644
  static GtkWidget *
  gimp_image_window_create_tab_label (GimpImageWindow  *window,
                                      GimpDisplayShell *shell)
-@@ -2751,14 +3083,21 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
+@@ -2751,14 +3133,21 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
    GimpImage *image;
    GtkWidget *button;
    GtkWidget *gtk_image;
@@ -562,7 +626,7 @@ index 228a067..d195ac3 100644
    gimp_view_renderer_set_color_config (GIMP_VIEW (view)->renderer,
                                         gimp_display_shell_get_color_config (shell));
    gtk_box_pack_start (GTK_BOX (hbox), view, FALSE, FALSE, 0);
-@@ -2768,6 +3107,28 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
+@@ -2768,6 +3157,28 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
    if (image)
      gimp_view_set_viewable (GIMP_VIEW (view), GIMP_VIEWABLE (image));
  
@@ -591,7 +655,7 @@ index 228a067..d195ac3 100644
    button = gtk_button_new ();
    gtk_widget_set_can_focus (button, FALSE);
    gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-@@ -2808,7 +3169,9 @@ gimp_image_window_update_tab_labels (GimpImageWindow *window)
+@@ -2808,7 +3219,9 @@ gimp_image_window_update_tab_labels (GimpImageWindow *window)
  
        close_button = g_object_get_data (G_OBJECT (tab_widget), "close-button");
  
@@ -603,10 +667,20 @@ index 228a067..d195ac3 100644
          {
            gtk_widget_set_visible (close_button, TRUE);
 diff --git a/app/display/gimpimagewindow.h b/app/display/gimpimagewindow.h
-index e9170c7..577b889 100644
+index e9170c7..7050174 100644
 --- a/app/display/gimpimagewindow.h
 +++ b/app/display/gimpimagewindow.h
-@@ -90,6 +90,12 @@ void               gimp_image_window_shrink_wrap          (GimpImageWindow  *win
+@@ -70,6 +70,9 @@ GimpMenuModel    * gimp_image_window_get_menubar_model    (GimpImageWindow  *win
+ void               gimp_image_window_set_fullscreen       (GimpImageWindow  *window,
+                                                            gboolean          fullscreen);
+ gboolean           gimp_image_window_get_fullscreen       (GimpImageWindow  *window);
++void               gimp_image_window_set_canvas_mode      (GimpImageWindow  *window,
++                                                           gboolean          canvas_mode);
++gboolean           gimp_image_window_get_canvas_mode      (GimpImageWindow  *window);
+ 
+ void               gimp_image_window_set_show_menubar     (GimpImageWindow  *window,
+                                                            gboolean          show);
+@@ -90,6 +93,12 @@ void               gimp_image_window_shrink_wrap          (GimpImageWindow  *win
  GtkWidget        * gimp_image_window_get_default_dockbook (GimpImageWindow  *window);
  
  void               gimp_image_window_keep_canvas_pos      (GimpImageWindow  *window);

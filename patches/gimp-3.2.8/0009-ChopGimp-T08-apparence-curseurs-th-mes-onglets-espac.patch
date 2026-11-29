@@ -9,9 +9,9 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
 ---
- app/actions/windows-actions.c    |  237 +++++++
- app/actions/windows-commands.c   |  341 +++++++++
- app/actions/windows-commands.h   |   30 +
+ app/actions/windows-actions.c    |  247 +++++++
+ app/actions/windows-commands.c   |  432 ++++++++++++
+ app/actions/windows-commands.h   |   34 +
  app/dialogs/preferences-dialog.c |  143 ++++
  app/gui/themes.c                 |  157 +++++
  app/widgets/gimpcursor.c         |  227 ++++++
@@ -19,10 +19,10 @@ Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
  app/widgets/gimpprefsbox.h       |    2 +
  libgimpwidgets/gimppropwidgets.c |   34 +
  libgimpwidgets/gimpspinscale.c   | 1104 +++++++++++++++++++++++++++++-
- 10 files changed, 2289 insertions(+), 26 deletions(-)
+ 10 files changed, 2394 insertions(+), 26 deletions(-)
 
 diff --git a/app/actions/windows-actions.c b/app/actions/windows-actions.c
-index 88d6220..5a75c5a 100644
+index 88d6220..018cec1 100644
 --- a/app/actions/windows-actions.c
 +++ b/app/actions/windows-actions.c
 @@ -38,6 +38,7 @@
@@ -59,7 +59,7 @@ index 88d6220..5a75c5a 100644
  };
  
  static const GimpToggleActionEntry windows_toggle_actions[] =
-@@ -133,6 +153,14 @@ static const GimpToggleActionEntry windows_toggle_actions[] =
+@@ -133,6 +153,24 @@ static const GimpToggleActionEntry windows_toggle_actions[] =
      FALSE,
      GIMP_HELP_WINDOWS_HIDE_DOCKS },
  
@@ -71,10 +71,20 @@ index 88d6220..5a75c5a 100644
 +    FALSE,
 +    GIMP_HELP_WINDOWS_HIDE_DOCKS },
 +
++  /*  ChopGimp 4.2.12: mode Toile — the toolbox, colors and brushes
++   *  only, full screen; leaving it brings the previous panels back
++   */
++  { "windows-canvas-mode", NULL,
++    NC_("windows-action", "Mode _Toile"), NULL, { NULL },
++    NC_("windows-action", "Peindre en plein écran avec seulement la boîte à outils, les couleurs et les brosses ; le quitter rétablit les panneaux d'avant."),
++    windows_canvas_mode_cmd_callback,
++    FALSE,
++    GIMP_HELP_WINDOWS_HIDE_DOCKS },
++
    { "windows-show-tabs", NULL,
      NC_("windows-action", "_Show Tabs"), NULL, { NULL },
      NC_("windows-action", "When enabled, the image tabs bar is shown."),
-@@ -171,6 +199,160 @@ static const GimpRadioActionEntry windows_tabs_position_actions[] =
+@@ -171,6 +209,160 @@ static const GimpRadioActionEntry windows_tabs_position_actions[] =
      GIMP_POSITION_RIGHT, GIMP_HELP_WINDOWS_TABS_POSITION },
  };
  
@@ -235,7 +245,7 @@ index 88d6220..5a75c5a 100644
  void
  windows_actions_setup (GimpActionGroup *group)
  {
-@@ -180,6 +362,32 @@ windows_actions_setup (GimpActionGroup *group)
+@@ -180,6 +372,32 @@ windows_actions_setup (GimpActionGroup *group)
                                   windows_actions,
                                   G_N_ELEMENTS (windows_actions));
  
@@ -268,7 +278,7 @@ index 88d6220..5a75c5a 100644
    gimp_action_group_add_toggle_actions (group, "windows-action",
                                          windows_toggle_actions,
                                          G_N_ELEMENTS (windows_toggle_actions));
-@@ -261,6 +469,8 @@ windows_actions_update (GimpActionGroup *group,
+@@ -261,6 +479,8 @@ windows_actions_update (GimpActionGroup *group,
  
    SET_ACTIVE ("windows-use-single-window-mode", config->single_window_mode);
    SET_ACTIVE ("windows-hide-docks", config->hide_docks);
@@ -277,7 +287,7 @@ index 88d6220..5a75c5a 100644
    SET_ACTIVE ("windows-show-tabs", config->show_tabs);
  
    switch (config->tabs_position)
-@@ -288,6 +498,33 @@ windows_actions_update (GimpActionGroup *group,
+@@ -288,6 +508,33 @@ windows_actions_update (GimpActionGroup *group,
    gimp_action_group_set_action_sensitive (group, "windows-show-tabs", config->single_window_mode,
                                            _("Single-window mode disabled"));
  
@@ -312,7 +322,7 @@ index 88d6220..5a75c5a 100644
  }
  
 diff --git a/app/actions/windows-commands.c b/app/actions/windows-commands.c
-index 9bd6798..8c0f65b 100644
+index 9bd6798..7857f56 100644
 --- a/app/actions/windows-commands.c
 +++ b/app/actions/windows-commands.c
 @@ -22,11 +22,14 @@
@@ -350,7 +360,7 @@ index 9bd6798..8c0f65b 100644
  
  #include "dialogs/dialogs.h"
  
-@@ -66,6 +77,189 @@ windows_hide_docks_cmd_callback (GimpAction *action,
+@@ -66,6 +77,280 @@ windows_hide_docks_cmd_callback (GimpAction *action,
                    NULL);
  }
  
@@ -449,21 +459,16 @@ index 9bd6798..8c0f65b 100644
 +  g_object_unref (file);
 +}
 +
-+void
-+windows_workspace_save_cmd_callback (GimpAction *action,
-+                                     GVariant   *value,
-+                                     gpointer    data)
++/*  ChopGimp: the current arrangement of the panels into @file  */
++static gboolean
++chopgimp_save_layout (Gimp        *gimp,
++                      GFile       *file,
++                      const gchar *header)
 +{
-+  Gimp             *gimp;
-+  GFile            *file;
 +  GimpConfigWriter *writer;
 +  GError           *error = NULL;
-+  return_if_no_gimp (gimp, data);
 +
-+  file   = chopgimp_personal_workspace_file ();
-+  writer = gimp_config_writer_new_from_file (file, TRUE,
-+                                             "ChopGimp — mon espace de travail",
-+                                             &error);
++  writer = gimp_config_writer_new_from_file (file, TRUE, header, &error);
 +  if (writer)
 +    {
 +      gimp_dialog_factory_save (gimp_dialog_factory_get_singleton (), writer);
@@ -474,8 +479,104 @@ index 9bd6798..8c0f65b 100644
 +    {
 +      gimp_message_literal (gimp, NULL, GIMP_MESSAGE_ERROR, error->message);
 +      g_clear_error (&error);
++      return FALSE;
++    }
++
++  return TRUE;
++}
++
++/*  ChopGimp 4.2.12: Fenêtres > Mode Toile  */
++static GFile *
++chopgimp_canvas_previous_file (void)
++{
++  return gimp_directory_file ("chopgimp-toile-avant.sessionrc", NULL);
++}
++
++void
++windows_canvas_mode_cmd_callback (GimpAction *action,
++                                  GVariant   *value,
++                                  gpointer    data)
++{
++  Gimp            *gimp;
++  GList           *windows;
++  GimpImageWindow *window;
++  GFile           *file;
++  gboolean         active;
++  return_if_no_gimp (gimp, data);
++
++  active  = g_variant_get_boolean (value);
++  windows = gimp_get_image_windows (gimp);
++  window  = windows ? windows->data : NULL;
++  g_list_free (windows);
++
++  if (! window || active == gimp_image_window_get_canvas_mode (window))
++    return;
++
++  if (active)
++    {
++      GFile *toile = gimp_sysconf_directory_file ("workspaces",
++                                                  "toile.sessionrc", NULL);
++
++      if (! g_file_query_exists (toile, NULL))
++        {
++          gimp_message_literal (gimp, NULL, GIMP_MESSAGE_WARNING,
++                                _("Espace de travail introuvable."));
++          g_object_unref (toile);
++          gimp_toggle_action_set_active (GIMP_TOGGLE_ACTION (action), FALSE);
++          return;
++        }
++
++      /*  the panels of now, given back when leaving  */
++      file = chopgimp_canvas_previous_file ();
++      chopgimp_save_layout (gimp, file, "ChopGimp — panneaux avant le mode Toile");
++      g_object_unref (file);
++
++      chopgimp_show_all_panels (gimp);
++      gimp_image_window_restore_panels (window, toile);
++      g_object_unref (toile);
 +    }
 +  else
++    {
++      file = chopgimp_canvas_previous_file ();
++
++      if (g_file_query_exists (file, NULL))
++        {
++          chopgimp_show_all_panels (gimp);
++          gimp_image_window_restore_panels (window, file);
++          g_file_delete (file, NULL, NULL);
++        }
++
++      g_object_unref (file);
++    }
++
++  gimp_image_window_set_canvas_mode (window, active);
++}
++
++/*  ChopGimp 4.2.12: on quitting, the panels of before the mode Toile are
++ *  the ones the session keeps
++ */
++void
++windows_canvas_mode_leave (Gimp *gimp)
++{
++  GimpAction *toile;
++
++  toile = gimp_ui_manager_find_action (menus_get_image_manager_singleton (gimp),
++                                       "windows", "windows-canvas-mode");
++  if (toile && gimp_toggle_action_get_active (GIMP_TOGGLE_ACTION (toile)))
++    gimp_toggle_action_set_active (GIMP_TOGGLE_ACTION (toile), FALSE);
++}
++
++void
++windows_workspace_save_cmd_callback (GimpAction *action,
++                                     GVariant   *value,
++                                     gpointer    data)
++{
++  Gimp  *gimp;
++  GFile *file;
++  return_if_no_gimp (gimp, data);
++
++  file = chopgimp_personal_workspace_file ();
++  if (chopgimp_save_layout (gimp, file, "ChopGimp — mon espace de travail"))
 +    {
 +      gimp_message_literal (gimp, NULL, GIMP_MESSAGE_INFO,
 +                            _("Espace de travail enregistré : Fenêtres > Espace de travail > "
@@ -540,7 +641,7 @@ index 9bd6798..8c0f65b 100644
  void
  windows_use_single_window_mode_cmd_callback (GimpAction *action,
                                               GVariant   *value,
-@@ -232,3 +426,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
+@@ -232,3 +517,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
  
    g_object_unref (info);
  }
@@ -692,16 +793,20 @@ index 9bd6798..8c0f65b 100644
 +                NULL);
 +}
 diff --git a/app/actions/windows-commands.h b/app/actions/windows-commands.h
-index a7de8ff..dcfbc96 100644
+index a7de8ff..c6629c5 100644
 --- a/app/actions/windows-commands.h
 +++ b/app/actions/windows-commands.h
-@@ -18,6 +18,36 @@
+@@ -18,6 +18,40 @@
  #pragma once
  
  
 +void  windows_workspace_cmd_callback      (GimpAction *action,
 +                                         GVariant   *value,
 +                                         gpointer    data);
++void  windows_canvas_mode_cmd_callback    (GimpAction *action,
++                                         GVariant   *value,
++                                         gpointer    data);
++void  windows_canvas_mode_leave           (Gimp       *gimp);
 +void  windows_workspace_save_cmd_callback (GimpAction *action,
 +                                         GVariant   *value,
 +                                         gpointer    data);
