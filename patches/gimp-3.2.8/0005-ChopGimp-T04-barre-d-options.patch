@@ -5,14 +5,14 @@ Subject: [PATCH 05/23] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/gimpoptionsbar.c       | 3474 ++++++++++++++++++++++++++++
- app/display/gimpoptionsbar.h       |   49 +
+ app/display/gimpoptionsbar.c       | 3967 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.h       |   52 +
  app/display/meson.build            |    7 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
- app/widgets/chopgimp-value-field.c |  975 ++++++++
+ app/widgets/chopgimp-value-field.c |  975 +++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 4619 insertions(+), 31 deletions(-)
+ 7 files changed, 5115 insertions(+), 31 deletions(-)
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
@@ -20,10 +20,10 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..bb760f9
+index 0000000..838b71f
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,3474 @@
+@@ -0,0 +1,3967 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -71,6 +71,7 @@ index 0000000..bb760f9
 +#include "core/gimpdynamics.h"
 +#include "core/gimpbrush.h"
 +#include "core/gimpmybrush.h"
++#include "core/gimptoolpreset.h"
 +#include "text/text-types.h"
 +#include "text/gimpfont.h"
 +#include "dialogs/chopgimp-textpanels.h"
@@ -103,6 +104,7 @@ index 0000000..bb760f9
 +#include "widgets/gimppropwidgets.h"
 +#include "widgets/gimpuimanager.h"
 +#include "widgets/gimptoggleaction.h"
++#include "widgets/chopgimp-rc.h"
 +#include "widgets/gimpviewablebox.h"
 +#include "widgets/gimpdeviceinfo.h"
 +#include "widgets/gimpdevicemanager.h"
@@ -154,7 +156,7 @@ index 0000000..bb760f9
 +static const BarSpec bar_specs[] =
 +{
 +  /* Peinture */
-+  { "gimp-paintbrush-tool",        { PAINT_COMMON, "|", "use-smoothing", "stabilizer",
++  { "gimp-paintbrush-tool",        { "@mix", PAINT_COMMON, "|", "use-smoothing", "stabilizer",
 +                                     "stabilizer-length", "|", "@pressure", "quickshape",
 +                                     "|", "paper-texture", "pattern", "paper-strength",
 +                                     "|", "defer-filters", NULL } },
@@ -185,9 +187,15 @@ index 0000000..bb760f9
 +  /*  4.2.12: the brush (by category) and « Pigment » (realistic mixing,
 +   *  which GIMP computes but never showed)
 +   */
-+  { "gimp-mypaint-brush-tool",     { "mybrush", "radius", "hardness", "|", "opacity",
-+                                     "pigment", "gain", "|", "eraser",
-+                                     "no-erasing", NULL } },
++  /*  4.2.18: the mixer in a painter's words (Mélange, Peinture,
++   *  Fluidité, Pression); the rest in « ⋯ »
++   */
++  { "gimp-mypaint-brush-tool",     { "@mix", "mybrush", "radius", "hardness", "|",
++                                     "@mixpresets", "mix", "load", "fluidity",
++                                     "pressure-mix", "|", "opacity", "|",
++                                     "sample-merged", "pigment", "gain",
++                                     "eraser", "no-erasing",
++                                     NULL } },
 +
 +  /* Sélections */
 +  { "gimp-rect-select-tool",       { SEL_COMMON, "|", "fixed-rule-active", "fixed-rule",
@@ -305,7 +313,7 @@ index 0000000..bb760f9
 +{
 +  static const gchar *const high[] =    /*  never moved unless really needed  */
 +  {
-+    "brush", "mybrush", "brush-size", "size", "radius", "font", "font-size", "foreground",
++    "@mix", "brush", "mybrush", "brush-size", "size", "radius", "font", "font-size", "foreground",
 +    "operation", "paint-mode", "opacity", "gradient", "gradient-type", "fill-mode",
 +    "shape-type", "path-edit-mode", "type", "behavior", "effect-size", "cage-mode",
 +    "move-current", "zoom-type", "orientation", "draw-mode", "mode", "clone-type",
@@ -328,11 +336,13 @@ index 0000000..bb760f9
 +    "threshold", "interpolation", "@fill-opacity", "@stroke-opacity", "corner-radius",
 +    "move-type", "average-radius", "fill-area", "sides", "star-ratio",
 +    "spiral-turns", "spiral-decay", "arc-closed", "arc-concave", "grid-rows",
-+    "grid-cols", "grid-frame", "pigment",
++    "grid-cols", "grid-frame", "mix", "load", "fluidity", "pressure-mix",
++    "@mixpresets",
 +    "add-to-vector-layer", NULL
 +  };
 +  static const gchar *const low[] =     /*  first ones in « ⋯ »  */
 +  {
++    "clean-after", "load-after", "sample-merged", "pigment",
 +    "defer-filters", "@pressure", "quickshape", "paper-texture", "pattern",
 +    "paper-strength", "use-info-window", "auto-resize", "show-preview", "grid-type",
 +    "clip", "highlight", "guide", "dither", "instant", "distance-metric",
@@ -868,6 +878,11 @@ index 0000000..bb760f9
 +  if (! strcmp (prop, "exposure"))         return _("Exposition");
 +  if (! strcmp (prop, "rate"))             return _("Débit");
 +  if (! strcmp (prop, "pigment"))          return _("Pigment");
++  if (! strcmp (prop, "opaque"))           return _("Flux");
++  if (! strcmp (prop, "mix"))              return _("Mélange");
++  if (! strcmp (prop, "wetness"))          return _("Humidité");
++  if (! strcmp (prop, "load"))             return _("Peinture");
++  if (! strcmp (prop, "fluidity"))         return _("Fluidité");
 +  if (! strcmp (prop, "gain"))             return _("Pression");
 +  return NULL;
 +}
@@ -1531,7 +1546,14 @@ index 0000000..bb760f9
 +
 +  field = CHOPGIMP_VALUE_FIELD (w);
 +
-+  if (G_IS_PARAM_SPEC_DOUBLE (pspec) && lower == 0.0 && upper == 1.0)
++  if (G_IS_PARAM_SPEC_DOUBLE (pspec) && ! strcmp (prop, "opaque"))
++    {
++      /*  4.2.17: « Flux » of the MyPaint brush, 0..2 shown 0..200 %  */
++      chopgimp_value_field_set_factor (field, 100.0);
++      chopgimp_value_field_set_scale_limits (field, 0.0, 200.0);
++      unit = "%";
++    }
++  else if (G_IS_PARAM_SPEC_DOUBLE (pspec) && lower == 0.0 && upper == 1.0)
 +    {
 +      /*  0..1 shown in %  */
 +      chopgimp_value_field_set_factor (field, 100.0);
@@ -2032,6 +2054,162 @@ index 0000000..bb760f9
 +  g_idle_add (brush_menu_destroy_idle, g_object_ref (menu));
 +}
 +
++/*  ChopGimp 4.2.17: « Classique | Mélange » at the start of the bar of the
++ *  Paintbrush and of the MyPaint brush: one click goes from one to the
++ *  other; each keeps its own brush and options (they are two tools). The
++ *  first time only, the MyPaint brush gets a brush that mixes and the
++ *  realistic mixing (Pigment).
++ */
++#define MIX_BRUSH "acrylic 03 with water"   /*  tanda/acrylic-03-with-water.myb  */
++
++static GimpToolInfo *
++mix_tool (Gimp     *gimp,
++          gboolean  mypaint)
++{
++  return gimp_get_tool_info (gimp, mypaint ? "gimp-mypaint-brush-tool" :
++                                             "gimp-paintbrush-tool");
++}
++
++static gboolean
++mix_is_mypaint (Gimp *gimp)
++{
++  GimpToolInfo *tool = gimp_context_get_tool (gimp_get_user_context (gimp));
++
++  return tool && tool == mix_tool (gimp, TRUE);
++}
++
++/*  the brush that mixes and Pigment, on the MyPaint brush  */
++static void
++mix_set_mixing_brush (Gimp *gimp)
++{
++  GimpContext  *user    = gimp_get_user_context (gimp);
++  GimpToolInfo *mypaint = mix_tool (gimp, TRUE);
++  GimpObject   *brush;
++
++  if (! mypaint)
++    return;
++
++  brush = gimp_container_get_child_by_name (gimp_data_factory_get_container (gimp->mybrush_factory),
++                                            MIX_BRUSH);
++  if (GIMP_IS_MYBRUSH (brush))
++    {
++      /*  the tool paints with the brush of its options  */
++      gimp_context_set_mybrush (GIMP_CONTEXT (mypaint->tool_options), GIMP_MYBRUSH (brush));
++      gimp_context_set_mybrush (user, GIMP_MYBRUSH (brush));
++    }
++
++  /*  a brush change resets the options to the brush's own: after it  */
++  g_object_set (mypaint->tool_options, "pigment", 1.0, NULL);
++
++  /*  it may have followed the user context without the signal  */
++  gimp_context_mybrush_changed (GIMP_CONTEXT (mypaint->tool_options));
++}
++
++static void
++mix_switch (Gimp     *gimp,
++            gboolean  mypaint)
++{
++  GimpToolInfo *tool = mix_tool (gimp, mypaint);
++
++  if (! tool || mypaint == mix_is_mypaint (gimp))
++    return;
++
++  gimp_context_set_tool (gimp_get_user_context (gimp), tool);
++
++  if (mypaint && ! chopgimp_rc_get_boolean ("paint", "mix-initialized", FALSE))
++    {
++      chopgimp_rc_set_boolean ("paint", "mix-initialized", TRUE);
++      mix_set_mixing_brush (gimp);
++    }
++}
++
++/*  the action tools-mix-toggle (key ²)  */
++void
++chopgimp_paint_mix_toggle (Gimp *gimp)
++{
++  g_return_if_fail (GIMP_IS_GIMP (gimp));
++
++  mix_switch (gimp, ! mix_is_mypaint (gimp));
++}
++
++static void
++mix_toggled (GtkToggleButton *button,
++             Gimp            *gimp)
++{
++  GtkWidget *box = gtk_widget_get_parent (GTK_WIDGET (button));
++
++  if (! gtk_toggle_button_get_active (button) ||
++      g_object_get_data (G_OBJECT (box), "chopgimp-updating"))
++    return;
++
++  mix_switch (gimp, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "chopgimp-mypaint")));
++}
++
++static void
++mix_sync (GtkWidget *box)
++{
++  Gimp      *gimp    = g_object_get_data (G_OBJECT (box), "chopgimp-gimp");
++  GtkWidget *classic = g_object_get_data (G_OBJECT (box), "chopgimp-classic");
++  GtkWidget *mixing  = g_object_get_data (G_OBJECT (box), "chopgimp-mixing");
++  gboolean   mypaint = mix_is_mypaint (gimp);
++
++  g_object_set_data (G_OBJECT (box), "chopgimp-updating", GINT_TO_POINTER (1));
++  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (mypaint ? mixing : classic), TRUE);
++  g_object_set_data (G_OBJECT (box), "chopgimp-updating", NULL);
++}
++
++static GtkWidget *
++gimp_options_bar_mix_switch (Gimp *gimp)
++{
++  GtkWidget *box     = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++  GtkWidget *classic = gtk_radio_button_new_with_label (NULL, _("Classique"));
++  GtkWidget *mixing  = gtk_radio_button_new_with_label_from_widget (GTK_RADIO_BUTTON (classic),
++                                                                    _("Mélange"));
++
++  gtk_style_context_add_class (gtk_widget_get_style_context (box), "linked");
++  gtk_style_context_add_class (gtk_widget_get_style_context (box), "chopgimp-mix-switch");
++
++  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (classic), FALSE);
++  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (mixing),  FALSE);
++  gtk_widget_set_can_focus (classic, FALSE);
++  gtk_widget_set_can_focus (mixing,  FALSE);
++
++  gimp_help_set_help_data (classic,
++                           _("Pinceau classique (brosses de GIMP) : la couleur couvre. "
++                             "Il garde sa brosse et ses réglages."), NULL);
++  gimp_help_set_help_data (mixing,
++                           _("Pinceau qui mélange (brosses MyPaint) : la couleur se mêle "
++                             "à celle déjà peinte sur le calque. Il garde sa brosse et "
++                             "ses réglages."), NULL);
++
++  g_object_set_data (G_OBJECT (classic), "chopgimp-mypaint", GINT_TO_POINTER (FALSE));
++  g_object_set_data (G_OBJECT (mixing),  "chopgimp-mypaint", GINT_TO_POINTER (TRUE));
++
++  gtk_box_pack_start (GTK_BOX (box), classic, FALSE, FALSE, 0);
++  gtk_box_pack_start (GTK_BOX (box), mixing,  FALSE, FALSE, 0);
++  gtk_widget_show_all (box);
++
++  g_object_set_data (G_OBJECT (box), "chopgimp-gimp",    gimp);
++  g_object_set_data (G_OBJECT (box), "chopgimp-classic", classic);
++  g_object_set_data (G_OBJECT (box), "chopgimp-mixing",  mixing);
++
++  mix_sync (box);
++
++  g_signal_connect (classic, "toggled", G_CALLBACK (mix_toggled), gimp);
++  g_signal_connect (mixing,  "toggled", G_CALLBACK (mix_toggled), gimp);
++  g_signal_connect_object (gimp_get_user_context (gimp), "tool-changed",
++                           G_CALLBACK (mix_sync), box, G_CONNECT_SWAPPED);
++
++  return box;
++}
++
++static void
++brush_menu_mixing_activate (GtkMenuItem *item,
++                            BrushMenu   *bm)
++{
++  mix_set_mixing_brush (bm->context->gimp);
++}
++
 +static void
 +brush_menu_clicked (GtkWidget *button,
 +                    BrushMenu *bm)
@@ -2049,7 +2227,26 @@ index 0000000..bb760f9
 +                               "chopgimp-brush-menu");
 +
 +  if (bm->mybrush)
-+    brush_menu_fill_mybrushes (bm, menu, all, current);
++    {
++      /*  4.2.17: the brush that mixes, first  */
++        {
++          item = gtk_menu_item_new_with_label (_("🎨 Brosse de mélange conseillée"));
++          gimp_help_set_help_data (item, _("Acrylic 03 with water, avec le mélange réaliste "
++                                           "(Pigment) : la couleur se mêle à celle déjà "
++                                           "peinte, comme de la gouache"),
++                                   NULL);
++          g_signal_connect (item, "activate",
++                            G_CALLBACK (brush_menu_mixing_activate), bm);
++          gtk_widget_show (item);
++          gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++
++          item = gtk_separator_menu_item_new ();
++          gtk_widget_show (item);
++          gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++        }
++
++      brush_menu_fill_mybrushes (bm, menu, all, current);
++    }
 +  else
 +    {
 +      GList *iter;
@@ -2108,6 +2305,15 @@ index 0000000..bb760f9
 +  g_free (name);
 +}
 +
++static void
++brush_menu_changed (GtkWidget *button)
++{
++  BrushMenu *bm = g_object_get_data (G_OBJECT (button), "chopgimp-brush-menu");
++
++  if (bm)
++    brush_menu_update (bm->context, NULL, bm);
++}
++
 +static GtkWidget *
 +gimp_options_bar_brush_menu (GimpContext *context,
 +                             gboolean     mybrush)
@@ -2146,8 +2352,10 @@ index 0000000..bb760f9
 +
 +  g_signal_connect (bm->button, "clicked",
 +                    G_CALLBACK (brush_menu_clicked), bm);
++  /*  connected to the button (a GObject): it goes with it  */
 +  g_signal_connect_object (context, mybrush ? "mybrush-changed" : "brush-changed",
-+                           G_CALLBACK (brush_menu_update), bm, 0);
++                           G_CALLBACK (brush_menu_changed), bm->button,
++                           G_CONNECT_SWAPPED);
 +  brush_menu_update (context, NULL, bm);
 +
 +  return bm->button;
@@ -2218,6 +2426,90 @@ index 0000000..bb760f9
 +}
 +
 +
++/*  ChopGimp 4.2.17: « Préréglage ▾ » of the Pinceau mélangeur (Photoshop's
++ *  Mixer Brush combinations): it sets the mixer options only (not the
++ *  brush, its size or the colors)
++ */
++static const struct
++{
++  const gchar *label;
++  gdouble      mix, load, fluidity;
++} mix_presets[] =
++{
++  /*  4.2.18: kinds of paint  */
++  { N_("Huile"),              0.45, 0.85, 0.35 },
++  { N_("Acrylique"),          0.25, 0.70, 0.20 },
++  { N_("Gouache"),            0.35, 0.60, 0.10 },
++  { N_("Aquarelle"),          0.60, 0.50, 0.85 },
++  { N_("Seulement mélanger"), 1.00, 1.00, 0.50 },
++};
++
++static void
++mix_preset_activate (GtkMenuItem *item,
++                     GObject     *options)
++{
++  gint i = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "chopgimp-preset"));
++
++  if (i < 0)
++    {
++      /*  the brush's own mixing  */
++      GimpMybrush *brush = gimp_context_get_mybrush (GIMP_CONTEXT (options));
++
++      if (brush)
++        g_object_set (options,
++                      "mix",      CLAMP (gimp_mybrush_get_smudge (brush), 0.0, 1.0),
++                      "load",     1.0,
++                      "fluidity", 0.3,
++                      NULL);
++      return;
++    }
++
++  g_object_set (options,
++                "mix",         mix_presets[i].mix,
++                "load",        mix_presets[i].load,
++                "fluidity",    mix_presets[i].fluidity,
++                "pigment",     1.0,
++                "clean-after", TRUE,
++                "load-after",  TRUE,
++                NULL);
++}
++
++static GtkWidget *
++gimp_options_bar_mix_presets (GObject *options)
++{
++  GtkWidget *button = gtk_menu_button_new ();
++  GtkWidget *menu   = gtk_menu_new ();
++  GtkWidget *item;
++
++  gtk_button_set_label (GTK_BUTTON (button), _("Type ▾"));
++  gtk_widget_set_can_focus (button, FALSE);
++  gimp_help_set_help_data (button, _("Type de peinture : Huile, Acrylique, Gouache, "
++                                     "Aquarelle (règle Mélange, Peinture et Fluidité)"), NULL);
++
++  for (guint i = 0; i < G_N_ELEMENTS (mix_presets); i++)
++    {
++      item = gtk_menu_item_new_with_label (_(mix_presets[i].label));
++      g_object_set_data (G_OBJECT (item), "chopgimp-preset", GINT_TO_POINTER (i));
++      g_signal_connect_object (item, "activate", G_CALLBACK (mix_preset_activate),
++                               options, 0);
++      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++    }
++
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
++
++  item = gtk_menu_item_new_with_label (_("Valeurs de la brosse"));
++  g_object_set_data (G_OBJECT (item), "chopgimp-preset", GINT_TO_POINTER (-1));
++  g_signal_connect_object (item, "activate", G_CALLBACK (mix_preset_activate),
++                           options, 0);
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++
++  gtk_widget_show_all (menu);
++  gtk_menu_button_set_popup (GTK_MENU_BUTTON (button), menu);
++
++  return button;
++}
++
++
 +static GtkWidget *
 +gimp_options_bar_widget (GObject      *options,
 +                         const gchar  *prop,
@@ -2241,6 +2533,12 @@ index 0000000..bb760f9
 +                                      "brush-view-type", "brush-view-size",
 +                                      "gimp-brush-editor", _("Edit this brush"));
 +    }
++  if (! strcmp (prop, "@mix"))
++    return gimp_options_bar_mix_switch (context->gimp);
++
++  if (! strcmp (prop, "@mixpresets"))
++    return gimp_options_bar_mix_presets (options);
++
 +  if (! strcmp (prop, "mybrush"))
 +    {
 +      *title = _("Brosse");
@@ -2618,11 +2916,14 @@ index 0000000..bb760f9
 +  gint       group;
 +  gint       width;      /* natural width, measured in the bar */
 +  gboolean   overflow;   /* currently in « ⋯ » */
++  gboolean   row2;       /* 4.2.19: currently on the second line */
 +} BarItem;
 +
 +typedef struct
 +{
 +  GtkWidget *box;        /* tool icon and name, separators, items */
++  GtkWidget *row2;       /* 4.2.19: second line of the bar */
++  GList     *row2_seps;  /* its separators, made by bar_apply () */
 +  GtkWidget *more;       /* « ⋯ » */
 +  GtkWidget *more_count;
 +  GtkWidget *more_title;
@@ -2652,6 +2953,7 @@ index 0000000..bb760f9
 +
 +  g_ptr_array_free (st->items, TRUE);
 +  g_ptr_array_free (st->seps, TRUE);
++  g_list_free (st->row2_seps);
 +  g_free (st);
 +}
 +
@@ -2759,34 +3061,129 @@ index 0000000..bb760f9
 +  return count;
 +}
 +
-+/*  move the items between the bar and « ⋯ » as told by @overflow  */
++/*  4.2.19: what does not fit on the first line goes, in order, onto a
++ *  second line (under the items, after the tool name); only what does
++ *  not fit there either goes into « ⋯ » (lowest priority first).
++ *  CHOPGIMP_NO_BAR_WRAP=1: one line and « ⋯ », as before.
++ */
++static gint
++bar_compute_wrap (BarState   *st,
++                  gint        avail,
++                  const gint *widths,
++                  gboolean   *row2,
++                  gboolean   *overflow,
++                  gint        fixed,
++                  gint        sep_width,
++                  gint        spacing)
++{
++  gint  x     = fixed;
++  gint  last  = -1;
++  gint  count = 0;
++  gint  w2    = 0;
++  guint i;
++
++  for (i = 0; i < st->items->len; i++)
++    {
++      row2[i]     = FALSE;
++      overflow[i] = FALSE;
++    }
++
++  /*  the first line, in order  */
++  for (i = 0; i < st->items->len; i++)
++    {
++      BarItem *item = g_ptr_array_index (st->items, i);
++      gint     need = widths[i] + (x > fixed ? spacing : 0);
++
++      if (last >= 0 && item->group != last)
++        need += sep_width + spacing;
++
++      if (x + need > avail)
++        break;
++
++      x   += need;
++      last = item->group;
++    }
++
++  for (; i < st->items->len; i++)
++    row2[i] = TRUE;
++
++  /*  the second line: the rest goes into « ⋯ »  */
++  for (;;)
++    {
++      gint g = -1;
++
++      w2 = fixed;
++      for (i = 0; i < st->items->len; i++)
++        {
++          BarItem *item = g_ptr_array_index (st->items, i);
++
++          if (! row2[i] || overflow[i])
++            continue;
++
++          if (w2 > fixed)
++            w2 += spacing;
++          if (g >= 0 && item->group != g)
++            w2 += sep_width + spacing;
++
++          w2 += widths[i];
++          g   = item->group;
++        }
++
++      if (w2 <= avail)
++        break;
++
++      {
++        gint victim = -1;
++
++        for (i = 0; i < st->items->len; i++)
++          {
++            BarItem *item = g_ptr_array_index (st->items, i);
++
++            if (! row2[i] || overflow[i])
++              continue;
++
++            if (victim < 0 ||
++                item->priority <= ((BarItem *) g_ptr_array_index (st->items, victim))->priority)
++              victim = i;
++          }
++
++        if (victim < 0)
++          break;
++
++        overflow[victim] = TRUE;
++        row2[victim]     = FALSE;
++        count++;
++      }
++    }
++
++  return count;
++}
++
++/*  move the items between the two lines and « ⋯ »  */
 +static void
 +bar_apply (BarState       *st,
-+           const gboolean *overflow)
++           const gboolean *row2,
++           const gboolean *overflow,
++           gint            fixed)
 +{
 +  GList *children;
 +  GList *iter;
 +  gint   pos;
 +  gint   row   = 0;
 +  gint   count = 0;
++  gint   last  = -1;
 +  guint  i;
 +  guint  g;
 +
-+  /*  take out what moves (and everything in the menu, rebuilt below)  */
++  /*  take every item out of where it is  */
 +  for (i = 0; i < st->items->len; i++)
 +    {
-+      BarItem *item = g_ptr_array_index (st->items, i);
++      BarItem   *item   = g_ptr_array_index (st->items, i);
++      GtkWidget *parent = gtk_widget_get_parent (item->widget);
 +
-+      if (item->overflow)
-+        {
-+          g_object_ref (item->widget);
-+          gtk_container_remove (GTK_CONTAINER (st->more_grid), item->widget);
-+        }
-+      else if (overflow[i])
-+        {
-+          g_object_ref (item->widget);
-+          gtk_container_remove (GTK_CONTAINER (st->box), item->widget);
-+        }
++      g_object_ref (item->widget);
++      if (parent)
++        gtk_container_remove (GTK_CONTAINER (parent), item->widget);
 +    }
 +
 +  children = gtk_container_get_children (GTK_CONTAINER (st->more_grid));
@@ -2794,27 +3191,33 @@ index 0000000..bb760f9
 +    gtk_widget_destroy (iter->data);
 +  g_list_free (children);
 +
-+  /*  back into the bar  */
-+  for (i = 0; i < st->items->len; i++)
-+    {
-+      BarItem *item = g_ptr_array_index (st->items, i);
++  g_list_free_full (st->row2_seps, (GDestroyNotify) gtk_widget_destroy);
++  st->row2_seps = NULL;
 +
-+      if (item->overflow && ! overflow[i])
-+        {
-+          gtk_box_pack_start (GTK_BOX (st->box), item->widget, FALSE, FALSE, 0);
-+          g_object_unref (item->widget);
-+        }
-+    }
-+
-+  /*  order of the bar and its separators  */
++  /*  the first line and its separators  */
 +  pos = st->n_fixed;
 +  for (g = 0; g < MAX (st->seps->len, 1); g++)
 +    {
++      gboolean before = FALSE;
++      gboolean here   = FALSE;
++
++      for (i = 0; i < st->items->len; i++)
++        {
++          BarItem *item = g_ptr_array_index (st->items, i);
++
++          if (row2[i] || overflow[i])
++            continue;
++          if (item->group < (gint) g)
++            before = TRUE;
++          else if (item->group == (gint) g)
++            here = TRUE;
++        }
++
 +      if (g >= 1)
 +        {
 +          GtkWidget *sep = g_ptr_array_index (st->seps, g);
 +
-+          gtk_widget_set_visible (sep, bar_sep_visible (st, overflow, g));
++          gtk_widget_set_visible (sep, before && here);
 +          gtk_box_reorder_child (GTK_BOX (st->box), sep, pos++);
 +        }
 +
@@ -2822,9 +3225,39 @@ index 0000000..bb760f9
 +        {
 +          BarItem *item = g_ptr_array_index (st->items, i);
 +
-+          if (item->group == (gint) g && ! overflow[i])
-+            gtk_box_reorder_child (GTK_BOX (st->box), item->widget, pos++);
++          if (item->group == (gint) g && ! row2[i] && ! overflow[i])
++            {
++              gtk_box_pack_start (GTK_BOX (st->box), item->widget, FALSE, FALSE, 0);
++              gtk_box_reorder_child (GTK_BOX (st->box), item->widget, pos++);
++            }
 +        }
++    }
++
++  /*  the second line, in order, aligned after the tool name  */
++  for (i = 0; i < st->items->len; i++)
++    {
++      BarItem *item = g_ptr_array_index (st->items, i);
++
++      if (! row2[i])
++        continue;
++
++      if (last >= 0 && item->group != last)
++        {
++          GtkWidget *sep = gtk_separator_new (GTK_ORIENTATION_VERTICAL);
++
++          gtk_box_pack_start (GTK_BOX (st->row2), sep, FALSE, FALSE, 0);
++          gtk_widget_set_visible (sep, TRUE);
++          st->row2_seps = g_list_prepend (st->row2_seps, sep);
++        }
++
++      gtk_box_pack_start (GTK_BOX (st->row2), item->widget, FALSE, FALSE, 0);
++      last = item->group;
++    }
++
++  if (st->row2)
++    {
++      gtk_widget_set_margin_start (st->row2, fixed);
++      gtk_widget_set_visible (st->row2, last >= 0);
 +    }
 +
 +  /*  « ⋯ » menu: one row per item, its name in front when needed  */
@@ -2851,13 +3284,14 @@ index 0000000..bb760f9
 +              gtk_grid_attach (GTK_GRID (st->more_grid), item->widget, 0, row, 2, 1);
 +            }
 +
-+          g_object_unref (item->widget);   /*  ref taken when removed  */
-+
 +          row++;
 +          count++;
 +        }
 +
++      g_object_unref (item->widget);   /*  ref taken when removed  */
++
 +      item->overflow = overflow[i];
++      item->row2     = row2[i];
 +    }
 +
 +  /*  « ⋯ 3 »  */
@@ -2882,11 +3316,10 @@ index 0000000..bb760f9
 +  GList    *iter;
 +  gint     *widths;
 +  gboolean *overflow;
++  gboolean *row2;
 +  gint      spacing;
 +  gint      fixed     = 0;
 +  gint      sep_width = 0;
-+  gint      n_cur     = 0;
-+  gint      n_new;
 +  gboolean  changed   = force;
 +  guint     i;
 +  gint      k;
@@ -2901,6 +3334,7 @@ index 0000000..bb760f9
 +  spacing  = gtk_box_get_spacing (GTK_BOX (st->box));
 +  widths   = g_new0 (gint, MAX (st->items->len, 1));
 +  overflow = g_new0 (gboolean, MAX (st->items->len, 1));
++  row2     = g_new0 (gboolean, MAX (st->items->len, 1));
 +
 +  children = gtk_container_get_children (GTK_CONTAINER (st->box));
 +  for (iter = children, k = 0; iter && k < st->n_fixed; iter = iter->next, k++)
@@ -2921,29 +3355,31 @@ index 0000000..bb760f9
 +        item->width = bar_natural_width (item->widget);
 +
 +      widths[i] = item->width;
-+      if (item->overflow)
-+        n_cur++;
 +    }
 +
 +  if (st->avail > 1)
 +    {
-+      n_new = bar_compute (st, st->avail, widths, overflow, fixed, sep_width, spacing);
-+
-+      /*  coming back into the bar: only with some room to spare  */
-+      if (n_new < n_cur)
-+        bar_compute (st, st->avail - BAR_HYSTERESIS, widths, overflow,
-+                     fixed, sep_width, spacing);
++      if (st->row2 && ! g_getenv ("CHOPGIMP_NO_BAR_WRAP"))
++        bar_compute_wrap (st, st->avail - BAR_HYSTERESIS / 2, widths, row2, overflow,
++                          fixed, sep_width, spacing);
++      else
++        bar_compute (st, st->avail, widths, overflow, fixed, sep_width, spacing);
 +    }
 +
 +  for (i = 0; i < st->items->len; i++)
-+    if (overflow[i] != ((BarItem *) g_ptr_array_index (st->items, i))->overflow)
-+      changed = TRUE;
++    {
++      BarItem *item = g_ptr_array_index (st->items, i);
++
++      if (overflow[i] != item->overflow || row2[i] != item->row2)
++        changed = TRUE;
++    }
 +
 +  if (changed)
-+    bar_apply (st, overflow);
++    bar_apply (st, row2, overflow, fixed);
 +
 +  g_free (widths);
 +  g_free (overflow);
++  g_free (row2);
 +}
 +
 +static gboolean
@@ -3047,7 +3483,7 @@ index 0000000..bb760f9
 +      gtk_widget_set_clip (widget, allocation);
 +    }
 +
-+  if (st)
++  if (st && widget == st->box)
 +    {
 +      st->avail = allocation->width;
 +
@@ -3129,6 +3565,18 @@ index 0000000..bb760f9
 +    gtk_widget_destroy (iter->data);
 +  g_list_free (children);
 +
++  /*  4.2.19: and the second line  */
++  if (st->row2)
++    {
++      children = gtk_container_get_children (GTK_CONTAINER (st->row2));
++      for (iter = children; iter; iter = iter->next)
++        gtk_widget_destroy (iter->data);
++      g_list_free (children);
++      gtk_widget_set_visible (st->row2, FALSE);
++    }
++  g_list_free (st->row2_seps);
++  st->row2_seps = NULL;
++
 +  g_ptr_array_set_size (st->items, 0);
 +  g_ptr_array_set_size (st->seps, 0);
 +
@@ -3157,7 +3605,11 @@ index 0000000..bb760f9
 +      g_ptr_array_add (st->seps, sep);
 +      st->n_fixed = 3;
 +
-+      if (g_object_class_find_property (G_OBJECT_GET_CLASS (options), "dynamics-enabled"))
++      /*  4.2.18: the MyPaint brush has its own stylus buttons (dynamics do
++       *  nothing on it)
++       */
++      if (g_object_class_find_property (G_OBJECT_GET_CLASS (options), "dynamics-enabled") &&
++          ! g_object_class_find_property (G_OBJECT_GET_CLASS (options), "pressure-size"))
 +        {
 +          pressure = g_new0 (PressureUI, 1);
 +          pressure->options = options;
@@ -3201,6 +3653,29 @@ index 0000000..bb760f9
 +              g_signal_connect (pressure->size, "destroy",
 +                                G_CALLBACK (pressure_widget_destroyed), pressure);
 +              stylus = pressure->size;
++            }
++
++          else if (! pressure &&
++                   g_object_class_find_property (G_OBJECT_GET_CLASS (options), "pressure-size") &&
++                   (! strcmp (spec->props[i], "radius") || ! strcmp (spec->props[i], "opacity")))
++            {
++              gboolean size = ! strcmp (spec->props[i], "radius");
++
++              stylus = gtk_toggle_button_new ();
++              gtk_container_add (GTK_CONTAINER (stylus),
++                                 gtk_image_new_from_icon_name (size ? "chopgimp-pressure-size" :
++                                                                      "chopgimp-pressure-opacity",
++                                                               GTK_ICON_SIZE_SMALL_TOOLBAR));
++              gtk_widget_show_all (stylus);
++              gtk_button_set_relief (GTK_BUTTON (stylus), GTK_RELIEF_NONE);
++              gtk_widget_set_can_focus (stylus, FALSE);
++              gimp_help_set_help_data (stylus,
++                                       size ? _("Toujours utiliser la pression pour la taille") :
++                                              _("Toujours utiliser la pression pour l'opacité"),
++                                       NULL);
++              g_object_bind_property (options, size ? "pressure-size" : "pressure-opacity",
++                                      stylus, "active",
++                                      G_BINDING_BIDIRECTIONAL | G_BINDING_SYNC_CREATE);
 +            }
 +
 +          if (stylus)
@@ -3348,9 +3823,27 @@ index 0000000..bb760f9
 +                      "spacing",     8,
 +                      NULL);
 +  g_object_set_data (G_OBJECT (box), BAR_STATE_KEY, st);
-+  gtk_box_pack_start (GTK_BOX (bar), box, TRUE, TRUE, 0);
-+  gtk_widget_set_visible (box, TRUE);
 +  st->box = box;
++
++  /*  4.2.19: a second line for what does not fit on the first  */
++  {
++    GtkWidget *rows = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++
++    gtk_box_pack_start (GTK_BOX (bar), rows, TRUE, TRUE, 0);
++    gtk_widget_set_visible (rows, TRUE);
++
++    gtk_box_pack_start (GTK_BOX (rows), box, FALSE, FALSE, 0);
++    gtk_widget_set_visible (box, TRUE);
++
++    st->row2 = g_object_new (chopgimp_bar_box_get_type (),
++                             "orientation", GTK_ORIENTATION_HORIZONTAL,
++                             "spacing",     8,
++                             NULL);
++    g_object_set_data (G_OBJECT (st->row2), BAR_STATE_KEY, st);
++    gtk_box_pack_start (GTK_BOX (rows), st->row2, FALSE, FALSE, 0);
++    gtk_widget_set_no_show_all (st->row2, TRUE);
++    gtk_widget_set_visible (st->row2, FALSE);
++  }
 +
 +  /*  « ⚡ » : Aperçu rapide / Rendu en arrière-plan (display preferences,
 +   *  whatever the tool)
@@ -3500,10 +3993,10 @@ index 0000000..bb760f9
 +}
 diff --git a/app/display/gimpoptionsbar.h b/app/display/gimpoptionsbar.h
 new file mode 100644
-index 0000000..39b23cf
+index 0000000..bb31c46
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,52 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * gimpoptionsbar.h — PhotoGIMP Pro: Photoshop-like horizontal tool options bar
 + *
@@ -3523,6 +4016,9 @@ index 0000000..39b23cf
 + *  the « enable- », « -custom-style » and « -pattern » properties of that
 + *  kind, and a « gimp » data when it is not a GimpContext.
 + */
++/*  ChopGimp 4.2.17: Paintbrush ⇄ MyPaint brush (« Classique | Mélange »)  */
++void        chopgimp_paint_mix_toggle        (Gimp      *gimp);
++
 +/*  ChopGimp 4.2.12: shows the « Quitter le mode Toile » button  */
 +void        gimp_options_bar_set_canvas_mode (GtkWidget *bar,
 +                                              gboolean   canvas_mode);

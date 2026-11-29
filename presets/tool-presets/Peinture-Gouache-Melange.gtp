@@ -1,10 +1,13 @@
-# GIMP tool preset file — ChopGimp 4.2.12
+# GIMP tool preset file — ChopGimp 4.2.12 (taille : 4.2.16)
 
 (icon-name "gimp-tool-mypaint-brush")
-(name "Gouache (mélange)")
+(name "Mélange (acrylique)")
 (tool-options "GimpMybrushOptions"
     (tool "gimp-mypaint-brush-tool")
     (mybrush "acrylic 03 with water")
+    (radius 2.900000)
+    (hardness 0.950000)
+    (opaque 1.000000)
     (opacity 1.000000)
     (pigment 1.000000))
 (use-fg-bg no)

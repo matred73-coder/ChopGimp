@@ -5,8 +5,8 @@ Subject: [PATCH 04/23] ChopGimp T03: gestes Photoshop des outils de base
 
 Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 0099, 0100.
 ---
- app/actions/tools-actions.c                |  85 ++++++++
- app/actions/tools-commands.h               |   6 +
+ app/actions/tools-actions.c                |  95 +++++++-
+ app/actions/tools-commands.h               |   9 +
  app/display/gimpdisplayshell-cursor.c      |  39 +++-
  app/display/gimpdisplayshell-cursor.h      |   4 +
  app/display/gimpdisplayshell-tool-events.c | 240 ++++++++++++++++++---
@@ -15,18 +15,31 @@ Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 009
  app/tools/gimpselectiontool.c              |  50 ++++-
  app/tools/gimpsourcetool.c                 |  14 +-
  app/widgets/gimpcontainertreeview.c        |  17 ++
+ app/widgets/gimpdevicemanager.c            |  22 ++
  app/widgets/gimpmenu.c                     |  28 +++
  app/widgets/gimptoolbutton.c               |  79 ++++++-
- 12 files changed, 515 insertions(+), 55 deletions(-)
+ 13 files changed, 549 insertions(+), 56 deletions(-)
 
 diff --git a/app/actions/tools-actions.c b/app/actions/tools-actions.c
-index 9efa957..81e9db7 100644
+index 9efa957..c55bfdc 100644
 --- a/app/actions/tools-actions.c
 +++ b/app/actions/tools-actions.c
-@@ -51,6 +51,72 @@ static const GimpActionEntry tools_actions[] =
-     GIMP_HELP_TOOLBOX_SWAP_TOOLS }
- };
- 
+@@ -48,7 +48,81 @@ static const GimpActionEntry tools_actions[] =
+     NC_("tools-action", "Activate _Last Tool"), NULL, { "<shift>X", NULL },
+     NC_("tools-action", "Switch back to the last activated tool"),
+     tools_swap_cmd_callback,
+-    GIMP_HELP_TOOLBOX_SWAP_TOOLS }
++    GIMP_HELP_TOOLBOX_SWAP_TOOLS },
++
++  /*  ChopGimp 4.2.17: « Classique | Mélange » of the options bar  */
++  { "tools-mix-toggle", GIMP_ICON_TOOL_MYPAINT_BRUSH,
++    NC_("tools-action", "Pinceau classique ⇄ pinceau de mélange"), NULL, { NULL },
++    NC_("tools-action", "Passe du Pinceau au Pinceau MyPaint (mélange) et inversement ; "
++                        "chacun garde sa brosse et ses réglages"),
++    tools_mix_toggle_cmd_callback,
++    NULL }
++};
++
 +/*  PhotoGIMP Pro (Photoshop): keys 1..9, 0 set the opacity of the active
 + *  paint tool, or of the selected layers for other tools.
 + */
@@ -91,12 +104,10 @@ index 9efa957..81e9db7 100644
 +    NC_("tools-action", "Règle l\'opacité de l\'outil de peinture, ou des calques sélectionnés, à 100 %"),
 +    tools_ps_opacity_cmd_callback,
 +    NULL }
-+};
-+
+ };
+ 
  static const GimpStringActionEntry tools_alternative_actions[] =
- {
-   { "tools-by-color-select-short", GIMP_ICON_TOOL_BY_COLOR_SELECT,
-@@ -262,6 +328,16 @@ static const GimpEnumActionEntry tools_foreground_select_brush_size_actions[] =
+@@ -262,6 +336,16 @@ static const GimpEnumActionEntry tools_foreground_select_brush_size_actions[] =
      NULL }
  };
  
@@ -113,7 +124,7 @@ index 9efa957..81e9db7 100644
  static const GimpEnumActionEntry tools_transform_preview_opacity_actions[] =
  {
    { "tools-transform-preview-opacity-set", GIMP_ICON_TOOL_PERSPECTIVE,
-@@ -666,6 +742,10 @@ tools_actions_setup (GimpActionGroup *group)
+@@ -666,6 +750,10 @@ tools_actions_setup (GimpActionGroup *group)
                                   tools_actions,
                                   G_N_ELEMENTS (tools_actions));
  
@@ -124,7 +135,7 @@ index 9efa957..81e9db7 100644
    gimp_action_group_add_string_actions (group, "tools-action",
                                          tools_alternative_actions,
                                          G_N_ELEMENTS (tools_alternative_actions),
-@@ -749,6 +829,11 @@ tools_actions_setup (GimpActionGroup *group)
+@@ -749,6 +837,11 @@ tools_actions_setup (GimpActionGroup *group)
                                        G_N_ELEMENTS (tools_foreground_select_brush_size_actions),
                                        tools_fg_select_brush_size_cmd_callback);
  
@@ -137,20 +148,23 @@ index 9efa957..81e9db7 100644
                                        tools_transform_preview_opacity_actions,
                                        G_N_ELEMENTS (tools_transform_preview_opacity_actions),
 diff --git a/app/actions/tools-commands.h b/app/actions/tools-commands.h
-index c9ffc13..130448d 100644
+index c9ffc13..cc9d5c5 100644
 --- a/app/actions/tools-commands.h
 +++ b/app/actions/tools-commands.h
-@@ -18,6 +18,9 @@
+@@ -18,6 +18,12 @@
  #pragma once
  
  
 +void   tools_ps_opacity_cmd_callback                (GimpAction *action,
 +                                                     GVariant   *value,
 +                                                     gpointer    data);
++void   tools_mix_toggle_cmd_callback (GimpAction *action,
++                                      GVariant   *value,
++                                      gpointer    data);
  void   tools_swap_cmd_callback                      (GimpAction *action,
                                                       GVariant   *value,
                                                       gpointer    data);
-@@ -122,6 +125,9 @@ void   tools_force_cmd_callback                     (GimpAction *action,
+@@ -122,6 +128,9 @@ void   tools_force_cmd_callback                     (GimpAction *action,
                                                       GVariant   *value,
                                                       gpointer    data);
  
@@ -891,6 +905,39 @@ index 7a3f160..181d6da 100644
                    if (is_button_release && clicked_cell)
                      handled =
                        gimp_cell_renderer_viewable_pre_clicked (clicked_cell,
+diff --git a/app/widgets/gimpdevicemanager.c b/app/widgets/gimpdevicemanager.c
+index 551e0ff..404d3c8 100644
+--- a/app/widgets/gimpdevicemanager.c
++++ b/app/widgets/gimpdevicemanager.c
+@@ -290,6 +290,28 @@ gimp_device_manager_set_current_device (GimpDeviceManager *manager,
+ 
+   config = GIMP_GUI_CONFIG (private->gimp->config);
+ 
++  /*  ChopGimp 4.2.17 (Photoshop): the mouse and the pen tip share the tool
++   *  and its options; only the eraser end of a pen keeps its own. Between
++   *  two devices that are not erasers, the tool stays: the new device
++   *  takes it. CHOPGIMP_NO_SHARED_POINTERS=1: one tool per device (GIMP).
++   */
++  if (! config->devices_share_tool && private->current_device &&
++      private->current_device != info &&
++      gimp_device_info_get_source (private->current_device) != GDK_SOURCE_ERASER &&
++      gimp_device_info_get_source (info) != GDK_SOURCE_ERASER &&
++      ! g_getenv ("CHOPGIMP_NO_SHARED_POINTERS"))
++    {
++      gimp_device_manager_disconnect_tool (manager);
++
++      private->current_device = info;
++
++      gimp_device_info_save_tool (private->current_device);
++      private->active_tool = gimp_context_get_tool (gimp_get_user_context (private->gimp));
++      gimp_device_manager_connect_tool (manager);
++
++      return;
++    }
++
+   if (! config->devices_share_tool && private->current_device)
+     {
+       gimp_device_manager_disconnect_tool (manager);
 diff --git a/app/widgets/gimpmenu.c b/app/widgets/gimpmenu.c
 index 4540288..eb7403e 100644
 --- a/app/widgets/gimpmenu.c

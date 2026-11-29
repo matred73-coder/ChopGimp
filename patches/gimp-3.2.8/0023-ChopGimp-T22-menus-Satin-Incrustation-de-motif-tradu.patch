@@ -6,7 +6,7 @@ Subject: [PATCH 23/23] ChopGimp T22: menus, Satin / Incrustation de motif,
 
 Anciens patchs : 0012, 0027, 0139, 0145, 0164.
 ---
- app/actions/tools-commands.c               |  184 ++
+ app/actions/tools-commands.c               |  198 ++
  app/display/chopgimp-statusbar-info.c      |  389 ++++
  app/display/chopgimp-statusbar-info.h      |   27 +
  app/display/gimpstatusbar.c                |   35 +
@@ -21,14 +21,14 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  po-python/fr.po                            |   17 +
  po-script-fu/fr.po                         |   32 +
  po/fr.po                                   | 2201 +++++++++++++++++++-
- 15 files changed, 3860 insertions(+), 33 deletions(-)
+ 15 files changed, 3874 insertions(+), 33 deletions(-)
  create mode 100644 app/display/chopgimp-statusbar-info.c
  create mode 100644 app/display/chopgimp-statusbar-info.h
  create mode 100644 app/operations/gimpoperationinnereffects.c
  create mode 100644 app/operations/gimpoperationinnereffects.h
 
 diff --git a/app/actions/tools-commands.c b/app/actions/tools-commands.c
-index 7a4d19d..b8e533f 100644
+index 7a4d19d..110ef97 100644
 --- a/app/actions/tools-commands.c
 +++ b/app/actions/tools-commands.c
 @@ -29,6 +29,10 @@
@@ -50,8 +50,12 @@ index 7a4d19d..b8e533f 100644
  #include "tools/gimptool.h"
  #include "tools/gimptoolcontrol.h"
  #include "tools/gimptransformoptions.h"
-@@ -56,6 +61,8 @@
+@@ -54,8 +59,12 @@
+ #include "tools/tool_manager.h"
+ 
  #include "actions.h"
++#include "display/gimpoptionsbar.h"
++
  #include "tools-commands.h"
  
 +#include "gimp-intl.h"
@@ -59,7 +63,26 @@ index 7a4d19d..b8e533f 100644
  
  /*  local function prototypes  */
  
-@@ -77,6 +84,100 @@ tools_swap_cmd_callback (GimpAction *action,
+@@ -65,6 +74,18 @@ static void   tools_activate_enum_action (const gchar *action_desc,
+ 
+ /*  public functions  */
+ 
++/*  ChopGimp 4.2.17  */
++void
++tools_mix_toggle_cmd_callback (GimpAction *action,
++                               GVariant   *value,
++                               gpointer    data)
++{
++  Gimp *gimp;
++  return_if_no_gimp (gimp, data);
++
++  chopgimp_paint_mix_toggle (gimp);
++}
++
+ void
+ tools_swap_cmd_callback (GimpAction *action,
+                          GVariant   *value,
+@@ -77,6 +98,100 @@ tools_swap_cmd_callback (GimpAction *action,
    tool_manager_swap_tools (gimp, FALSE);
  }
  
@@ -160,7 +183,7 @@ index 7a4d19d..b8e533f 100644
  void
  tools_select_cmd_callback (GimpAction *action,
                             GVariant   *value,
-@@ -110,6 +211,9 @@ tools_select_cmd_callback (GimpAction *action,
+@@ -110,6 +225,9 @@ tools_select_cmd_callback (GimpAction *action,
  
    tool_info = gimp_get_tool_info (gimp, tool_name);
  
@@ -170,7 +193,7 @@ index 7a4d19d..b8e533f 100644
    context = gimp_get_user_context (gimp);
  
    /*  always allocate a new tool when selected from the image menu
-@@ -589,6 +693,31 @@ tools_fg_select_brush_size_cmd_callback (GimpAction *action,
+@@ -589,6 +707,31 @@ tools_fg_select_brush_size_cmd_callback (GimpAction *action,
      }
  }
  
@@ -202,7 +225,7 @@ index 7a4d19d..b8e533f 100644
  void
  tools_transform_preview_opacity_cmd_callback (GimpAction *action,
                                                GVariant   *value,
-@@ -941,3 +1070,58 @@ tools_activate_enum_action (const gchar *action_desc,
+@@ -941,3 +1084,58 @@ tools_activate_enum_action (const gchar *action_desc,
          }
      }
  }

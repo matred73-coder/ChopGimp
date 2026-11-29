@@ -1775,6 +1775,37 @@ Patchs 0170 à 0173 (nouveaux commits, aucun patch réécrit).
 - Outil Dégradé sur un dégradé libre : mêmes règles de sélection et de couleur que le Filet ; textes d'aide à jour (T15).
 - Non fait : l'outil Pipette (I) remplace toujours le filet d'un objet sélectionné par une couleur unie (comme Illustrator) — utiliser Ctrl+clic dans le Filet ; pas de rectangle de sélection dans l'outil Dégradé.
 
+## 4.2.19 — Pression du Pinceau MyPaint, barre d'options sur deux lignes
+
+- **Pinceau MyPaint : boutons « pression → taille » et « pression → opacité »** à côté de Rayon et d'Opacité (options `pressure-size`, `pressure-opacity`, cochées par défaut). Les boutons de la barre pilotaient les dynamiques de GIMP, ignorées par MyPaint : celui de la taille n'apparaissait pas, celui de l'opacité ne faisait rien. Désormais, décochés, ils retirent la réaction de la brosse à la pression ; cochés, ils gardent la courbe de la brosse ou en ajoutent une simple si elle n'en a pas.
+- **Barre d'options sur deux lignes** (tous les outils) : ce qui ne tient pas sur la première ligne passe, dans l'ordre, sur une deuxième ligne alignée sous les réglages ; seul ce qui ne tient pas sur deux lignes va dans « ⋯ ». Interrupteur `CHOPGIMP_NO_BAR_WRAP=1` (une ligne et « ⋯ », comme avant).
+- Pinceau MyPaint : « Nettoyer / Charger après chaque trait » retirés de la barre (effet minime ; toujours dans le panneau des options d'outil).
+
+## 4.2.18 — Pinceau mélangeur simplifié
+
+- **Mélange dès le contact** : la réserve de mélange du pinceau démarre vide (elle était remplie de la couleur pure, ce qui retardait le mélange jusqu'en fin de trait). « Charger après chaque trait » recharge désormais la Peinture (la charge), « Nettoyer » vide la réserve.
+- **Modèle simplifié, en mots de peintre** (mode Mélange) : **Mélange** (courbe 1 − (1 − m)² : le bas du curseur mélange déjà nettement ; l'humidité est calculée à partir du Mélange), **Peinture** (longueur du trait avant épuisement : ≈ 40 px à 0, jamais à 100 %), **Fluidité** (épaisse et couvrante → diluée, transparente, fondu plus large), **Pression** (effleurer pose par-dessus, appuyer mélange). Les réactions propres de la brosse (pression, vitesse… sur le mélange) sont neutralisées : seuls les curseurs décident. Ils ne changent plus quand on change de brosse.
+- **Type ▾** : Huile, Acrylique, Gouache, Aquarelle, Seulement mélanger, Valeurs de la brosse. Flux et Humidité ne sont plus dans la barre ; Nettoyer, Charger, Tous les calques et Pigment sont dans « ⋯ ».
+- Planche de test (banc graphique, jaune à travers le bleu) : la gradation Acrylique < Gouache < Huile < Aquarelle est visible ; Seulement mélanger étale le bleu dans le jaune.
+
+## 4.2.17 — Classique | Mélange, Pinceau mélangeur, souris et stylet
+
+- **« Classique | Mélange »** (remplace le bouton Gouache) au début de la barre d'options du Pinceau et du Pinceau MyPaint : passe d'un pinceau à l'autre, chacun garde sa brosse et ses réglages. La première fois seulement, le Pinceau MyPaint reçoit la brosse acrylic 03 with water et Pigment 100 % (`chopgimprc` : `paint/mix-initialized`). Raccourci **²** (action `tools-mix-toggle`). Dans la liste Brosse ▾ : « 🎨 Brosse de mélange conseillée ». Le préréglage « Gouache (mélange) » devient « Mélange (acrylique) ».
+- **Pinceau mélangeur** (Pinceau MyPaint, comme le Pinceau mélangeur de Photoshop), dans la barre d'options :
+  - **Flux** (opacité de base de la brosse, 0 à 200 %), **Mélange** (smudge : 0 = la couleur couvre, 100 % = on étale seulement), **Humidité** (vitesse à laquelle la couleur de la toile est ramassée : 1 − smudge_length), **Charge** (le trait s'épuise : moins de peinture et plus d'étalement le long du trait ; 100 % = ne s'épuise jamais) ;
+  - **Nettoyer après chaque trait** (sinon le pinceau garde la couleur ramassée au trait précédent), **Charger après chaque trait** (le trait commence chargé de la couleur de premier plan ; pas pour une brosse qui ne fait qu'étaler), **Tous les calques** (le mélange lit l'image affichée, pour peindre sur un calque vide au-dessus) ;
+  - **Préréglage ▾** : Sec, Humide, Très humide, Seulement mélanger, Valeurs de la brosse (ne touche ni la brosse, ni la taille, ni les couleurs) ;
+  - Mélange et Humidité reprennent les valeurs de la brosse quand on en change ; interrupteur `CHOPGIMP_NO_MIXER=1` (la brosse telle quelle).
+  - Limite : avec « Charger après chaque trait », le pinceau est créé sans réserves de mélange multiples (smudge buckets), que seules quelques brosses utilisent.
+- **Souris et stylet** : la souris et la pointe du stylet partagent l'outil et ses réglages ; seule la gomme du stylet garde les siens (`gimpdevicemanager.c`). Interrupteur `CHOPGIMP_NO_SHARED_POINTERS=1` (un outil par périphérique, comme GIMP). La case de GIMP « Partager l'outil… » partage tout, gomme comprise.
+
+## 4.2.16 — Bouton Gouache
+
+- **« 🎨 Gouache »** au début de la barre d'options du Pinceau et du Pinceau MyPaint : applique le préréglage « Gouache (mélange) », puis choisit la brosse acrylic 03 with water par son nom (le préréglage est lu avant les brosses MyPaint et ne la trouve pas) et règle Pigment à 100 %. Allumé (couleur d'accent) tant que la gouache est active ; un nouveau clic rend l'outil, la brosse et le Pigment d'avant.
+- **« 🎨 Gouache (mélange) »** en tête de la liste Brosse ▾ du Pinceau MyPaint.
+- Préréglage « Gouache (mélange) » : taille (rayon 2,9) et dureté fixées ; sans elles, la brosse était minuscule.
+- Correction : le bouton Brosse de la barre d'options ne se mettait pas à jour quand la brosse changeait ailleurs (signal accroché à une structure au lieu du bouton).
+
 ## 4.2.15 — Mise à jour du logiciel
 
 - **Aide > Rechercher une mise à jour…** (greffon `plug-ins/chopgimp_update`) : lit la dernière Release GitHub (`matred73-coder/ChopGimp`), compare à `share/chopgimp/VERSION`, affiche les notes de version ; « Mettre à jour » télécharge le paquet du système (barre de progression), vérifie le SHA-256 quand la Release fournit `SHA256SUMS-*`, puis :

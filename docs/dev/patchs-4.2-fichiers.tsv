@@ -92,6 +92,10 @@ app/core/gimpimage-undo.h	T15
 app/core/gimpimage.c	T13
 app/core/gimpitem.c	T16
 app/core/gimplayer.c	T10
+app/core/gimpmybrush-load.c	T06
+app/core/gimpmybrush-private.h	T06
+app/core/gimpmybrush.c	T06
+app/core/gimpmybrush.h	T06
 app/core/gimpprojection.c	T11
 app/core/gimpprojection.h	T11
 app/core/gimptooloptions.c	T01
@@ -202,6 +206,11 @@ app/operations/gimpoperationlayerstylefused.h	T11
 app/operations/meson.build	T10
 app/paint/gimpbrushcore.c	T21
 app/paint/gimpbrushcore.h	T06
+app/paint/gimpmybrushcore.c	T06
+app/paint/gimpmybrushoptions.c	T06
+app/paint/gimpmybrushoptions.h	T06
+app/paint/gimpmybrushsurface.c	T06
+app/paint/gimpmybrushsurface.h	T06
 app/paint/gimppaintcore.c	T06
 app/paint/gimppaintcore.h	T06
 app/paint/gimppaintoptions.c	T06
@@ -435,6 +444,7 @@ app/widgets/gimpcriticaldialog.c	T01
 app/widgets/gimpcriticaldialog.h	T01
 app/widgets/gimpcursor.c	T08
 app/widgets/gimpdashboard.c	T11
+app/widgets/gimpdevicemanager.c	T03
 app/widgets/gimpdockable.c	T07
 app/widgets/gimpdockbook.c	T07
 app/widgets/gimpdockbook.h	T07

@@ -1466,3 +1466,14 @@ menu.chopgimp-brush-menu menuitem.chopgimp-brush-menu-heading label,
 .chopgimp-brush-menu-heading label {
   font-style: italic;
 }
+
+/* 4.2.16 : bouton « 🎨 Gouache » de la barre d'options (allumé = gouache) */
+button.chopgimp-gouache-button:checked {
+  background-color: @ps-accent;
+  border-color: @ps-accent;
+  color: @ps-on-accent;
+}
+
+button.chopgimp-gouache-button:checked label {
+  color: @ps-on-accent;
+}
