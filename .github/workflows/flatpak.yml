@@ -54,9 +54,14 @@ jobs:
           # cmake (exiv2…) s'installent dans /app/lib64, hors du pkg-config de
           # meson → « Dependency exiv2 not found » au module gexiv2. Le PPA
           # flatpak/stable fournit 1.4.8, comme « make build » en local.
-          sudo add-apt-repository -y ppa:flatpak/stable
-          sudo apt-get update -q
-          sudo apt-get install -y -q flatpak flatpak-builder ccache
+          # 4.3.0 : nouvelles tentatives (un dépôt Ubuntu injoignable a fait
+          # échouer la v4.2.15)
+          for i in 1 2 3; do
+            sudo add-apt-repository -y ppa:flatpak/stable && sudo apt-get update -q &&
+              sudo apt-get install -y -q flatpak flatpak-builder ccache && break
+            echo "::warning::installation de flatpak : tentative $i échouée"; sleep 30
+          done
+          command -v flatpak-builder
           flatpak-builder --version
           flatpak remote-add --user --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -72,7 +77,17 @@ jobs:
         working-directory: flatpak
         run: |
           set -o pipefail
+          # 4.3.0 : les sources d'abord, avec nouvelles tentatives (un délai
+          # dépassé sur gitlab.gnome.org a fait échouer la v4.2.19)
+          for i in 1 2 3 4; do
+            flatpak-builder --user --download-only --disable-rofiles-fuse --force-clean \
+              --install-deps-from=flathub --state-dir=.flatpak-builder \
+              build-dir org.cen_na.ChopGimp.json && break
+            [ "$i" = 4 ] && { echo "::error::sources inaccessibles après 4 tentatives"; exit 1; }
+            echo "::warning::téléchargement des sources : tentative $i échouée"; sleep 60
+          done
           flatpak-builder --user --ccache --disable-rofiles-fuse --force-clean \
+            --disable-download \
             --install-deps-from=flathub --state-dir=.flatpak-builder \
             --repo=repo --default-branch=stable \
             --subject="ChopGimp ${{ steps.ver.outputs.version }}" \

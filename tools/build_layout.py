@@ -18,9 +18,11 @@ TOOLBOX = [
     ("magnetic-lasso", "free-select", "iscissors"),           # L (3.28.3 : lasso magnétique)
     ("fuzzy-select", "paint-select", "foreground-select",
      "by-color-select"),                                      # W (3.28.3 : sélection rapide)
-    ("crop", "perspective", "artboard"),                      # C (3.31.0 : Plan de travail, Maj+O)
-    ("unified-transform", "scale", "rotate", "shear", "flip",
-     "transform-3d", "handle-transform", "warp", "cage", "offset"),  # Ctrl+T
+    ("crop", "perspective"),                                  # C
+    # 4.3.0 : « -outil » = dans le groupe mais masqué (Modifier la barre
+    # d'outils le réaffiche) : les outils rares
+    ("unified-transform", "scale", "rotate", "shear", "flip", "warp",
+     "-transform-3d", "-handle-transform", "-cage", "-offset"),  # Ctrl+T
     ("color-picker", "measure"),                              # I
     # ── Peinture ─────────────────────────────────────────────────────
     ("paintbrush", "pencil", "airbrush", "mypaint-brush", "ink"),  # B
@@ -33,15 +35,15 @@ TOOLBOX = [
     ("clone", "perspective-clone"),                           # S
     # ── Vectoriel / texte ────────────────────────────────────────────
     # 3.29.3 : rangé par intention (ordre d'usage), raccourcis inchangés
-    ("direct-select", "direct-lasso"),                        # A / Lasso direct (4.2.0, sans raccourci : Q = masque)
-    ("path", "curvature"),                                    # P / Maj+P : tracés précis
-    ("vpencil", "vsmooth", "vblob"),                          # N : main levée (3.30.0 : Pinceau goutte)
+    # 4.3.0 : 7 cases au lieu de 10, rangées par intention (raccourcis
+    # inchangés)
+    ("direct-select", "direct-lasso"),                        # A
+    ("path", "curvature", "vpencil", "vsmooth", "vblob"),     # P : tracer (Plume et ses variantes)
     ("shape",),                                               # U : formes
-    ("shape-builder", "live-paint-bucket", "live-paint-select"),  # Maj+Alt+M / K / Maj+K : construire et colorier des zones
-    ("width", "envelope"),                                    # Maj+W : déformer
-    ("vscissors", "vknife", "vjoin"),                         # couper et assembler (la Gomme vectorielle est une commande, menu Vecteur)
-    ("vmesh", "vblend"),                                      # Maj+U : couleur et matière
-    ("perspective-grid", "perspective-select"),               # 3.31.0 : grille de perspective
+    ("shape-builder", "live-paint-bucket", "live-paint-select",
+     "vmesh", "vblend"),                                      # construire et colorier
+    ("width", "envelope", "vscissors", "vknife", "vjoin"),    # modifier les tracés
+    ("artboard", "perspective-grid", "perspective-select"),   # Maj+O : plan de travail et perspective
     ("text",),                                                # T
     # ── Navigation ───────────────────────────────────────────────────
     ("hand", "rotate-view"),                                  # H / R
@@ -72,6 +74,8 @@ ICON = {"dodge-burn": "gimp-tool-dodge", "convolve": "gimp-tool-blur",
 
 
 def info(tool, visible=True, indent=""):
+    if tool.startswith("-"):
+        tool, visible = tool[1:], False
     icon = ICON.get(tool, "gimp-tool-" + tool)
     return ('%s(GimpToolInfo "gimp-%s-tool"\n%s    (icon-name "%s")\n%s    (visible %s))'
             % (indent, tool, indent, icon, indent, "yes" if visible else "no"))
@@ -147,18 +151,17 @@ def workspace_books(name):
                 book(330, [dockable("gimp-layer-list", tab="name", preview=32),
                            dockable("gimp-path-list", tab="name", preview=32)]))
     if name == "illustration":
+        # 4.3.0 : au plus 5 onglets par groupe
         return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
-                            dockable("chopgimp-global-colors"), dockable("chopgimp-symbols"),
-                            dockable("chopgimp-brushes"),   # 3.30.0 : Formes
-                            dockable("chopgimp-artboards"),  # 3.31.0 : Plans de travail
-                            dockable("gimp-gradient-list")]),
+                            dockable("chopgimp-global-colors"), dockable("gimp-gradient-list")]),
                 # 3.27.2 : Aspect et Contour des objets vectoriels en tête
                 # 3.29.5 : groupe du milieu plus haut (Aspect n'y est plus tassé)
                 book(220, [dockable("chopgimp-appearance"), dockable("chopgimp-stroke"),
-                           dockable("gimp-path-list", tab="name", preview=32),
-                           dockable("gimp-undo-history"), dockable("gimp-symmetry-editor")]),
+                           dockable("chopgimp-symbols"), dockable("chopgimp-brushes"),
+                           dockable("chopgimp-artboards")]),
                 book(400, [dockable("gimp-layer-list", tab="name", preview=32),
-                           dockable("gimp-channel-list", tab="name", preview=32)]))
+                           dockable("gimp-path-list", tab="name", preview=32),
+                           dockable("gimp-undo-history")]))
     return None
 
 
@@ -167,18 +170,16 @@ WORKSPACES = ["essentiel", "photographie", "peinture", "typographie", "illustrat
 
 
 def sessionrc(workspace="essentiel"):
-    color = book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
-                        dockable("gimp-gradient-list"), dockable("gimp-pattern-grid")])
+    # 4.3.0 : Essentiel allégé (Photoshop « Essentiels ») : 5 / 4 / 3 onglets ;
+    # les panneaux de texte sont dans Typographie, Contour dans Illustration
+    color = book(None, [dockable("gimp-color-editor"), dockable("chopgimp-harmonies"),
+                        dockable("gimp-palette-editor"), dockable("gimp-gradient-list"),
+                        dockable("gimp-pattern-grid")])
     # v3 : les options d'outil sont dans la barre d'options horizontale ;
     # le panneau complet reste accessible (bouton à droite de la barre).
     # 3.29.5 : groupe du milieu plus haut (le panneau Aspect y était tassé)
     props = book(220, [dockable("gimp-undo-history"),
                        dockable("chopgimp-appearance"),
-                       dockable("chopgimp-stroke"),
-                       dockable("chopgimp-character"),
-                       dockable("chopgimp-paragraph"),
-                       dockable("chopgimp-glyphs"),
-                       dockable("chopgimp-text-styles"),
                        dockable("gimp-brush-grid"),
                        dockable("gimp-cursor-view", extra=['(frame-1-mode "pixel")', '(frame-2-mode "rgb-percent")'])])
     layers = book(400, [dockable("gimp-layer-list", tab="name", preview=32),

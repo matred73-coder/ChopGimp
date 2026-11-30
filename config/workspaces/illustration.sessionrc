@@ -28,18 +28,6 @@
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))
-            (dockable "chopgimp-symbols"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-brushes"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-artboards"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
             (dockable "gimp-gradient-list"
                 (tab-style automatic)
                 (aux-info
@@ -55,16 +43,15 @@
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))
-            (dockable "gimp-path-list"
-                (tab-style name)
-                (preview-size 32)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "gimp-undo-history"
+            (dockable "chopgimp-symbols"
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))
-            (dockable "gimp-symmetry-editor"
+            (dockable "chopgimp-brushes"
+                (tab-style automatic)
+                (aux-info
+                    (show-button-bar "true")))
+            (dockable "chopgimp-artboards"
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true"))))
@@ -76,9 +63,13 @@
                 (preview-size 32)
                 (aux-info
                     (show-button-bar "true")))
-            (dockable "gimp-channel-list"
+            (dockable "gimp-path-list"
                 (tab-style name)
                 (preview-size 32)
+                (aux-info
+                    (show-button-bar "true")))
+            (dockable "gimp-undo-history"
+                (tab-style automatic)
                 (aux-info
                     (show-button-bar "true"))))))
 

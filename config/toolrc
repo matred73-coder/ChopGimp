@@ -61,9 +61,6 @@
             (visible yes))
         (GimpToolInfo "gimp-perspective-tool"
             (icon-name "gimp-tool-perspective")
-            (visible yes))
-        (GimpToolInfo "gimp-artboard-tool"
-            (icon-name "chopgimp-tool-artboard")
             (visible yes))))
 (GimpToolGroup "tool group"
     (visible yes)
@@ -84,21 +81,21 @@
         (GimpToolInfo "gimp-flip-tool"
             (icon-name "gimp-tool-flip")
             (visible yes))
-        (GimpToolInfo "gimp-transform-3d-tool"
-            (icon-name "gimp-tool-transform-3d")
-            (visible yes))
-        (GimpToolInfo "gimp-handle-transform-tool"
-            (icon-name "gimp-tool-handle-transform")
-            (visible yes))
         (GimpToolInfo "gimp-warp-tool"
             (icon-name "gimp-tool-warp")
             (visible yes))
+        (GimpToolInfo "gimp-transform-3d-tool"
+            (icon-name "gimp-tool-transform-3d")
+            (visible no))
+        (GimpToolInfo "gimp-handle-transform-tool"
+            (icon-name "gimp-tool-handle-transform")
+            (visible no))
         (GimpToolInfo "gimp-cage-tool"
             (icon-name "gimp-tool-cage")
-            (visible yes))
+            (visible no))
         (GimpToolInfo "gimp-offset-tool"
             (icon-name "gimp-tool-offset")
-            (visible yes))))
+            (visible no))))
 (GimpToolGroup "tool group"
     (visible yes)
     (active-tool "gimp-color-picker-tool")
@@ -193,11 +190,7 @@
             (visible yes))
         (GimpToolInfo "gimp-curvature-tool"
             (icon-name "chopgimp-tool-curvature")
-            (visible yes))))
-(GimpToolGroup "tool group"
-    (visible yes)
-    (active-tool "gimp-vpencil-tool")
-    (children
+            (visible yes))
         (GimpToolInfo "gimp-vpencil-tool"
             (icon-name "chopgimp-tool-vpencil")
             (visible yes))
@@ -222,6 +215,12 @@
             (visible yes))
         (GimpToolInfo "gimp-live-paint-select-tool"
             (icon-name "chopgimp-tool-live-paint-select")
+            (visible yes))
+        (GimpToolInfo "gimp-vmesh-tool"
+            (icon-name "chopgimp-tool-mesh")
+            (visible yes))
+        (GimpToolInfo "gimp-vblend-tool"
+            (icon-name "chopgimp-tool-blend")
             (visible yes))))
 (GimpToolGroup "tool group"
     (visible yes)
@@ -232,11 +231,7 @@
             (visible yes))
         (GimpToolInfo "gimp-envelope-tool"
             (icon-name "chopgimp-tool-envelope")
-            (visible yes))))
-(GimpToolGroup "tool group"
-    (visible yes)
-    (active-tool "gimp-vscissors-tool")
-    (children
+            (visible yes))
         (GimpToolInfo "gimp-vscissors-tool"
             (icon-name "chopgimp-tool-vscissors")
             (visible yes))
@@ -248,18 +243,11 @@
             (visible yes))))
 (GimpToolGroup "tool group"
     (visible yes)
-    (active-tool "gimp-vmesh-tool")
+    (active-tool "gimp-artboard-tool")
     (children
-        (GimpToolInfo "gimp-vmesh-tool"
-            (icon-name "chopgimp-tool-mesh")
+        (GimpToolInfo "gimp-artboard-tool"
+            (icon-name "chopgimp-tool-artboard")
             (visible yes))
-        (GimpToolInfo "gimp-vblend-tool"
-            (icon-name "chopgimp-tool-blend")
-            (visible yes))))
-(GimpToolGroup "tool group"
-    (visible yes)
-    (active-tool "gimp-perspective-grid-tool")
-    (children
         (GimpToolInfo "gimp-perspective-grid-tool"
             (icon-name "chopgimp-tool-perspective-grid")
             (visible yes))

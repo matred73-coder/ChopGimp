@@ -462,6 +462,8 @@ app/widgets/gimpitemtreeview.c	T11
 app/widgets/gimpitemtreeview.h	T11
 app/widgets/gimplayertreeview.c	T07
 app/widgets/gimpmenu.c	T03
+app/widgets/gimpmenumodel.c	T01
+app/widgets/gimpmenumodel.h	T01
 app/widgets/gimppanedbox.c	T07
 app/widgets/gimppanedbox.h	T07
 app/widgets/gimpprefsbox.c	T08
@@ -475,6 +477,7 @@ app/widgets/gimptextbuffer.c	T09
 app/widgets/gimptextbuffer.h	T09
 app/widgets/gimptextproxy.c	T09
 app/widgets/gimptoolbutton.c	T03
+app/widgets/gimpuimanager.c	T01
 app/widgets/gimpviewrenderer.c	T11
 app/widgets/gimpviewrendererdrawable.c	T07
 app/widgets/gimpviewrendererdrawable.h	T07

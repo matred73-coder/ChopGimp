@@ -76,46 +76,27 @@ def insert_before_close(block, extra):
 # (patch 0139). Le menu Image est construit plus bas (après les fonctions
 # communes acts / submenu).
 
-# « Outils » imbriqué dans Fenêtre (libellé d'origine conservé → traduit)
-outils = ["      <section>"] + ["  " + l for l in get["_Tools"]] + ["      </section>"]
-# Les panneaux courants directement dans le menu, comme Photoshop : c'est là
-# qu'on rouvre un panneau fermé. La liste complète reste dans le sous-menu
-# « Fenêtres ancrables ».
-PANNEAUX = [["dialogs-layers", "dialogs-channels", "dialogs-paths",
-             "dialogs-appearance", "dialogs-stroke", "dialogs-global-colors",
-             "dialogs-symbols", "dialogs-transform", "dialogs-vbrushes",
-             "dialogs-artboards"],
-            ["dialogs-colors", "dialogs-harmonies", "dialogs-palettes", "dialogs-gradients", "dialogs-patterns",
-             "dialogs-brushes", "dialogs-fonts"],
-            ["dialogs-character", "dialogs-paragraph", "dialogs-glyphs", "dialogs-text-styles",
-             "dialogs-fonts-preview", "dialogs-document-texts"],
-            ["dialogs-undo-history", "dialogs-navigation", "dialogs-histogram", "dialogs-cursor"],
-            # 3.32.0 : Compositions de calques, Références (plug-ins)
-            ["chopgimp-layer-comps", "chopgimp-references"]]
-panneaux = []
-for sec in PANNEAUX:
-    panneaux.append("      <section>")
-    panneaux += ['        <item><attribute name="action">app.%s</attribute></item>' % a for a in sec]
-    panneaux.append("      </section>")
-# Fenêtres > Espace de travail (Photoshop), Modifier la barre d'outils
-espace = ["      <section>",
-          "      <submenu>",
-          '        <attribute name="label" translatable="no">_Espace de travail</attribute>',
-          "        <section>"] + \
-    ['          <item><attribute name="action">app.windows-workspace-%s</attribute></item>' % w
-     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration"]] + \
-    ["        </section>", "        <section>",
-     '          <item><attribute name="action">app.windows-workspace-personnel</attribute></item>',
-     '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
-     "        </section>",
-     "      </submenu>",
-     # 4.2.12 : mode Toile
-     '      <item><attribute name="action">app.windows-canvas-mode</attribute></item>',
-     '      <item><attribute name="action">app.windows-edit-toolbar</attribute></item>',
-     "      </section>"]
-fenetre = get["_Windows"][:2] + espace + panneaux + get["_Windows"][2:]
-fenetre = insert_before_close(fenetre, outils)
-
+# Fenêtres (4.3.0) : espace de travail et mode Toile ; les panneaux rangés
+# par thème (le reste dans « Fenêtres ancrables », le sous-menu de GIMP) ;
+# « Interface ▸ » : apparence, fond du canevas, disposition des panneaux.
+# La liste des outils (ancien menu Outils de GIMP) n'est plus dans les
+# menus : boîte à outils et raccourcis.
+PANNEAUX = [("Calques et _objets", [["dialogs-layers", "dialogs-channels", "dialogs-paths"],
+                                     ["dialogs-appearance", "dialogs-stroke", "dialogs-global-colors",
+                                      "dialogs-symbols", "dialogs-transform", "dialogs-vbrushes",
+                                      "dialogs-artboards"],
+                                     ["chopgimp-layer-comps", "chopgimp-references"]]),
+            ("_Couleur et peinture", [["dialogs-colors", "dialogs-harmonies", "dialogs-palettes",
+                                       "dialogs-gradients", "dialogs-patterns"],
+                                      ["dialogs-brushes", "dialogs-mypaint-brushes",
+                                       "dialogs-tool-presets", "dialogs-dynamics"]]),
+            # 4.3.0 : « Polices » = le sélecteur de ChopGimp ; la liste de
+            # GIMP est dans Fenêtres ancrables
+            ("_Texte", [["dialogs-character", "dialogs-paragraph", "dialogs-glyphs",
+                         "dialogs-text-styles"],
+                        ["dialogs-fonts-preview", "dialogs-document-texts"]]),
+            ("_Informations", [["dialogs-undo-history", "dialogs-navigation", "dialogs-histogram",
+                                "dialogs-cursor"]])]
 texte = """    <submenu>
       <attribute name="label" translatable="no">_Texte</attribute>
       <section>
@@ -248,6 +229,26 @@ def submenu(label, sections, indent):
     return l + [i + "</submenu>"]
 
 
+def sec_(lines, name=None):
+    """Section de 1er niveau (indentation 6), nommée au besoin."""
+    head_ = ["      <section>"]
+    if name:
+        head_.append('        <attribute name="section-name" translatable="no">%s</attribute>' % name)
+    return head_ + lines + ["      </section>"]
+
+
+def drop(lines, actions):
+    """Retire les éléments (une ligne) de ces actions."""
+    pat = re.compile(r'name="action">app\.([^<]+)<')
+    out_ = []
+    for l in lines:
+        m = pat.search(l)
+        if m and m.group(1) in actions and l.strip().startswith("<item>") and l.strip().endswith("</item>"):
+            continue
+        out_.append(l)
+    return out_
+
+
 _secs = layer_sections(get["_Layer"])
 SEC_TEXTE = pick(_secs, "layers-text-to-path")  # texte vers chemin, pixelliser
 SEC_PILE = pick(_secs, "Stac_k")                # Pile, Masque, Transparence, Transformer
@@ -293,108 +294,95 @@ calque = get["_Layer"][:2] + [
 # sont plus dans les menus, les raccourcis visent déjà le plug-in).
 # (libellé du sous-menu ou None, [sections d'actions])
 VECTEUR_MENU = [
+    # 4.3.0 : menu Vecteur réorganisé (154 entrées dans 23 sous-menus →
+    # 18 entrées de premier niveau) ; les panneaux sont dans Fenêtres, la
+    # perspective dans Affichage > Grille de perspective
     [(None, [["layers-vobjects-group", "layers-vobjects-ungroup"]])],
     [("_Disposition", [["layers-vobjects-raise-to-top", "layers-vobjects-raise",
                         "layers-vobjects-lower", "layers-vobjects-lower-to-bottom"]]),
-     ("_Aligner", [["layers-vobjects-align-left", "layers-vobjects-align-hcenter",
-                    "layers-vobjects-align-right", "layers-vobjects-align-top",
-                    "layers-vobjects-align-vcenter", "layers-vobjects-align-bottom"],
-                   ["layers-vobjects-distribute-h", "layers-vobjects-distribute-v"],
-                   # 3.29.0 : Aligner sur (sélection, objet clé, plan de travail)
-                   ["layers-vobjects-align-to-selection", "layers-vobjects-align-to-key",
-                    "layers-vobjects-align-to-artboard", "layers-vobjects-key-none"]]),
-     # 3.29.0 (vectoriel « complet », bloc 2) : Transformer
+     ("_Aligner et répartir", [["layers-vobjects-align-left", "layers-vobjects-align-hcenter",
+                                "layers-vobjects-align-right", "layers-vobjects-align-top",
+                                "layers-vobjects-align-vcenter", "layers-vobjects-align-bottom"],
+                               ["layers-vobjects-distribute-h", "layers-vobjects-distribute-v"],
+                               ["layers-vobjects-align-to-selection", "layers-vobjects-align-to-key",
+                                "layers-vobjects-align-to-artboard", "layers-vobjects-key-none"]]),
      ("_Transformer", [["layers-vobjects-transform-again", "layers-vobjects-transform-each"],
                        ["layers-vobjects-flip-h", "layers-vobjects-flip-v"],
-                       ["layers-vobjects-corners-reset"], ["dialogs-transform"]])],
-    [(None, [["layers-vobjects-lock", "layers-vobjects-unlock-all",
-              "layers-vobjects-hide", "layers-vobjects-show-all"]])],
-    [("_Masque d'écrêtage", [["layers-vobjects-clip-make", "layers-vobjects-clip-release"]]),
-     ("_Pathfinder", [["chopgimp-pathfinder-union", "chopgimp-pathfinder-minus",
-                       "chopgimp-pathfinder-intersect", "chopgimp-pathfinder-exclude"],
-                      ["chopgimp-pathfinder-divide"]]),
-     ("_Contours", [["chopgimp-contour-offset", "chopgimp-contour-outline",
-                     "chopgimp-contour-simplify", "chopgimp-contour-round"],
-                    ["chopgimp-contour-reverse", "chopgimp-contour-close"]]),
-     ("_Nœuds", [["chopgimp-nodes-corner", "chopgimp-nodes-smooth",
-                  "chopgimp-nodes-symmetric", "chopgimp-nodes-auto"],
-                 ["chopgimp-nodes-line", "chopgimp-nodes-curve"],
-                 ["chopgimp-nodes-align-left", "chopgimp-nodes-align-hcenter",
-                  "chopgimp-nodes-align-right", "chopgimp-nodes-align-top",
-                  "chopgimp-nodes-align-vcenter", "chopgimp-nodes-align-bottom",
-                  "chopgimp-nodes-distribute-h", "chopgimp-nodes-distribute-v"],
-                 ["chopgimp-nodes-select-all", "chopgimp-nodes-delete", "chopgimp-nodes-join",
-                  "chopgimp-nodes-break", "chopgimp-nodes-round"]]),
-     ("_Effets de tracé", [["chopgimp-path-effects-dialog"],
+                       ["layers-vobjects-corners-reset"], ["dialogs-transform"]]),
+     ("_Verrouiller et masquer", [["layers-vobjects-lock", "layers-vobjects-unlock-all",
+                                   "layers-vobjects-hide", "layers-vobjects-show-all"],
+                                  ["layers-vobjects-lock-others", "layers-vobjects-hide-others"]])],
+    [("_Combiner", [["chopgimp-pathfinder-union", "chopgimp-pathfinder-minus",
+                     "chopgimp-pathfinder-intersect", "chopgimp-pathfinder-exclude"],
+                    ["chopgimp-pathfinder-divide"],
+                    ["layers-vobjects-clip-make", "layers-vobjects-clip-release"],
+                    ["layers-vobjects-opmask-make", "layers-vobjects-opmask-release",
+                     "layers-vobjects-opmask-clip", "layers-vobjects-opmask-invert"]]),
+     ("Tracés et _nœuds", [["chopgimp-contour-offset", "chopgimp-contour-outline",
+                            "chopgimp-contour-simplify", "chopgimp-contour-round"],
+                           ["chopgimp-contour-reverse", "chopgimp-contour-close"],
+                           ["chopgimp-nodes-corner", "chopgimp-nodes-smooth",
+                            "chopgimp-nodes-symmetric", "chopgimp-nodes-auto",
+                            "chopgimp-nodes-line", "chopgimp-nodes-curve"],
+                           ["chopgimp-nodes-align-left", "chopgimp-nodes-align-hcenter",
+                            "chopgimp-nodes-align-right", "chopgimp-nodes-align-top",
+                            "chopgimp-nodes-align-vcenter", "chopgimp-nodes-align-bottom",
+                            "chopgimp-nodes-distribute-h", "chopgimp-nodes-distribute-v"],
+                           ["chopgimp-nodes-select-all", "chopgimp-nodes-delete",
+                            "chopgimp-nodes-join", "chopgimp-nodes-break"]])],
+    [("_Effets de tracé", [["chopgimp-path-effects-dialog"],
                            ["chopgimp-fx-zigzag", "chopgimp-fx-roughen", "chopgimp-fx-wave",
                             "chopgimp-fx-pucker", "chopgimp-fx-twist", "chopgimp-fx-width",
                             "chopgimp-fx-arrows"],
                            ["chopgimp-fx-stroke-inside", "chopgimp-fx-stroke-outside",
-                            "chopgimp-fx-brush-stroke"],
-                           ["chopgimp-vector-eraser"],
+                            "chopgimp-fx-brush-stroke", "chopgimp-vector-eraser"],
                            ["chopgimp-fx-edit", "chopgimp-fx-remove"]]),
-     # 3.27.6 (lot V6 point 8) : Distorsion (enveloppes, déformations)
-     ("D_istorsion", [["layers-vobjects-distort-warp", "layers-vobjects-distort-mesh",
-                       "layers-vobjects-distort-top", "layers-vobjects-distort-free"],
-                      ["layers-vobjects-distort-edit-envelope",
-                       "layers-vobjects-distort-edit-contents",
-                       "layers-vobjects-distort-to-mesh"],
-                      ["layers-vobjects-distort-expand", "layers-vobjects-distort-release"]])],
-    # 3.29.1 (bloc 3 « couleur et matière ») : Transition, Filet et dégradés,
-    # Masque d'opacité, Motif
-    [("T_ransition", [["layers-vobjects-blend-make", "layers-vobjects-blend-options"],
-                      ["layers-vobjects-blend-release", "layers-vobjects-blend-expand",
-                       "layers-vobjects-blend-reverse", "layers-vobjects-blend-spine"]]),
-     ("_Filet et dégradés", [["layers-vobjects-mesh-make", "layers-vobjects-freeform-make"],
-                             ["layers-vobjects-stroke-gradient-within",
-                              "layers-vobjects-stroke-gradient-along",
-                              "layers-vobjects-stroke-gradient-across"]]),
-     ("Masque d'_opacité", [["layers-vobjects-opmask-make", "layers-vobjects-opmask-release"],
-                            ["layers-vobjects-opmask-clip", "layers-vobjects-opmask-invert"]]),
-     ("_Motif", [["layers-vobjects-pattern-make", "layers-vobjects-pattern-apply",
-                  "layers-vobjects-pattern-options"],
-                 ["layers-vobjects-pattern-edit", "layers-vobjects-pattern-finish"]])],
-    # 3.30.0 (blocs vectoriels 4 et 5) : Répétition, Formes de pinceau
-    [("Ré_pétition", [["layers-vobjects-repeat-radial", "layers-vobjects-repeat-grid",
-                       "layers-vobjects-repeat-mirror", "layers-vobjects-repeat-options"],
-                      ["layers-vobjects-repeat-release", "layers-vobjects-repeat-expand"]]),
+     ("D_istorsion et transition", [["layers-vobjects-distort-warp", "layers-vobjects-distort-mesh",
+                                     "layers-vobjects-distort-top", "layers-vobjects-distort-free"],
+                                    ["layers-vobjects-distort-edit-envelope",
+                                     "layers-vobjects-distort-edit-contents",
+                                     "layers-vobjects-distort-to-mesh",
+                                     "layers-vobjects-distort-expand",
+                                     "layers-vobjects-distort-release"],
+                                    ["layers-vobjects-blend-make", "layers-vobjects-blend-options",
+                                     "layers-vobjects-blend-spine", "layers-vobjects-blend-reverse"],
+                                    ["layers-vobjects-blend-expand", "layers-vobjects-blend-release"]]),
+     ("Ré_pétition et motif", [["layers-vobjects-repeat-radial", "layers-vobjects-repeat-grid",
+                                "layers-vobjects-repeat-mirror", "layers-vobjects-repeat-options"],
+                               ["layers-vobjects-repeat-expand", "layers-vobjects-repeat-release"],
+                               ["layers-vobjects-pattern-make", "layers-vobjects-pattern-apply",
+                                "layers-vobjects-pattern-options"],
+                               ["layers-vobjects-pattern-edit", "layers-vobjects-pattern-finish"]]),
      ("Formes de pi_nceau", [["layers-vobjects-brush-calligraphic", "layers-vobjects-brush-art",
                               "layers-vobjects-brush-pattern", "layers-vobjects-brush-scatter",
                               "layers-vobjects-brush-options"],
-                             ["layers-vobjects-brush-define", "dialogs-vbrushes"],
-                             ["layers-vobjects-brush-release", "layers-vobjects-brush-expand"]])],
-    # 3.31.0 (lot 4a) : Perspective (Illustrator : Objet > Perspective)
-    [("Pe_rspective", [["view-perspective-attach", "view-perspective-release"],
-                       ["view-perspective-grid-show"]])],
-    # 3.28.1 (lot V6 points 6 et 7) : Peinture dynamique, Symboles
-    [("_Peinture dynamique", [["layers-vobjects-livepaint-make", "layers-vobjects-livepaint-add"],
-                              ["layers-vobjects-livepaint-gap"],
+                             ["layers-vobjects-brush-define"],
+                             ["layers-vobjects-brush-expand", "layers-vobjects-brush-release"]])],
+    [("Couleur et _aspect", [["layers-vobjects-style-picker", "layers-vobjects-recolor",
+                              "layers-vobjects-drawing-colors"],
+                             ["layers-vobjects-swap-fill-stroke", "layers-vobjects-fill-none",
+                              "layers-vobjects-stroke-none"],
+                             ["layers-vobjects-mesh-make", "layers-vobjects-freeform-make"],
+                             ["layers-vobjects-stroke-gradient-within",
+                              "layers-vobjects-stroke-gradient-along",
+                              "layers-vobjects-stroke-gradient-across"]]),
+     ("_Peinture dynamique", [["layers-vobjects-livepaint-make", "layers-vobjects-livepaint-add",
+                               "layers-vobjects-livepaint-gap"],
                               ["layers-vobjects-livepaint-expand",
                                "layers-vobjects-livepaint-release"]]),
      ("S_ymboles", [["layers-vobjects-symbol-new", "layers-vobjects-symbol-edit",
-                     "layers-vobjects-symbol-break"], ["dialogs-symbols"]])],
-    # 3.27.2 (lot V3) : panneaux Aspect et Contour ; (lot V6.2) Couleurs globales
-    [(None, [["dialogs-appearance", "dialogs-stroke", "dialogs-global-colors",
-              "dialogs-symbols", "dialogs-transform", "layers-vobjects-style-picker",
-              "layers-vobjects-recolor"]])],
-    # 3.27.3 (lot V5 et V6 point 4) : Vectorisation dynamique
-    [("_Vectorisation", [["layers-image-trace", "layers-image-trace-options",
-                          "layers-image-trace-expand"]]),
-     ("C_onvertir", [["layers-vobjects-merge", "layers-vobjects-split",
-                      "layers-vobjects-decompose", "photogimp-split-shapes"]])],
-    # 3.29.3 : sélection par couleur / taille, nettoyage, couleurs
+                     "layers-vobjects-symbol-break"]])],
     [("_Sélectionner", [["layers-vobjects-select-all", "layers-vobjects-select-inverse"],
-                         ["layers-vobjects-select-next-above", "layers-vobjects-select-next-below"],
-                         ["layers-vobjects-select-same-fill", "layers-vobjects-select-same-stroke",
-                          "layers-vobjects-select-same-color"],
-                         ["layers-vobjects-select-smaller"]]),
-     ("_Nettoyer", [["layers-vobjects-delete-smaller", "layers-vobjects-fill-holes"],
-                    ["layers-vobjects-simplify", "layers-vobjects-merge-same-color"]]),
-     ("Co_uleurs", [["layers-vobjects-drawing-colors"],
-                    ["layers-vobjects-swap-fill-stroke", "layers-vobjects-fill-none",
-                     "layers-vobjects-stroke-none"]])],
-    [(None, [["layers-vobjects-lock-others", "layers-vobjects-hide-others"]])],
-    [(None, [["layers-vobjects-select-all", "layers-vobjects-delete"]])],
+                        ["layers-vobjects-select-next-above", "layers-vobjects-select-next-below"],
+                        ["layers-vobjects-select-same-fill", "layers-vobjects-select-same-stroke",
+                         "layers-vobjects-select-same-color", "layers-vobjects-select-smaller"]]),
+     ("C_onvertir et nettoyer", [["layers-image-trace", "layers-image-trace-options",
+                                  "layers-image-trace-expand"],
+                                 ["layers-vobjects-merge", "layers-vobjects-split",
+                                  "layers-vobjects-decompose", "photogimp-split-shapes"],
+                                 ["layers-vobjects-delete-smaller", "layers-vobjects-fill-holes",
+                                  "layers-vobjects-simplify", "layers-vobjects-merge-same-color"]])],
+    [(None, [["layers-vobjects-delete"]])],
 ]
 
 
@@ -507,9 +495,6 @@ REGLAGES = reindent(
 image = _img[:2] + SEC_MODE + [
     "      <section>"] + REGLAGES + [
     "      </section>",
-    "      <section>"] + \
-    acts(["python-fu-auto-levels", "python-fu-auto-contrast", "python-fu-auto-color"], 8) + [
-    "      </section>",
     "      <section>",
     '        <attribute name="section-name" translatable="no">Scale</attribute>'] + \
     acts(["image-scale", "image-resize", "image-print-size", "image-resize-to-layers",
@@ -560,6 +545,19 @@ apparence = ["    <submenu>",
     ["  " + l for l in radio_sub("_Police de l'interface", "ui-font", ["inter", "source", "system"])] + \
     ["  " + l for l in radio_sub("_Taille de l'interface", "ui-size", ["90", "100", "115", "130"])] + \
     ["      </section>", "    </submenu>"]
+# 4.3.0 : les mêmes, à plat dans Fenêtres > Interface
+APP_THEMES = acts(["windows-appearance-%s" % k
+                   for k in ["sombre", "gris", "gris-clair", "clair", "contraste", "affinity",
+                             "krita"]], 10)
+APP_SUBS = ["    " + l for l in
+            radio_sub("_Couleur d'accent", "accent",
+                      ["variante", "bleu", "cyan", "violet", "vert", "orange", "rouge", "rose",
+                       "jaune"]) +
+            radio_sub("_Densité", "density", ["compact", "normal", "comfortable"]) +
+            radio_sub("_Police de l'interface", "ui-font", ["inter", "source", "system"]) +
+            radio_sub("_Taille de l'interface", "ui-size", ["90", "100", "115", "130"])]
+
+
 def insert_after_section_of(block, marker, extra):
     """Insère « extra » après la section de 1er niveau contenant « marker »."""
     n = [i for i, l in enumerate(block) if marker in l]
@@ -569,7 +567,6 @@ def insert_after_section_of(block, marker, extra):
     return block[:end + 1] + extra + block[end + 1:]
 
 
-vue = insert_after_section_of(get["_View"], "app.view-show-guides<", GUIDES_SECTION)
 # 3.31.0 (lot 4a) : Grille de perspective (Illustrator : Affichage > Grille
 # de perspective) et plans de travail, après les guides et la grille
 PERSPECTIVE_SECTION = (["      <section>"] +
@@ -582,13 +579,37 @@ PERSPECTIVE_SECTION = (["      <section>"] +
                                 ["view-perspective-grid-reset"],
                                 ["view-perspective-attach", "view-perspective-release"]], 8) +
                        ["      </section>"])
-vue = insert_after_section_of(vue, "app.image-configure-grid<", PERSPECTIVE_SECTION)
-affichage = insert_before_close(vue, ["      <section>"] + ["  " + l for l in apparence] +
-                                ["      </section>",
-                                 "      <section>",
-                                 '        <item><attribute name="action">app.view-popup-palette</attribute></item>',
-                                 '        <item><attribute name="action">app.view-timelapse</attribute></item>',
-                                 "      </section>"])
+
+# 4.3.0 : Affichage réorganisé : zoom (les niveaux fixes rares retirés :
+# raccourcis 1 à 5 et Zoom > Autre), « Afficher ▸ » et « Magnétisme ▸ »
+# en sous-menus ; l'apparence de l'interface et la couleur de fond du
+# canevas passent dans Fenêtres > Interface. Les sous-menus de GIMP
+# (Zoom, Miroir et rotation, Gestion des couleurs…) gardent leur libellé.
+_V = get["_View"]
+ZOOMS_RETIRES = ["view-zoom-16-1", "view-zoom-8-1", "view-zoom-4-1",
+                 "view-zoom-1-4", "view-zoom-1-8", "view-zoom-1-16"]
+ZOOM = reindent(drop(sub_block(_V, ">_Zoom<"), ZOOMS_RETIRES), 8)
+FLIP = reindent(sub_block(_V, ">_Flip &amp; Rotate<"), 8)
+ECRAN = reindent(sub_block(_V, ">Move to Screen<"), 8)
+GC_VUE = reindent(sub_block(_V, ">_Color Management<"), 8)
+FOND = reindent(sub_block(_V, ">_Padding Color<"), 6)
+
+affichage = _V[:2] + \
+    sec_(acts(["view-new", "view-show-all", "view-dot-for-dot"], 8) + ZOOM + FLIP +
+         acts(["view-scroll-center"], 8)) + \
+    sec_(acts(["view-shrink-wrap", "view-fullscreen"], 8) + ECRAN) + \
+    sec_(acts(["view-navigation-window", "view-display-filters"], 8) + GC_VUE) + \
+    sec_(submenu("A_fficher", [["view-show-selection", "view-show-layer-boundary",
+                                "view-show-canvas-boundary", "view-show-guides",
+                                "view-show-grid", "view-show-sample-points"],
+                               ["view-show-menubar", "view-show-rulers",
+                                "view-show-scrollbars", "view-show-statusbar"]], 8) +
+         submenu("_Magnétisme", [["view-snap-to-guides", "view-snap-to-grid",
+                                  "view-snap-to-canvas", "view-snap-to-path",
+                                  "view-snap-to-bbox", "view-snap-to-equidistance",
+                                  "view-snap-to-pixels"]], 8)) + \
+    GUIDES_SECTION + PERSPECTIVE_SECTION + \
+    sec_(acts(["view-popup-palette", "view-timelapse"], 8)) + _V[-1:]
 
 # ── 3.32.0 (lot 5) : Fichier, Édition, Sélection, Fenêtres, Aide façon
 # Photoshop ; une seule place par commande (dédoublonnage plus bas) ───────
@@ -597,26 +618,6 @@ affichage = insert_before_close(vue, ["      <section>"] + ["  " + l for l in ap
 # garde-fou le vérifie. Les commandes des plug-ins ChopGimp sont placées
 # par leur nom (app.<procédure>) : ces plug-ins ne déclarent plus de
 # chemin dans la barre de menus.
-def sec_(lines, name=None):
-    """Section de 1er niveau (indentation 6), nommée au besoin."""
-    head_ = ["      <section>"]
-    if name:
-        head_.append('        <attribute name="section-name" translatable="no">%s</attribute>' % name)
-    return head_ + lines + ["      </section>"]
-
-
-def drop(lines, actions):
-    """Retire les éléments (une ligne) de ces actions."""
-    pat = re.compile(r'name="action">app\.([^<]+)<')
-    out_ = []
-    for l in lines:
-        m = pat.search(l)
-        if m and m.group(1) in actions and l.strip().startswith("<item>") and l.strip().endswith("</item>"):
-            continue
-        out_.append(l)
-    return out_
-
-
 def item_mac(action, indent):
     """Élément masqué dans la barre de menus de macOS (comme GIMP)."""
     return [" " * indent + '<item><attribute name="hidden-when">macos-menubar</attribute>'
@@ -647,7 +648,6 @@ fichier = _F[:2] + \
          submenu("_Automatisation", [["chopgimp-batch"]], 8)) + \
     sec_([], "Send") + \
     sec_(acts(["file-copy-location", "file-show-in-file-manager"], 8), "Info") + \
-    sec_(DEBUG) + \
     sec_(item_mac("file-quit", 8)) + _F[-1:]
 
 # Édition (Photoshop) : Annuler / Rétablir / pas à pas ; Couper, Copier,
@@ -657,11 +657,18 @@ fichier = _F[:2] + \
 _E = get["_Edit"]
 PREFS = pick(layer_sections(_E), "app.dialogs-preferences<")
 edition = _E[:2] + \
-    sec_(acts(["edit-undo", "edit-redo", "edit-strong-undo", "edit-strong-redo"], 8), "Undo") + \
+    sec_(acts(["edit-undo", "edit-redo"], 8), "Undo") + \
     sec_(acts(["edit-cut", "edit-copy", "edit-copy-visible", "edit-paste",
                "edit-paste-in-place"], 8) +
-         sub_block(_E, ">Paste _as<") + sub_block(_E, ">_Buffer<") +
+         sub_block(_E, ">Paste _as<") +
          acts(["edit-clear"], 8), "Paste") + \
+    sec_(["        <submenu>",
+          '          <attribute name="label" translatable="no">A_vancé</attribute>',
+          "          <section>"] +
+         acts(["edit-strong-undo", "edit-strong-redo"], 12) +
+         ["          </section>", "          <section>"] +
+         ["    " + l for l in sub_block(_E, ">_Buffer<")] +
+         ["          </section>", "        </submenu>"]) + \
     sec_(acts(["dialogs-action-search"], 8)) + \
     sec_(acts(["edit-fill-fg", "edit-fill-bg", "edit-fill-pattern", "select-fill", "paths-fill",
                "chopgimp-content-aware-fill", "select-stroke", "paths-stroke"], 8), "Stroke") + \
@@ -690,10 +697,56 @@ affichage = insert_after_section_of(affichage, "app.image-configure-grid<",
                                     sec_(acts(["chopgimp-perspective-guides",
                                                "chopgimp-sketch-toggle"], 8)))
 
+# Fenêtres (4.3.0)
+_W = get["_Windows"]
+RECENTS_DOCKS = sub_block(_W, ">_Recently Closed Docks<")
+ANCRABLES = sub_block(_W, ">_Dockable Dialogs<")
+ONGLETS = reindent(sub_block(_W, ">_Tabs Position<"), 8)
+espace = ["      <section>",
+          "      <submenu>",
+          '        <attribute name="label" translatable="no">_Espace de travail</attribute>',
+          "        <section>"] + \
+    ['          <item><attribute name="action">app.windows-workspace-%s</attribute></item>' % w
+     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration"]] + \
+    ["        </section>", "        <section>",
+     '          <item><attribute name="action">app.windows-workspace-personnel</attribute></item>',
+     '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
+     "        </section>",
+     "      </submenu>",
+     '      <item><attribute name="action">app.windows-canvas-mode</attribute></item>',
+     "      </section>"]
+panneaux = ["      <section>"]
+for _lab, _secs_ in PANNEAUX:
+    panneaux += submenu(_lab, _secs_, 6)
+panneaux += ["  " + l for l in ANCRABLES] + RECENTS_DOCKS[:0] + \
+    acts(["dialogs-toolbox"], 6) + ["      </section>"]
+interface = ["      <section>",
+             "      <submenu>",
+             '        <attribute name="label" translatable="no">I_nterface</attribute>',
+             "        <section>"] + \
+    APP_THEMES + \
+    ["        </section>", "        <section>"] + \
+    APP_SUBS + \
+    ["  " + l for l in FOND] + \
+    ["        </section>", "        <section>"] + \
+    acts(["windows-hide-docks", "windows-hide-right-docks", "windows-reset-panels",
+          "windows-show-tabs"], 10) + ["  " + l for l in ONGLETS] + \
+    acts(["windows-use-single-window-mode"], 10) + \
+    ["        </section>", "      </submenu>"] + ["  " + l for l in RECENTS_DOCKS] + \
+    ["      </section>"]
+fenetre = _W[:2] + espace + panneaux + \
+    ['      <section>', '        <attribute name="section-name" translatable="no">Images</attribute>',
+     '      </section>',
+     '      <section>', '        <attribute name="section-name" translatable="no">Docks</attribute>',
+     '      </section>'] + interface + _W[-1:]
+
 # Aide : « Rechercher » est dans Édition (Ctrl+F)
 aide = get["_Help"]
 # 4.2.15 : Rechercher une mise à jour (plug-in chopgimp_update)
 aide = insert_before_close(aide, sec_(acts(["chopgimp-update-check"], 6)))
+# 4.3.0 : les outils de développement (ex-Fichier > Debug) dans
+# Aide > Dépannage
+aide = insert_before_close(aide, sec_(["  " + l for l in DEBUG]))
 
 order = [
     fichier,
@@ -722,8 +775,8 @@ HOME = {
     "layers-text-to-path": "_Texte",
     "layers-text-along-path": "_Texte",
     "layers-image-trace": "_Vecteur",
-    "view-perspective-attach": "_Vecteur",
-    "view-perspective-release": "_Vecteur",
+    "view-perspective-attach": "_View",
+    "view-perspective-release": "_View",
     "view-perspective-grid-show": "_View",
 }
 
@@ -778,7 +831,11 @@ text = text.replace("This file is automatically generated. Do not edit!",
                     "ChopGimp : généré par tools/build_menus.py — ne pas éditer.")
 xml.dom.minidom.parseString(text.encode("utf-8"))   # validation XML
 _act = re.compile(r'name="action">app\.([^<]+)<')
-_lost = sorted(set(_act.findall("\n".join(lines))) - set(_act.findall(text)))
+# 4.3.0 : retirés des menus volontairement (boîte à outils, raccourcis,
+# Zoom > Autre, recherche de commandes)
+RETIRES = set(ZOOMS_RETIRES) | set(a for a in _act.findall("\n".join(get["_Tools"]))
+                                     if a != "dialogs-toolbox")
+_lost = sorted(set(_act.findall("\n".join(lines))) - set(_act.findall(text)) - RETIRES)
 if _lost:
     sys.exit("Actions GIMP perdues par la réorganisation des menus : %s" % ", ".join(_lost))
 # 3.32.0 : plus de doublon dans la barre de menus
@@ -791,7 +848,8 @@ if _dup:
 _anchor = re.compile(r'name="(?:section-name|label)"[^>]*>([^<]+)<')
 _src_anchors = set(_anchor.findall("\n".join(lines)))
 # (le menu Couleurs est fondu dans Image > Réglages : patch 0139)
-_missing = sorted(_src_anchors - set(_anchor.findall(text)) - {"_Colors"})
+_missing = sorted(_src_anchors - set(_anchor.findall(text)) - {"_Colors"} -
+                  {"_Tools", "_Selection Tools", "_Paint Tools", "_Transform Tools"})
 if _missing:
     sys.exit("Ancrages de menus GIMP perdus : %s" % ", ".join(_missing))
 open(os.path.join(out_dir, "image-menu.ui"), "w", encoding="utf-8").write(text)
@@ -867,4 +925,65 @@ layers_popup = """<?xml version="1.0" encoding="utf-8"?>
 )
 xml.dom.minidom.parseString(layers_popup.encode("utf-8"))
 open(os.path.join(out_dir, "layers-menu.ui"), "w", encoding="utf-8").write(layers_popup)
+
+# ── 4.3.0 : clic droit sur l'image selon le contexte ──────────────────
+# Quatre petits menus au lieu de toute la barre de menus (choisis par
+# app/display/gimpdisplayshell-tool-events.c : objets vectoriels,
+# sélection, outil de peinture, sinon général). Maj+clic droit : la barre
+# de menus complète. Les outils qui ont leur propre menu (Texte…) le
+# gardent.
+def ctx_menu(menu_id, sections):
+    l = ['  <menu id="%s">' % menu_id]
+    for sec in sections:
+        l.append("    <section>")
+        for part in sec:
+            if isinstance(part, tuple):
+                l += submenu(part[0], part[1], 6)
+            else:
+                l += acts([part], 6)
+        l.append("    </section>")
+    return l + ["  </menu>"]
+
+
+_vec = dict((lab, secs) for sec in VECTEUR_MENU for lab, secs in sec if lab)
+CONTEXT = [
+    ("/image-context-vector", [
+        ["edit-cut", "edit-copy", "edit-paste"],
+        ["layers-vobjects-group", "layers-vobjects-ungroup",
+         ("_Disposition", _vec["_Disposition"]),
+         ("_Aligner et répartir", _vec["_Aligner et répartir"]),
+         ("_Combiner", _vec["_Combiner"]),
+         ("_Transformer", _vec["_Transformer"])],
+        ["layers-vobjects-style-picker", "layers-vobjects-swap-fill-stroke"],
+        ["layers-vobjects-lock", "layers-vobjects-hide", "layers-vobjects-delete"]]),
+    ("/image-context-selection", [
+        ["select-none", "select-invert", "select-all"],
+        ["select-feather", "select-grow", "select-shrink", "select-border"],
+        ["edit-cut", "edit-copy", "edit-paste", "edit-clear"],
+        ["edit-fill-fg", "edit-fill-bg", "chopgimp-content-aware-fill", "select-stroke"],
+        ["image-crop-to-selection", "paths-selection-to-path", "select-save",
+         "quick-mask-toggle"]]),
+    ("/image-context-paint", [
+        ["edit-undo", "edit-redo"],
+        ["tools-mix-toggle", "context-colors-default", "context-colors-swap"],
+        ["dialogs-brushes", "dialogs-mypaint-brushes", "dialogs-tool-presets"],
+        ["layers-new", "layers-merge-down"]]),
+    ("/image-context-default", [
+        ["edit-undo", "edit-redo"],
+        ["edit-cut", "edit-copy", "edit-paste", "edit-paste-in-place"],
+        ["select-all", "select-none"],
+        ["layers-new", "layers-duplicate", "layers-merge-down", "layers-style-dialog"],
+        ["image-scale", "image-resize", "image-crop-to-content"],
+        ["view-zoom-fit-in", "view-zoom-1-1", "view-fullscreen"]]),
+]
+_ctx = ['<?xml version="1.0" encoding="utf-8"?>',
+        "<!-- ChopGimp : généré par tools/build_menus.py — ne pas éditer. -->",
+        "<interface>"]
+for _id, _secs_ in CONTEXT:
+    _ctx += ctx_menu(_id, _secs_)
+_ctx.append("</interface>")
+_ctx_text = "\n".join(_ctx) + "\n"
+xml.dom.minidom.parseString(_ctx_text.encode("utf-8"))
+open(os.path.join(out_dir, "image-context-menu.ui"), "w", encoding="utf-8").write(_ctx_text)
+
 print("menus Photoshop écrits dans", out_dir)

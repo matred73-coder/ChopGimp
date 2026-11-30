@@ -20,6 +20,10 @@
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))
+            (dockable "chopgimp-harmonies"
+                (tab-style automatic)
+                (aux-info
+                    (show-button-bar "true")))
             (dockable "gimp-palette-editor"
                 (tab-style automatic)
                 (aux-info
@@ -40,26 +44,6 @@
                 (aux-info
                     (show-button-bar "true")))
             (dockable "chopgimp-appearance"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-stroke"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-character"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-paragraph"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-glyphs"
-                (tab-style automatic)
-                (aux-info
-                    (show-button-bar "true")))
-            (dockable "chopgimp-text-styles"
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true")))

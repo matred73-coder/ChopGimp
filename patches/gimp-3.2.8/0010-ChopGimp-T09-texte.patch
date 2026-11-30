@@ -5,10 +5,10 @@ Subject: [PATCH 10/23] ChopGimp T09: texte
 
 Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
 ---
- app/actions/dialogs-actions.c          |  131 +
+ app/actions/dialogs-actions.c          |  139 +-
  app/dialogs/chopgimp-textpanels.c      | 3172 ++++++++++++++++++++++++
  app/dialogs/chopgimp-textpanels.h      |   36 +
- app/dialogs/dialogs.c                  |   75 +
+ app/dialogs/dialogs.c                  |   80 +-
  app/display/chopgimp-canvashighlight.c |   65 +
  app/display/chopgimp-canvashighlight.h |   38 +
  app/text/chopgimp-textfx.c             | 1729 +++++++++++++
@@ -31,7 +31,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  app/widgets/gimptextbuffer.h           |   19 +
  app/widgets/gimptextproxy.c            |   32 +-
  menus/dialogs-menuitems.ui.in          |    9 +
- 26 files changed, 7531 insertions(+), 24 deletions(-)
+ 26 files changed, 7538 insertions(+), 30 deletions(-)
  create mode 100644 app/dialogs/chopgimp-textpanels.c
  create mode 100644 app/dialogs/chopgimp-textpanels.h
  create mode 100644 app/display/chopgimp-canvashighlight.c
@@ -42,7 +42,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  create mode 100644 app/widgets/chopgimp-spell.h
 
 diff --git a/app/actions/dialogs-actions.c b/app/actions/dialogs-actions.c
-index 2959dd4..1539926 100644
+index 2959dd4..d3b494b 100644
 --- a/app/actions/dialogs-actions.c
 +++ b/app/actions/dialogs-actions.c
 @@ -26,6 +26,9 @@
@@ -55,7 +55,7 @@ index 2959dd4..1539926 100644
  #include "widgets/gimpactiongroup.h"
  #include "widgets/gimpdialogfactory.h"
  #include "widgets/gimphelp-ids.h"
-@@ -140,6 +143,123 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
+@@ -140,9 +143,126 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
      "gimp-undo-history",
      GIMP_HELP_UNDO_DIALOG },
  
@@ -92,8 +92,8 @@ index 2959dd4..1539926 100644
 +    GIMP_HELP_TOOL_TEXT },
 +
 +  { "dialogs-fonts-preview", "gimp-font",
-+    NC_("dialogs-action", "Polices (_aperçu)"),
-+    NC_("dialogs-action", "Polices (_aperçu)"),
++    NC_("dialogs-action", "_Polices"),
++    NC_("dialogs-action", "_Polices"),
 +    { NULL },
 +    NC_("dialogs-action", "Toutes les polices, chacune dans son propre dessin, avec aperçu en direct"),
 +    "chopgimp-fonts",
@@ -116,8 +116,8 @@ index 2959dd4..1539926 100644
 +    GIMP_HELP_PATH_DIALOG },
 +
 +  { "dialogs-stroke", GIMP_ICON_PATH_STROKE,
-+    NC_("dialogs-action", "C_ontour"),
-+    NC_("dialogs-action", "C_ontour"),
++    NC_("dialogs-action", "Contour (_objets)"),
++    NC_("dialogs-action", "Contour (_objets)"),
 +    { NULL },
 +    NC_("dialogs-action", "Contour des objets sélectionnés : épaisseur, alignement, extrémités, angles, tirets, flèches, profil"),
 +    "chopgimp-stroke",
@@ -141,8 +141,8 @@ index 2959dd4..1539926 100644
 +    GIMP_HELP_COLOR_DIALOG },
 +
 +  { "dialogs-vbrushes", "chopgimp-brushes",
-+    NC_("dialogs-action", "_Formes"),
-+    NC_("dialogs-action", "_Formes"),
++    NC_("dialogs-action", "_Formes de pinceau"),
++    NC_("dialogs-action", "_Formes de pinceau"),
 +    { NULL },
 +    NC_("dialogs-action", "Formes de pinceau : appliquer, modifier, dupliquer et supprimer "
 +        "les formes calligraphiques, Art, Motif et Dispersion"),
@@ -177,8 +177,24 @@ index 2959dd4..1539926 100644
 +    GIMP_HELP_PATH_DIALOG },
 +
    { "dialogs-cursor", GIMP_ICON_CURSOR,
-     NC_("dialogs-action", "_Pointer Dialog"),
-     NC_("dialogs-action", "_Pointer"),
+-    NC_("dialogs-action", "_Pointer Dialog"),
+-    NC_("dialogs-action", "_Pointer"),
++    NC_("dialogs-action", "_Infos"),
++    NC_("dialogs-action", "_Infos"),
+     { NULL },
+     NC_("dialogs-action", "Open the pointer information dialog"),
+     "gimp-cursor-view",
+@@ -250,8 +370,8 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
+     GIMP_HELP_TOOL_PRESET_DIALOG },
+ 
+   { "dialogs-fonts", GIMP_ICON_FONT,
+-    NC_("dialogs-action", "_Fonts Dialog"),
+-    NC_("dialogs-action", "_Fonts"),
++    NC_("dialogs-action", "_Liste des polices (GIMP)"),
++    NC_("dialogs-action", "_Liste des polices (GIMP)"),
+     { NULL },
+     NC_("dialogs-action", "Open the fonts dialog"),
+     "gimp-font-list|gimp-font-grid",
 @@ -430,6 +550,17 @@ dialogs_actions_setup (GimpActionGroup *group)
                                          dialogs_toplevel_actions,
                                          G_N_ELEMENTS (dialogs_toplevel_actions),
@@ -3418,7 +3434,7 @@ index 0000000..9a13341
 +void        chopgimp_font_picker_popup        (GtkWidget         *relative_to,
 +                                               GimpContext       *context);
 diff --git a/app/dialogs/dialogs.c b/app/dialogs/dialogs.c
-index 7c15ce4..7e4b4c0 100644
+index 7c15ce4..d9e8183 100644
 --- a/app/dialogs/dialogs.c
 +++ b/app/dialogs/dialogs.c
 @@ -49,6 +49,14 @@
@@ -3436,7 +3452,7 @@ index 7c15ce4..7e4b4c0 100644
  
  #include "gimp-log.h"
  
-@@ -324,6 +332,73 @@ static const GimpDialogFactoryEntry entries[] =
+@@ -324,8 +332,75 @@ static const GimpDialogFactoryEntry entries[] =
              N_("Errors"), N_("Error Console"), GIMP_ICON_DIALOG_WARNING,
              GIMP_HELP_ERRORS_DIALOG,
              dialogs_error_console_new, 0, TRUE),
@@ -3471,7 +3487,7 @@ index 7c15ce4..7e4b4c0 100644
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_appearance_editor_new, 0, TRUE),
 +  DOCKABLE ("chopgimp-stroke",
-+            N_("Contour"), N_("Contour (épaisseur, tirets, flèches, profil)"), GIMP_ICON_PATH_STROKE,
++            N_("Contour (objets)"), N_("Contour des objets vectoriels (épaisseur, tirets, flèches, profil)"), GIMP_ICON_PATH_STROKE,
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_stroke_editor_new, 0, TRUE),
 +  DOCKABLE ("chopgimp-global-colors",
@@ -3492,7 +3508,7 @@ index 7c15ce4..7e4b4c0 100644
 +            chopgimp_symbols_editor_new, 0, TRUE),
 +  /*  3.30.0: Formes (Illustrator's Brushes panel)  */
 +  DOCKABLE ("chopgimp-brushes",
-+            N_("Formes"), N_("Formes de pinceau (calligraphique, Art, Motif, Dispersion)"),
++            N_("Formes de pinceau"), N_("Formes de pinceau vectorielles (calligraphique, Art, Motif, Dispersion)"),
 +            "chopgimp-brushes",
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_brushes_panel_new, 0, TRUE),
@@ -3508,8 +3524,22 @@ index 7c15ce4..7e4b4c0 100644
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_transform_editor_new, 0, TRUE),
    DOCKABLE ("gimp-cursor-view",
-             N_("Pointer"), N_("Pointer Information"), GIMP_ICON_CURSOR,
+-            N_("Pointer"), N_("Pointer Information"), GIMP_ICON_CURSOR,
++            N_("Infos"), N_("Infos (position et couleur sous le pointeur)"), GIMP_ICON_CURSOR,
              GIMP_HELP_POINTER_INFO_DIALOG,
+             dialogs_cursor_view_new, 0, TRUE),
+   DOCKABLE ("gimp-dashboard",
+@@ -355,8 +430,9 @@ static const GimpDialogFactoryEntry entries[] =
+   LISTGRID (palette, palette,
+             N_("Palettes"), NULL, GIMP_ICON_PALETTE,
+             GIMP_HELP_PALETTE_DIALOG, GIMP_VIEW_SIZE_MEDIUM),
++  /*  ChopGimp 4.3.0: « Polices » is ChopGimp's picker (chopgimp-fonts)  */
+   LISTGRID (font, font,
+-            N_("Fonts"), NULL, GIMP_ICON_FONT,
++            N_("Liste des polices (GIMP)"), NULL, GIMP_ICON_FONT,
+             GIMP_HELP_FONT_DIALOG, GIMP_VIEW_SIZE_MEDIUM),
+   LISTGRID (buffer, buffer,
+             N_("Buffers"), NULL, GIMP_ICON_BUFFER,
 diff --git a/app/display/chopgimp-canvashighlight.c b/app/display/chopgimp-canvashighlight.c
 new file mode 100644
 index 0000000..326d076

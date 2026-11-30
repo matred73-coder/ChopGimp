@@ -2068,10 +2068,15 @@ try:
         im15.delete()
 
         tr = open(os.path.join(Gimp.sysconf_directory(), "toolrc")).read()
+        # 4.3.0 : 7 cases (tracer, forme, construire et colorier, modifier
+        # les tracés, plan de travail et perspective, texte)
         pos = [tr.find('"gimp-%s-tool"' % t) for t in ("direct-select", "path", "vpencil", "shape",
-                                                       "shape-builder", "width", "vscissors", "vmesh", "text")]
-        report(all(p >= 0 for p in pos) and pos == sorted(pos),
-               "Boîte à outils : bloc vectoriel rangé par intention", "positions : %s" % pos)
+                                                       "shape-builder", "vmesh", "width", "vscissors",
+                                                       "artboard", "perspective-grid", "text")]
+        report(all(p >= 0 for p in pos) and pos == sorted(pos) and
+               '"gimp-cage-tool"\n            (icon-name "gimp-tool-cage")\n            (visible no)' in tr,
+               "Boîte à outils : bloc vectoriel rangé par intention, outils rares masqués",
+               "positions : %s" % pos)
     except Exception:
         report(False, "3.29.3", traceback.format_exc().replace("\n", " | ")[:400])
 
@@ -3235,6 +3240,29 @@ try:
                not any(a.startswith("dialogs-") for a in tex) and "layers-text-to-path" not in cal and
                "filters-chopgimp-satin" in cal and "filters-chopgimp-pattern-overlay" in cal,
                "3.32.0 Menus Fichier / Édition / Sélection / Texte / Calque façon Photoshop")
+
+        # 4.3.0 : menus allégés (au plus 30 entrées de premier niveau par
+        # menu, Débogage dans Aide, plus de liste d'outils, apparence dans
+        # Fenêtres > Interface)
+        import xml.etree.ElementTree as _ET
+        _bar = [m for m in _ET.fromstring(txt).iter("menu")][0]
+
+        def _first_level(node):
+            n = 0
+            for c in node:
+                if c.tag == "section":
+                    n += _first_level(c)
+                elif c.tag in ("item", "submenu"):
+                    n += 1
+            return n
+        _big = [(t.find("attribute").text, _first_level(t)) for t in _bar
+                if t.tag == "submenu" and _first_level(t) > 30]
+        aid, fen = menu_actions("_Help"), menu_actions("_Windows")
+        report(not _big and "debug-gtk-inspector" in aid and "debug-gtk-inspector" not in fic and
+               "tools-rect-select" not in acts_ and "windows-appearance-sombre" in fen and
+               "view-zoom-16-1" not in acts_,
+               "4.3.0 Menus allégés (premier niveau ≤ 30, Débogage dans Aide, apparence dans "
+               "Fenêtres)", str(_big))
         stray = []
         for proc in ("chopgimp-text-outline", "chopgimp-content-aware-fill", "python-fu-command-search",
                      "python-fu-select-and-mask", "chopgimp-export-web", "chopgimp-ia-select-subject"):

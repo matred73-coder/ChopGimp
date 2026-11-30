@@ -366,9 +366,9 @@ def lorem(image, layers):
 # ─── déclaration ────────────────────────────────────────────────────────
 
 PROCS = {
-    "chopgimp-text-outline": ("Vectoriser le texte", [TXT_L]),
-    "chopgimp-text-outline-letters": ("Vectoriser lettre par lettre", [TXT_L]),
-    "chopgimp-text-work-path": ("Créer un tracé de travail", [TXT_L]),
+    "chopgimp-text-outline": ("Convertir en formes vectorielles", [TXT_L]),
+    "chopgimp-text-outline-letters": ("Convertir en formes, lettre par lettre", [TXT_L]),
+    "chopgimp-text-work-path": ("Créer un tracé de travail (texte gardé)", [TXT_L]),
     "chopgimp-text-find-replace": ("Rechercher et remplacer…", []),
     "chopgimp-text-lorem": ("Texte de remplissage (Lorem ipsum)", []),
     "chopgimp-text-warp": ("Déformer le texte…", [TXT_L]),
