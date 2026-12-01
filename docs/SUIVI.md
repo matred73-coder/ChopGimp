@@ -1775,6 +1775,100 @@ Patchs 0170 à 0173 (nouveaux commits, aucun patch réécrit).
 - Outil Dégradé sur un dégradé libre : mêmes règles de sélection et de couleur que le Filet ; textes d'aide à jour (T15).
 - Non fait : l'outil Pipette (I) remplace toujours le filet d'un objet sélectionné par une couleur unie (comme Illustrator) — utiliser Ctrl+clic dans le Filet ; pas de rectangle de sélection dans l'outil Dégradé.
 
+## 4.5.0 — Vectoriel façon Illustrator
+
+Plan complet et cases cochées : [`docs/PLAN-4.5-VECTEUR.md`](PLAN-4.5-VECTEUR.md). Fiche des agents : [`docs/dev/AGENT-BRIEF-4.5.md`](dev/AGENT-BRIEF-4.5.md).
+
+### Calques et objets (lot 1)
+- Tout calque vectoriel contient des objets dès sa création (plus de conversion à valider) ; anciens fichiers lus tels quels.
+- Objets glissés d'un calque à l'autre (bande « Objets », carré de sélection à droite du calque), Vecteur > Disposition > Envoyer vers le calque… / Nouveau calque avec la sélection ; Ctrl+X / Ctrl+V / Ctrl+Maj+V d'objets sans pixelliser.
+- La bande « Objets » est **rattachée à son calque** (lot 4, A2) : en retrait, barre à la couleur du calque, titre « Objets de « Calque » », suit le calque principal d'une sélection sur plusieurs calques. `CHOPGIMP_NO_STRIP_INDENT=1` : à plat.
+- Non fait (A2) : les objets ne sont pas des lignes **imbriquées** de la liste des calques. Les lignes de `GimpContainerTreeView` sont des `GimpViewable` tenus par `GimpContainerTreeStore` (une table viewable → ligne) ; chaque fonction de rendu (œil, chaîne, verrou, vignette, couleur), la sélection (lignes → calques de l'image), le glisser-déposer, la recherche, l'état déplié (`gimp_viewable_get_expanded`) et la reconstruction sur les signaux du conteneur supposent un viewable par ligne. Des lignes d'objets (sans viewable) demanderaient un garde dans chacune de ces fonctions de GIMP et casseraient la reconstruction à chaque ajout / suppression de calque : trop risqué pour un gain visuel. La bande en retrait sous la liste donne les mêmes gestes (œil, verrou, renommer, groupes, glisser).
+
+### Effets, aspect, styles graphiques (lot 2)
+- Un seul système : **effets vivants par objet** (`app/path/chopgimp-vfx.c`, `o->lpe`), panneau Aspect avec lignes « fx » (modifier, masquer, réordonner, supprimer), Décomposer l'aspect ; **effets d'image par objet** (ombre portée, lueurs, flou, biseau : `app/path/chopgimp-vrfx.c`, `o->rfx`, `CHOPGIMP_NO_RFX`) ; panneau **Styles graphiques** (`<gimpdir>/chopgimp-graphic-styles.xml`).
+
+### Sélection sur plusieurs calques, isolation (lot 3)
+- Sélection d'objets à travers les calques (clic, Maj+clic, rectangle), calque « principal » pour les panneaux, déplacer / aligner / grouper / supprimer ensemble (`CHOPGIMP_NO_VMULTI`) ; mode isolation (double-clic, Échap ; `CHOPGIMP_NO_VISOLATE`) ; Sélectionner > Même épaisseur / opacité / mode / aspect ; Ctrl+Alt+clic objet du dessous ; couleur de calque pour la sélection ; Affichage > Vue tracés.
+
+### Lot 4
+- **Style sur toute la sélection** : quand la sélection couvre plusieurs calques, fond / contour / épaisseur / opacité de la barre d'options, couleurs PP/AP, panneau Aspect, styles graphiques, opacité et mode de la bande « Objets », effets vivants et effets d'image changent les objets sélectionnés de **tous** les calques, en une étape d'annulation (`chopgimp_vobjects_style_layers`, `chopgimp_vobjects_style_undo_layers`, `chopgimp_vobjects_push_undo_layers`). Le panneau Aspect montre le calque principal (il était vide).
+- **Isolation** : le reste est voilé de **blanc** comme Illustrator (`CHOPGIMP_NO_WHITE_VEIL=1` : noir 40 %).
+- **Modes de dessin** (D3) : Dessin normal / **Dessiner derrière** (juste derrière l'objet sélectionné, sinon tout en bas) / **Dessiner à l'intérieur** (l'objet sélectionné devient le masque d'un groupe d'écrêtage, sa copie garde son aspect dessous ; les objets suivants vont dans le même groupe). Liste « Dessin » dans la barre d'options de Forme, Plume, Courbure, Crayon vectoriel, Pinceau goutte ; Vecteur > Mode de dessin ; **Maj+D** fait tourner les modes (Maj+D était Densité dans GIMP, qui est sur O). Coins autour de l'objet visé pendant le tracé (pleins, pas en tirets).
+- **Modification globale** (D4) : Vecteur > Sélectionner > Modification globale… : objets de même forme (n'importe où, toute taille ou même taille), même aspect, tolérance en pixels, dans le calque ou tout le document ; la modification suivante les change tous. Rotation et symétrie non reconnues (formes « identiques » à la même orientation seulement).
+- **Glisser entre documents** (G1) : la bande « Objets » et le carré de sélection portent les objets en XML (`CHOPGIMP_VOBJECT_XML`) : déposés sur le **canevas** d'un autre document (calque vectoriel actif, sinon nouveau ; centrés sous le pointeur), sur une ligne de sa **liste des calques** (même place), ou dans sa **bande « Objets »** ; une copie, comme Illustrator. Un **SVG glissé** depuis Inkscape / Illustrator sur le canevas devient des objets (comme Ctrl+V ; `CHOPGIMP_NO_SVG_DROP_OBJECTS=1` : ancien import en chemins). Ctrl+V d'un SVG va bien dans le calque vectoriel actif (vérifié, testé).
+- Verbes PDB de `chopgimp-vobjects-command` : `draw-mode:0|1|2`, `draw-mode-cycle`, `add-rect:x:y:w:h`, `global-edit:flags:doc:tol`, `drag-copy-to:<image>[:x:y]`.
+- Tests : 21 nouveaux tests « 4.5.0 » dans `tools/smoke_test.py` (bloc lot 4).
+
+### Non fait (à dire)
+- Objets imbriqués dans la liste des calques (voir lot 1) ; la barre d'options X / Y / L / H / rotation agit sur le calque principal seulement quand la sélection couvre plusieurs calques.
+- Modification globale : pas d'objets tournés ou retournés, pas de groupes entiers (les tracés feuilles).
+
+### Brosses libres (ajoutées à la 4.5.0)
+- 57 brosses choisies dans **GIMP Paint Studio** (Ramon Miranda, CC-BY-SA 3.0) et le kit **Chaos & Evolutions** (David Revoy / Blender Foundation, CC-BY 3.0), rangées par usage en 8 catégories (`ChopGimp-…` : huile, couteau et estompe, crayon et esquisse, aérographe et nuages, textures, nature, poussière, étincelles), 11 préréglages « Libre — … », crédits dans `share/licenses/chopgimp-brushes/CREDITS.txt`. Module Flatpak `chopgimp-brushes` (sources figées), sélection dans `tools/install_brush_packs.py`.
+- Non fait : brosses de grain CC0 (papier, toile, crayon, fusain), remises à plus tard ; anciens préréglages GPS / Revoy (format GIMP 2, non lus par GIMP 3).
+
+### Retours d'utilisation (fin de la 4.5.0)
+- **Nouveau calque vectoriel vide** : Calque > « Nouveau calque vectoriel » et clic droit du panneau Calques (`layers-new-vector-layer`, `chopgimp_vobjects_new_empty_layer`) : un calque « Calque vectoriel N » sans objet, au-dessus du calque actif, prêt à recevoir formes, plume, collages. Verbe de test `new-empty-layer`.
+- **Panneau « Objets de … » → canevas** : un clic sur un objet le sélectionne sur le canevas **quel que soit l'outil**. Le calque de la bande devient le calque actif ; l'outil Sélection suit (cadre et poignées) ; avec un autre outil, le canevas trace le contour et le cadre de la sélection dans la couleur du calque (`chopgimp-outline-view.c`, `CHOPGIMP_NO_SEL_OVERLAY=1`). Vérifié au banc avec Pinceau, Sélection, Plume.
+- **Magnétisme : interrupteur général** : Affichage > Magnétisme > « Activer le magnétisme » (Ctrl+Maj+; — « Magnétisme des repères » n'a plus de raccourci) et aimant cliquable dans la barre d'état (icône `chopgimp-magnet`). Coupé, plus rien ne s'aimante : repères, grille, canevas, tracés, calques, équidistance, pixels, objets vectoriels (guides commentés), grille de perspective ; les cases du sous-menu gardent leur état. Option `snap-enabled` des options d'affichage (enregistrée comme les autres).
+- **Barre d'options sur deux lignes en permanence** : la 2e ligne est toujours là (vide si tout tient), les deux lignes ont la même hauteur, et la barre ne redescend jamais : le canevas ne bouge plus en changeant d'outil (`CHOPGIMP_NO_BAR_FIXED=1` : comportement d'avant).
+
+### Menus Animation et BD masqués
+- À la demande de l'utilisateur (« on verra une autre fois ») : `MONTRER_ANIMATION_BD = False` dans `tools/build_menus.py`. Le code 4.4.0 reste en place.
+
+## 4.4.0 — Animation et mode BD
+
+Plan complet et cases cochées : [`docs/PLAN-4.4-ANIMATION.md`](PLAN-4.4-ANIMATION.md).
+
+### Animation dessinée (image par image)
+- **Calques animés** (thème T23, `app/core/chopgimp-animation.c`) : un groupe (parasite `chopgimp-anim`) dont chaque calque est une image clé (parasite `chopgimp-anim-start`) qui dure jusqu'à la suivante ; réglages de l'image en parasite `chopgimp-animation`. Un GIMP standard voit des groupes et des calques.
+- **Brouillon d'animation** (+ Brouillon, Animation > Nouveau brouillon) : calque animé bleu, à 60 %, jamais exporté.
+- **Types d'images** (clé ●, extrême ◆, rupture ■, intervalle •) et étiquettes de couleur, au clic droit.
+- **Pelure d'oignon** (`app/display/chopgimp-canvasonion.c`) : 0 à 10 avant / après, couleurs, opacité dégressive ; **en dessins ou en images** ; **référence épinglée** (en or, quelle que soit l'image) ; **fantômes des calques en mouvement** (le calque à ses positions voisines) ; écran seulement, masquée pendant la lecture. `CHOPGIMP_NO_ONION`.
+- **Feuilletage** (Maj+Alt+F, bouton ⇆) : les images autour de l'image courante en aller-retour, jusqu'au clic suivant.
+- **Exposer en 1 / en 2 / en 3**, **inverser**, **répéter**, **aller-retour** d'une plage (sélection de clés ou plage de lecture).
+
+### Mouvement, pantin, os
+- **Mouvement interpolé** d'un calque ordinaire : position, rotation, échelle, **miroir ↔ ↕ (étirement)**, opacité. Correctif : `gegl:transform` ne lit que la première transformation d'une chaîne SVG (la rotation et l'échelle étaient ignorées) ; le mouvement passe maintenant par une matrice complète.
+- **Courbes de vitesse** : linéaire, douce, accélère, ralentit, rebond, saut, et **courbe personnalisée (Bézier)** avec éditeur et préréglages (élan, dépasse puis revient, recule avant de partir).
+- **Trajectoire courbe** (Hermite / Catmull-Rom par les clés) et **tangentes réglables** sur l'image (outil Animation, Alt+glisser une clé).
+- **Suivre un tracé** vectoriel, orienté ou non selon la courbe.
+- **Pantin articulé** (`app/core/chopgimp-animation-rig.c`) : chaque calque peut être **accroché à un parent** (ou à un **os** du parent) ; les transformations s'enchaînent (main → avant-bras → bras → corps). **Pantin automatique** : un groupe d'un calque par partie, chaque partie accrochée à celle qu'elle chevauche le plus, pivot au milieu du chevauchement.
+- **Os** sur un calque d'un seul morceau : chaîne de 2 à 9 articulations, angle par clé, **pliage doux** (largeur réglable) par une opération GEGL dédiée **`chopgimp:bones`** (`app/operations/chopgimp-operationbones.c`, calcul par tuile, sur plusieurs cœurs, emprise libre).
+- **Poses** : copier, coller, **coller en miroir** (« … gauche » ⇄ « … droit(e) », left/right, .L/.R, G/D ; rotations inversées).
+- **Effets animés** : n'importe quel réglage numérique d'un effet ou d'un style du calque (flou, ombre, couleur…) entre des clés (ligne « effets » dans la ligne de temps).
+- **Calques de substitution** : un groupe devient une bibliothèque de dessins (bouches, mains…), le dessin de chaque image se choisit au clic droit — synchro labiale.
+- **Caméra** : cadre exporté (taille, travelling, zoom, rotation) entre des clés ; dessinée sur l'image (extérieur assombri).
+- **Outil Animation** (`app/tools/chopgimp-animtool.c`, groupe de Déplacement) : modes Pantin, Trajectoire, Caméra ; **clé auto** ; glisser = déplacer (dans l'espace du parent), autour = tourner (Maj : 15°), coin = échelle (Maj : étirer), articulation verte = plier l'os, **Ctrl+clic = pivot**, **Maj+clic = ajouter une articulation**, flèches = décaler ; Échap annule le geste.
+- **À l'écran** (`app/display/chopgimp-canvasrig.c`, jamais exporté) : pivots, liens vers le parent, os, cadre et trajectoire (une marque par image, un point par clé) du calque sélectionné, **marges de sécurité** (action 90 %, titre 80 %, 9:16). `CHOPGIMP_NO_RIG_OVERLAY`.
+
+### Ligne de temps et lecture
+- **Panneau Animation** (`app/widgets/chopgimp-timeline.c`) : lignes des calques animés, des mouvements (◇, ↳ parent), des substitutions (⇄, noms des dessins), des effets, de la caméra, du son (forme d'onde) ; bande des **scènes** au-dessus de la règle.
+- **Sélection multiple** de clés (Maj+clic, rectangle), **déplacement groupé** (Alt : copies ; Alt+← / →), Suppr ; **œil et verrou** par ligne.
+- **Scènes** : plages nommées, colorées ; lire une scène, renommer, échanger avec la voisine (tout leur contenu suit), exporter une scène ou toutes dans l'ordre.
+- **Lecture en cache** : chaque image rendue une fois est gardée à la taille de la vue (jusqu'à 1 Go) ; les tours suivants ne recalculent plus les calques (trait vert sous les images prêtes). Toute modification vide le cache. `CHOPGIMP_NO_ANIM_CACHE`.
+- **Piste son** (Son ▾, Animation > Importer un son…) : WAV, MP3, OGG, FLAC, M4A ; forme d'onde ; joué pendant la lecture (petit lecteur GStreamer lancé et arrêté avec la lecture) ; départ réglable (« le son commence ici ») ; inclus dans l'export vidéo.
+- **Menu Animation** (barre de menus) et raccourcis : Maj+Entrée, `,` `.`, Alt+`,` Alt+`.`, Alt+N, Maj+Alt+N, Alt+O, Maj+Alt+F. **Espace de travail Animation**.
+
+### Export et import
+- **Exporter l'animation…** (greffon `chopgimp_animation`) : GIF, WebP, APNG, séquence PNG, **planche de sprites (PNG + JSON)**, vidéo **MP4 H.264** (lue partout), MP4 AV1, WebM VP9, WebM AV1, **avec le son** (AAC / Opus) ; plage de lecture, toute l'animation, **une scène ou toutes les scènes** ; **cadrage par la caméra** ; **formats réseaux** 1:1, 9:16, 16:9, 4:5 (bandes autour) ; les brouillons ne sont jamais exportés. Vidéo par GStreamer (x264, svtav1enc / av1enc, vp9enc), comme le timelapse : `gegl:ff-save` plante sans piste audio, il n'est pas utilisé.
+- **Importer une animation…** : GIF, WebP, **PNG animé (APNG)** (images partielles complétées selon leurs règles), séquence d'images.
+
+### Mode BD (menu BD)
+- **Nouvelle planche…** : franco-belge, comics, manga, A4, A5, strip, webtoon ; 300 à 600 dpi ; planches côte à côte ; fond perdu, zone sûre ; cases ; calques. **Couverture** (4e, dos, 1re à plat) : épaisseur du dos selon le nombre de pages et le papier, cartonnée (rabats).
+- **Chemin de fer…** : les planches en vignettes ; glisser pour réordonner, le contenu suit (calques d'une planche déplacés, pixels des calques communs permutés).
+- **Cases…** (bandes « 3,2,3 »), **Cutteur avec gouttière**, **Bulle…** (parole, pensée, cri, chuchotement, narration ; la pointe de la queue se tire à la Sélection directe), **Onomatopée…**, **Ordre de lecture des bulles…** (numéros non exportés, sens BD ou manga, bulles hors des cases signalées), trame, lignes de vitesse.
+- **Perspective dans une case** : Affichage > Guides de perspective… se limite à la sélection ou à la case sélectionnée.
+- Styles et polices de lettrage (Comic Neue, Bangers), préréglages d'encrage, **export PDF / CBZ / PNG / JPEG / webtoon**, espace de travail BD.
+
+### Correctifs trouvés en route
+- Lecture des parasites de l'animation : `g_strndup (gimp_parasite_get_data (p, &len), len)` lisait `len` avant qu'il soit rempli (ordre d'évaluation des arguments) : réglages ou scènes relus de travers selon les cas.
+
+### Non fait (à dire)
+- Interpolation automatique entre deux dessins (« bras levé → bras baissé » dessinés) : hors de ce chantier (IA, plus tard). Les os et le pantin couvrent le cas des membres découpés.
+- La ligne de temps reste dans un panneau (GIMP n'a pas de dock en bas) ; l'espace Animation l'élargit.
+
 ## 4.3.0 — Menus allégés
 
 Réorganisation des menus (`tools/build_menus.py`), option « regrouper et alléger » : 738 → 685 entrées, et surtout au plus une trentaine d'entrées de premier niveau par menu, deux niveaux de profondeur. Aucune fonction supprimée du logiciel.

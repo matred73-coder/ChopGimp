@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 10/23] ChopGimp T09: texte
+Subject: [PATCH 10/24] ChopGimp T09: texte
 
 Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
 ---
- app/actions/dialogs-actions.c          |  139 +-
+ app/actions/dialogs-actions.c          |  158 +-
  app/dialogs/chopgimp-textpanels.c      | 3172 ++++++++++++++++++++++++
  app/dialogs/chopgimp-textpanels.h      |   36 +
- app/dialogs/dialogs.c                  |   80 +-
+ app/dialogs/dialogs.c                  |   94 +-
  app/display/chopgimp-canvashighlight.c |   65 +
  app/display/chopgimp-canvashighlight.h |   38 +
  app/text/chopgimp-textfx.c             | 1729 +++++++++++++
@@ -31,7 +31,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  app/widgets/gimptextbuffer.h           |   19 +
  app/widgets/gimptextproxy.c            |   32 +-
  menus/dialogs-menuitems.ui.in          |    9 +
- 26 files changed, 7538 insertions(+), 30 deletions(-)
+ 26 files changed, 7571 insertions(+), 30 deletions(-)
  create mode 100644 app/dialogs/chopgimp-textpanels.c
  create mode 100644 app/dialogs/chopgimp-textpanels.h
  create mode 100644 app/display/chopgimp-canvashighlight.c
@@ -42,7 +42,7 @@ Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
  create mode 100644 app/widgets/chopgimp-spell.h
 
 diff --git a/app/actions/dialogs-actions.c b/app/actions/dialogs-actions.c
-index 2959dd4..d3b494b 100644
+index 2959dd4..4870b65 100644
 --- a/app/actions/dialogs-actions.c
 +++ b/app/actions/dialogs-actions.c
 @@ -26,6 +26,9 @@
@@ -55,7 +55,7 @@ index 2959dd4..d3b494b 100644
  #include "widgets/gimpactiongroup.h"
  #include "widgets/gimpdialogfactory.h"
  #include "widgets/gimphelp-ids.h"
-@@ -140,9 +143,126 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
+@@ -140,9 +143,144 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
      "gimp-undo-history",
      GIMP_HELP_UNDO_DIALOG },
  
@@ -158,6 +158,15 @@ index 2959dd4..d3b494b 100644
 +    "chopgimp-artboards",
 +    GIMP_HELP_TOOL_CROP },
 +
++  { "dialogs-graphic-styles", GIMP_ICON_TOOL_BUCKET_FILL,
++    NC_("dialogs-action", "St_yles graphiques"),
++    NC_("dialogs-action", "St_yles graphiques"),
++    { NULL },
++    NC_("dialogs-action", "Aspects enregistrés (fonds, contours, effets, opacité) : un clic "
++        "les applique aux objets sélectionnés ; partagés entre les documents"),
++    "chopgimp-graphic-styles",
++    GIMP_HELP_PATH_DIALOG },
++
 +  { "dialogs-symbols", "chopgimp-symbols",
 +    NC_("dialogs-action", "S_ymboles"),
 +    NC_("dialogs-action", "S_ymboles"),
@@ -176,6 +185,15 @@ index 2959dd4..d3b494b 100644
 +    "chopgimp-transform",
 +    GIMP_HELP_PATH_DIALOG },
 +
++  { "dialogs-animation", "video-x-generic-symbolic",
++    NC_("dialogs-action", "_Animation"),
++    NC_("dialogs-action", "_Animation"),
++    { NULL },
++    NC_("dialogs-action", "Animation : ligne de temps des calques animés, lecture, "
++        "pelure d'oignon et mouvement interpolé"),
++    "chopgimp-animation",
++    GIMP_HELP_LAYER_DIALOG },
++
    { "dialogs-cursor", GIMP_ICON_CURSOR,
 -    NC_("dialogs-action", "_Pointer Dialog"),
 -    NC_("dialogs-action", "_Pointer"),
@@ -184,7 +202,7 @@ index 2959dd4..d3b494b 100644
      { NULL },
      NC_("dialogs-action", "Open the pointer information dialog"),
      "gimp-cursor-view",
-@@ -250,8 +370,8 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
+@@ -250,8 +388,8 @@ const GimpStringActionEntry dialogs_dockable_actions[] =
      GIMP_HELP_TOOL_PRESET_DIALOG },
  
    { "dialogs-fonts", GIMP_ICON_FONT,
@@ -195,7 +213,7 @@ index 2959dd4..d3b494b 100644
      { NULL },
      NC_("dialogs-action", "Open the fonts dialog"),
      "gimp-font-list|gimp-font-grid",
-@@ -430,6 +550,17 @@ dialogs_actions_setup (GimpActionGroup *group)
+@@ -430,6 +568,18 @@ dialogs_actions_setup (GimpActionGroup *group)
                                          dialogs_toplevel_actions,
                                          G_N_ELEMENTS (dialogs_toplevel_actions),
                                          dialogs_create_toplevel_cmd_callback);
@@ -207,6 +225,7 @@ index 2959dd4..d3b494b 100644
 +      gimp_action_group_set_action_visible (group, "dialogs-stroke",     FALSE);
 +      gimp_action_group_set_action_visible (group, "dialogs-global-colors", FALSE);
 +      gimp_action_group_set_action_visible (group, "dialogs-symbols", FALSE);
++      gimp_action_group_set_action_visible (group, "dialogs-graphic-styles", FALSE);
 +      gimp_action_group_set_action_visible (group, "dialogs-vbrushes", FALSE);
 +      gimp_action_group_set_action_visible (group, "dialogs-transform", FALSE);
 +    }
@@ -3434,10 +3453,10 @@ index 0000000..9a13341
 +void        chopgimp_font_picker_popup        (GtkWidget         *relative_to,
 +                                               GimpContext       *context);
 diff --git a/app/dialogs/dialogs.c b/app/dialogs/dialogs.c
-index 7c15ce4..d9e8183 100644
+index 7c15ce4..d41466f 100644
 --- a/app/dialogs/dialogs.c
 +++ b/app/dialogs/dialogs.c
-@@ -49,6 +49,14 @@
+@@ -49,6 +49,16 @@
  
  #include "dialogs.h"
  #include "dialogs-constructors.h"
@@ -3446,13 +3465,15 @@ index 7c15ce4..d9e8183 100644
 +#include "widgets/chopgimp-global-colors-editor.h"
 +#include "widgets/chopgimp-harmony-editor.h"
 +#include "widgets/chopgimp-symbols-editor.h"
++#include "widgets/chopgimp-graphic-styles-editor.h"
 +#include "chopgimp-brushes-panel.h"
 +#include "chopgimp-artboards-panel.h"
 +#include "widgets/chopgimp-transform-editor.h"
++#include "widgets/chopgimp-timeline.h"
  
  #include "gimp-log.h"
  
-@@ -324,8 +332,75 @@ static const GimpDialogFactoryEntry entries[] =
+@@ -324,8 +334,87 @@ static const GimpDialogFactoryEntry entries[] =
              N_("Errors"), N_("Error Console"), GIMP_ICON_DIALOG_WARNING,
              GIMP_HELP_ERRORS_DIALOG,
              dialogs_error_console_new, 0, TRUE),
@@ -3506,6 +3527,12 @@ index 7c15ce4..d9e8183 100644
 +            "chopgimp-symbols",
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_symbols_editor_new, 0, TRUE),
++  /*  4.5.0: Styles graphiques (Illustrator's Graphic Styles panel)  */
++  DOCKABLE ("chopgimp-graphic-styles",
++            N_("Styles graphiques"), N_("Styles graphiques (aspects enregistrés, partagés entre les documents)"),
++            GIMP_ICON_TOOL_BUCKET_FILL,
++            GIMP_HELP_PATH_DIALOG,
++            chopgimp_graphic_styles_editor_new, 0, TRUE),
 +  /*  3.30.0: Formes (Illustrator's Brushes panel)  */
 +  DOCKABLE ("chopgimp-brushes",
 +            N_("Formes de pinceau"), N_("Formes de pinceau vectorielles (calligraphique, Art, Motif, Dispersion)"),
@@ -3523,13 +3550,19 @@ index 7c15ce4..d9e8183 100644
 +            GIMP_ICON_TOOL_UNIFIED_TRANSFORM,
 +            GIMP_HELP_PATH_DIALOG,
 +            chopgimp_transform_editor_new, 0, TRUE),
++  /*  4.4.0: Animation (timeline, onion skin, motion)  */
++  DOCKABLE ("chopgimp-animation",
++            N_("Animation"), N_("Animation : ligne de temps, lecture, pelure d'oignon et mouvement"),
++            "video-x-generic-symbolic",
++            GIMP_HELP_LAYER_DIALOG,
++            chopgimp_timeline_new, 0, TRUE),
    DOCKABLE ("gimp-cursor-view",
 -            N_("Pointer"), N_("Pointer Information"), GIMP_ICON_CURSOR,
 +            N_("Infos"), N_("Infos (position et couleur sous le pointeur)"), GIMP_ICON_CURSOR,
              GIMP_HELP_POINTER_INFO_DIALOG,
              dialogs_cursor_view_new, 0, TRUE),
    DOCKABLE ("gimp-dashboard",
-@@ -355,8 +430,9 @@ static const GimpDialogFactoryEntry entries[] =
+@@ -355,8 +444,9 @@ static const GimpDialogFactoryEntry entries[] =
    LISTGRID (palette, palette,
              N_("Palettes"), NULL, GIMP_ICON_PALETTE,
              GIMP_HELP_PALETTE_DIALOG, GIMP_VIEW_SIZE_MEDIUM),

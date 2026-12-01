@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Un tuple = un groupe (le 1er est l'outil affiché), une chaîne = outil seul.
 TOOLBOX = [
     # ── Sélection / composition ──────────────────────────────────────
-    ("move", "align"),                                        # V
+    ("move", "align", "animation"),                           # V (4.4.0 : Animation)
     ("rect-select", "ellipse-select"),                        # M
     ("magnetic-lasso", "free-select", "iscissors"),           # L (3.28.3 : lasso magnétique)
     ("fuzzy-select", "paint-select", "foreground-select",
@@ -69,6 +69,7 @@ ICON = {"dodge-burn": "gimp-tool-dodge", "convolve": "gimp-tool-blur",
         "vmesh": "chopgimp-tool-mesh", "vblend": "chopgimp-tool-blend",
         "vblob": "chopgimp-tool-vblob",
         "artboard": "chopgimp-tool-artboard",
+        "animation": "chopgimp-tool-animation",
         "perspective-grid": "chopgimp-tool-perspective-grid",
         "perspective-select": "chopgimp-tool-perspective-select"}
 
@@ -162,10 +163,26 @@ def workspace_books(name):
                 book(400, [dockable("gimp-layer-list", tab="name", preview=32),
                            dockable("gimp-path-list", tab="name", preview=32),
                            dockable("gimp-undo-history")]))
+    if name == "animation":
+        # 4.4.0 : la ligne de temps en bas, grande ; calques et pelure au milieu
+        return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
+                            dockable("gimp-brush-grid"), dockable("gimp-mypaint-brush-grid")]),
+                book(220, [dockable("gimp-layer-list", tab="name", preview=32),
+                           dockable("gimp-undo-history")]),
+                book(400, [dockable("chopgimp-animation")]))
+    if name == "bd":
+        # 4.4.0 : mode BD : planches (plans de travail), encrage, lettrage
+        return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
+                            dockable("gimp-brush-grid"), dockable("gimp-tool-preset-list")]),
+                book(250, [dockable("chopgimp-artboards"), dockable("chopgimp-text-styles"),
+                           dockable("chopgimp-character")]),
+                book(330, [dockable("gimp-layer-list", tab="name", preview=32),
+                           dockable("gimp-navigation-view"), dockable("gimp-undo-history")]))
     return None
 
 
 WORKSPACES = ["essentiel", "photographie", "peinture", "typographie", "illustration",
+              "animation", "bd",
               "toile"]   # 4.2.12 : toile = mode Toile, hors du menu des espaces de travail
 
 
@@ -197,7 +214,7 @@ def sessionrc(workspace="essentiel"):
     (open-on-exit)
     (aux-info
         (left-docks-width "46")
-        (right-docks-width "330")
+        (right-docks-width "%s")
         (maximized "yes"))
     (gimp-toolbox
         (side left))
@@ -214,7 +231,8 @@ def sessionrc(workspace="essentiel"):
 (last-tip-shown 0)
 
 # end of sessionrc
-""" % (workspace.capitalize(), color, props, layers)
+""" % ({"bd": "BD"}.get(workspace, workspace.capitalize()),
+       "560" if workspace == "animation" else "330", color, props, layers)
 
 
 if __name__ == "__main__":

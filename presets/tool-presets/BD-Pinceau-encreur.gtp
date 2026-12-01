@@ -1,0 +1,25 @@
+# GIMP tool preset file — ChopGimp 4.4.0 (encrage BD)
+
+(icon-name "gimp-tool-paintbrush")
+(name "BD — Pinceau encreur (pleins et déliés)")
+(tool-options "GimpPaintOptions"
+    (tool "gimp-paintbrush-tool")
+    (brush "2. Hardness 100")
+    (dynamics "Pressure Size")
+    (dynamics-enabled yes)
+    (brush-size 24.0)
+    (brush-hardness 1.00)
+    (opacity 1.00)
+    (use-smoothing yes)
+    (smoothing-quality 60)
+    (smoothing-factor 70)
+)
+(use-fg-bg no)
+(use-brush yes)
+(use-dynamics yes)
+(use-gradient no)
+(use-pattern no)
+(use-palette no)
+(use-font no)
+
+# end of GIMP tool preset file

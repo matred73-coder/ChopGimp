@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 15/23] ChopGimp T14: vectoriser
+Subject: [PATCH 15/24] ChopGimp T14: vectoriser
 
 Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
 ---
@@ -14,7 +14,7 @@ Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
  app/path/chopgimp-trace.cc                    | 2380 +++++++++++++++++
  app/path/chopgimp-trace.h                     |  217 ++
  app/path/gimppath.c                           |   38 +
- app/path/meson.build                          |   58 +-
+ app/path/meson.build                          |   60 +-
  app/path/trace/autotrace/autotrace.c          |  386 +++
  app/path/trace/autotrace/autotrace.h          |  413 +++
  app/path/trace/autotrace/bitmap.c             |    8 +
@@ -73,7 +73,7 @@ Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
  .../trace/depixelize/priv/simplifiedvoronoi.h | 1707 ++++++++++++
  .../trace/depixelize/priv/splines-kopf2011.h  |  167 ++
  app/path/trace/depixelize/splines.h           |  120 +
- 68 files changed, 18659 insertions(+), 1 deletion(-)
+ 68 files changed, 18661 insertions(+), 1 deletion(-)
  create mode 100644 app/core/chopgimp-trace-layer.c
  create mode 100644 app/core/chopgimp-trace-layer.h
  create mode 100644 app/dialogs/chopgimp-trace-dialog.c
@@ -5980,10 +5980,10 @@ index 95adfe0..1a9fb70 100644
  }
  
 diff --git a/app/path/meson.build b/app/path/meson.build
-index 00a75e1..e89b48d 100644
+index 00a75e1..6b8343f 100644
 --- a/app/path/meson.build
 +++ b/app/path/meson.build
-@@ -1,4 +1,57 @@
+@@ -1,4 +1,59 @@
 +# ChopGimp: Inkscape's geometry library (vector tools)
 +lib2geom = dependency('2geom')
 +
@@ -6035,13 +6035,15 @@ index 00a75e1..e89b48d 100644
 +  'chopgimp-vrecolor.c',
 +  'chopgimp-vrepeat.c',
 +  'chopgimp-vbrush.c',
++  'chopgimp-vrfx.c',
++  'chopgimp-vfx.c',
 +  'chopgimp-vutil.c',
 +  'chopgimp-trace.cc',
 +  'trace/depixelize/kopftracer2011.cpp',
    'gimpanchor.c',
    'gimpbezierstroke.c',
    'gimppath.c',
-@@ -21,7 +74,10 @@ libapppath = static_library('apppath',
+@@ -21,7 +76,10 @@ libapppath = static_library('apppath',
    libapppath_sources,
    include_directories: [ rootInclude, rootAppInclude, ],
    c_args: '-DG_LOG_DOMAIN="Gimp-Path"',

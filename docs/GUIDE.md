@@ -1,4 +1,4 @@
-# ChopGimp 4.2 — guide de l'utilisateur
+# ChopGimp 4.5 — guide de l'utilisateur
 
 Un guide court, rangé par tâche. Il suppose que vous connaissez Photoshop ou
 Illustrator : ChopGimp en reprend les gestes et les raccourcis. Le détail de chaque
@@ -55,8 +55,42 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
 - **Panneaux** : Objets (ordre, verrous, visibilité), Aspect (pile de fonds et de
   contours), Contour (tirets, flèches, profils de largeur).
 
+### Objets et calques (4.5, comme Illustrator)
+
+- **Nouveau calque vectoriel** : Calque > Nouveau calque vectoriel (ou clic droit
+  dans le panneau Calques) crée un calque vide ; formes, plume et collages s'y
+  ajoutent.
+- **Sélectionner depuis le panneau** : un clic sur un objet de la bande le
+  sélectionne sur le canevas, quel que soit l'outil actif.
+- **Les objets sous leur calque** : la bande « Objets de « Calque » », en retrait sous
+  la liste des calques, montre les objets du calque vectoriel actif (œil, cadenas,
+  double-clic pour renommer, glisser pour réorganiser ou grouper, opacité et mode de
+  fusion des objets sélectionnés).
+- **Changer de calque** : glissez des objets de la bande (ou le petit carré coloré à
+  droite du calque) sur une autre ligne de calque ; ou Vecteur > Disposition >
+  Envoyer vers le calque…. Glissés sur le canevas ou la liste des calques d'un
+  **autre document**, ils y sont copiés. Un SVG copié ou glissé depuis Inkscape ou
+  Illustrator arrive en objets dans le calque vectoriel actif.
+- **Plusieurs calques à la fois** : avec l'outil Sélection (V), Maj+clic ou un
+  rectangle prend des objets de plusieurs calques ; couleur, contour, opacité, effets,
+  styles graphiques, alignement, groupe s'appliquent à tous, en une seule annulation.
+- **Isoler** : double-clic sur un groupe ou un objet, le reste est voilé de blanc ;
+  Échap ou double-clic dehors pour sortir.
+- **Modification globale** : Vecteur > Sélectionner > Modification globale… prend
+  tous les objets identiques au sélectionné (même forme, même taille, même aspect,
+  dans le calque ou tout le document) ; changez-en un, ils changent tous.
+- **Effets par objet** : Vecteur > Effets (Zigzag, Ondulation, Ombre portée, Lueur…)
+  ne touche que les objets sélectionnés ; le panneau Aspect les liste (« fx ») pour
+  les modifier, les masquer ou les retirer ; Fenêtres > Styles graphiques les
+  enregistre et les réapplique d'un clic.
+
 ### Dessiner
 
+- **Mode de dessin** (liste « Dessin » de la barre d'options, ou **Maj+D**) :
+  *Dessin normal* (au-dessus), *Dessiner derrière* (juste derrière l'objet
+  sélectionné, sinon tout en bas du calque), *Dessiner à l'intérieur* (l'objet
+  sélectionné devient un masque : ce que vous dessinez reste dedans). Des coins
+  marquent l'objet visé pendant le tracé.
 - **P (Plume)**, Courbure, Crayon vectoriel, Lissage.
 - **U (Forme)** : rectangle, ellipse, polygone, étoile, spirale, grilles.
 - **Maj+W (Largeur)** : faites varier l'épaisseur d'un contour.
@@ -156,6 +190,32 @@ profil de travail le remplace.
 La résolution est celle de l'image (Image > Taille d'impression) : 300 ppp pour
 l'impression offset.
 
+## 5 bis. Animer et faire de la BD (4.4)
+
+**Animation dessinée.** Fenêtres > Espace de travail > Animation, puis dans le panneau
+Animation : « + Calque animé », dessinez, **Alt+N** pour l'image suivante (ou double-clic
+dans la ligne de temps), **Alt+O** pour la pelure d'oignon, **Maj+Entrée** pour lire.
+Un brouillon (« + Brouillon ») sert aux recherches : bleu, jamais exporté. Clic droit
+sur la ligne de temps : types d'images, exposer en 2 ou en 3, inverser, répéter, scènes.
+
+**Pantin.** Un calque par partie (corps, tête, bras, avant-bras, main…) dans un groupe,
+puis Pose ▾ > « Pantin automatique ». Avec l'**outil Animation** (groupe de Déplacement) :
+glissez une partie pour la déplacer, autour pour la tourner, Ctrl+clic pour placer son
+pivot ; chaque geste crée la clé de l'image courante. Pour plier un bras d'un seul
+morceau : Maj+clic à l'épaule, au coude, au poignet (les os), puis glissez l'articulation.
+
+**Mouvement fin.** Mouvement ▾ : valeurs exactes, miroir, trajectoire courbe, « Courbe… »
+pour la vitesse. Clic droit sur la ligne d'un calque : accrocher à un parent, suivre un
+tracé. Effets ▾ anime le réglage d'un effet ; Caméra ▾ cadre l'export ; Son ▾ ajoute une
+piste son.
+
+**Exporter.** Animation > Exporter l'animation… : MP4 (H.264) pour tout le monde, GIF ou
+WebP pour le web, planche de sprites pour un jeu, format 9:16 pour les réseaux.
+
+**BD.** Menu BD > Nouvelle planche… (ou une couverture), Cases…, Bulle… (la pointe de la
+queue se tire à la Sélection directe, A), Onomatopée…, Ordre de lecture des bulles…,
+Chemin de fer… pour réordonner les planches, Exporter les planches… (PDF, CBZ, webtoon).
+
 ## 6. Raccourcis clés
 
 | Raccourci | Action |
@@ -173,6 +233,7 @@ l'impression offset.
 | Ctrl+Z / Ctrl+Maj+Z | Annuler / Rétablir |
 | Alt+clic droit glissé | Taille et dureté du pinceau |
 | Ctrl+F | Recherche universelle |
+| Ctrl+Maj+; | Magnétisme : tout activer / tout couper (aussi l'aimant de la barre d'état) |
 | Ctrl+Maj+Alt+I | Grille de perspective |
 | Ctrl+Maj+Alt+X | Peinture dynamique |
 | Ctrl+Maj+Alt+W | Exporter sous |

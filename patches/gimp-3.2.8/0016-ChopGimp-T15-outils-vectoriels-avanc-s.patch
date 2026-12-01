@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 16/23] =?UTF-8?q?ChopGimp=20T15:=20outils=20vectoriels=20a?=
+Subject: [PATCH 16/24] =?UTF-8?q?ChopGimp=20T15:=20outils=20vectoriels=20a?=
  =?UTF-8?q?vanc=C3=A9s?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
 ---
- app/actions/layers-actions.c                 | 1149 +++++-
+ app/actions/layers-actions.c                 | 1489 ++++++-
  app/actions/select-actions.c                 |   10 +-
  app/core/gimpimage-undo.c                    |  103 +
  app/core/gimpimage-undo.h                    |   11 +
@@ -20,8 +20,8 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/dialogs/chopgimp-transform-each-dialog.c |  299 ++
  app/dialogs/chopgimp-transform-each-dialog.h |   17 +
  app/dialogs/meson.build                      |    8 +
- app/display/gimpcanvasitem.c                 |   14 +
- app/display/gimpdisplayshell-dnd.c           |   73 +-
+ app/display/gimpcanvasitem.c                 |   36 +
+ app/display/gimpdisplayshell-dnd.c           |  164 +-
  app/path/chopgimp-vdistort.c                 |  976 +++++
  app/path/chopgimp-vdistort.h                 |  119 +
  app/path/chopgimp-vlivepaint.c               | 1221 ++++++
@@ -30,19 +30,19 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/path/chopgimp-vmaterial.h                |  277 ++
  app/path/chopgimp-vsymbols.c                 |  912 +++++
  app/path/chopgimp-vsymbols.h                 |  102 +
- app/path/chopgimp-vtransform.c               | 1159 ++++++
- app/path/chopgimp-vtransform.h               |  188 +
+ app/path/chopgimp-vtransform.c               | 1209 ++++++
+ app/path/chopgimp-vtransform.h               |  193 +
  app/tools/chopgimp-envelopetool.c            |  490 +++
  app/tools/chopgimp-envelopetool.h            |   15 +
  app/tools/chopgimp-livepainttool.c           |  680 ++++
  app/tools/chopgimp-livepainttool.h           |   15 +
  app/tools/chopgimp-materialtools.c           | 1839 +++++++++
  app/tools/chopgimp-materialtools.h           |   67 +
- app/tools/chopgimp-vpentools.c               | 1234 ++++++
+ app/tools/chopgimp-vpentools.c               | 1250 ++++++
  app/tools/chopgimp-vpentools.h               |   25 +
  app/tools/chopgimp-widthtool.c               |  914 +++++
  app/tools/chopgimp-widthtool.h               |   20 +
- app/tools/gimp-tools.c                       |   76 +-
+ app/tools/gimp-tools.c                       |   78 +-
  app/tools/gimpcoloroptions.c                 |   28 +-
  app/tools/gimpcoloroptions.h                 |    1 +
  app/tools/gimpcolorpickertool.c              |   50 +
@@ -50,14 +50,14 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/tools/gimpgradientoptions.c              |   34 +-
  app/tools/gimpgradientoptions.h              |    3 +
  app/tools/gimpgradienttool.c                 |  140 +-
- app/tools/meson.build                        |   16 +
+ app/tools/meson.build                        |   17 +
  app/widgets/chopgimp-symbols-editor.c        |  663 ++++
  app/widgets/chopgimp-symbols-editor.h        |   15 +
  app/widgets/chopgimp-transform-editor.c      |  464 +++
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 18651 insertions(+), 11 deletions(-)
+ 48 files changed, 19178 insertions(+), 11 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -92,7 +92,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  create mode 100644 app/widgets/chopgimp-width-profile-box.h
 
 diff --git a/app/actions/layers-actions.c b/app/actions/layers-actions.c
-index 4b03def..91577e4 100644
+index 4b03def..c2ea526 100644
 --- a/app/actions/layers-actions.c
 +++ b/app/actions/layers-actions.c
 @@ -26,6 +26,7 @@
@@ -103,7 +103,7 @@ index 4b03def..91577e4 100644
  #include "core/gimpchannel.h"
  #include "core/gimpimage.h"
  #include "core/gimplayer.h"
-@@ -34,7 +35,10 @@
+@@ -34,7 +35,11 @@
  
  #include "text/gimptextlayer.h"
  
@@ -111,10 +111,11 @@ index 4b03def..91577e4 100644
  #include "path/gimpvectorlayer.h"
 +#include "path/chopgimp-vobject.h"
 +#include "path/chopgimp-vobject-ops.h"
++#include "path/chopgimp-vfx.h"
  
  #include "widgets/gimphelp-ids.h"
  #include "widgets/gimpactiongroup.h"
-@@ -45,6 +49,14 @@
+@@ -45,6 +50,16 @@
  #include "items-actions.h"
  #include "layers-actions.h"
  #include "layers-commands.h"
@@ -126,10 +127,12 @@ index 4b03def..91577e4 100644
 +#include "path/chopgimp-vmaterial.h"
 +#include "path/chopgimp-vrepeat.h"
 +#include "path/chopgimp-vbrush.h"
++#include "core/chopgimp-animation.h"
++#include "animation-commands.h"
  
  #include "gimp-intl.h"
  
-@@ -270,11 +282,646 @@ static const GimpActionEntry layers_actions[] =
+@@ -270,11 +285,715 @@ static const GimpActionEntry layers_actions[] =
      NC_("layers-action", "_Remove Alpha Channel"), NULL, { NULL },
      NC_("layers-action", "Remove transparency information from the layer"),
      layers_alpha_remove_cmd_callback,
@@ -667,6 +670,47 @@ index 4b03def..91577e4 100644
 +    vector_objects_select_same_color_cmd_callback,
 +    NULL },
 +
++  /*  4.5.0 (lot 3)  */
++  { "layers-vobjects-select-same-width", NULL,
++    "Même _épaisseur de contour", NULL, { NULL },
++    "Sélectionner les objets qui ont la même épaisseur de contour (tous les calques "
++    "quand la sélection en couvre plusieurs)",
++    vector_objects_select_same_width_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-select-same-opacity", NULL,
++    "Même _opacité", NULL, { NULL },
++    "Sélectionner les objets qui ont la même opacité",
++    vector_objects_select_same_opacity_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-select-same-mode", NULL,
++    "Même _mode de fusion", NULL, { NULL },
++    "Sélectionner les objets qui ont le même mode de fusion",
++    vector_objects_select_same_mode_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-select-same-appearance", NULL,
++    "Même _aspect", NULL, { NULL },
++    "Sélectionner les objets qui ont le même aspect (fonds, contours, opacité, mode "
++    "et effets identiques)",
++    vector_objects_select_same_appearance_cmd_callback,
++    NULL },
++
++  /*  4.5.0 (lot 4)  */
++  { "layers-vobjects-draw-mode-cycle", NULL,
++    "Mode de dessin suivant", NULL, { NULL },
++    "Dessin normal → Dessiner derrière → Dessiner à l'intérieur",
++    vector_objects_draw_mode_cycle_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-global-edit", NULL,
++    "Modification _globale…", NULL, { NULL },
++    "Sélectionner les objets identiques à l'objet sélectionné (même forme, taille, "
++    "aspect), dans le calque ou tout le document : une modification les change tous",
++    vector_objects_global_edit_cmd_callback,
++    NULL },
++
 +  { "layers-vobjects-select-inverse", NULL,
 +    "_Inverser la sélection d'objets", NULL, { NULL },
 +    "Sélectionner les autres objets du calque",
@@ -757,6 +801,34 @@ index 4b03def..91577e4 100644
 +    vector_objects_select_all_cmd_callback,
 +    NULL },
 +
++  /*  4.5.0 (Illustrator)  */
++  /*  4.5.0: « Décomposer l'aspect »  */
++  { "layers-vobjects-expand-appearance", NULL,
++    "Décomposer l'_aspect", NULL, { NULL },
++    "Les effets vivants des objets sélectionnés (tous les objets sans sélection) deviennent "
++    "leur tracé, modifiable nœud par nœud",
++    vector_objects_expand_appearance_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-send-to-layer", NULL,
++    "Envoyer vers le _calque...", NULL, { NULL },
++    "Déplacer les objets sélectionnés vers un autre calque vectoriel, à la même place",
++    vector_objects_send_to_layer_cmd_callback,
++    NULL },
++
++  { "layers-new-vector-layer", GIMP_ICON_LAYER_VECTOR_LAYER,
++    "Nouveau calque _vectoriel", NULL, { NULL },
++    "Un calque vectoriel vide au-dessus du calque sélectionné : les formes, tracés et "
++    "objets collés y vont",
++    vector_objects_new_empty_layer_cmd_callback,
++    NULL },
++
++  { "layers-vobjects-new-layer-from-selection", NULL,
++    "_Nouveau calque avec la sélection", NULL, { NULL },
++    "Déplacer les objets sélectionnés vers un nouveau calque vectoriel, à la même place",
++    vector_objects_new_layer_from_selection_cmd_callback,
++    NULL },
++
 +  { "layers-vobjects-delete", GIMP_ICON_EDIT_DELETE,
 +    "Supprimer les objets", NULL, { NULL },
 +    "Supprimer les objets sélectionnés (Suppr)",
@@ -777,11 +849,154 @@ index 4b03def..91577e4 100644
    { "layers-mask-edit", GIMP_ICON_EDIT,
      NC_("layers-action", "_Edit Layer Mask"), NULL, { NULL },
      NC_("layers-action", "Work on the layer mask"),
-@@ -409,6 +1056,142 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
+@@ -409,6 +1128,347 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
      NULL }
  };
  
 +/*  ChopGimp 3.27 lot V2: « Objet » menu (vector-objects-commands.c)  */
++
++/*  ChopGimp 4.4.0: Calque > Animation  */
++static const GimpEnumActionEntry layers_anim_actions[] =
++{
++  { "layers-anim-play", "media-playback-start-symbolic",
++    "Lecture / pause", NULL, { NULL },
++    "Lire l'animation ou la mettre en pause",
++    CHOPGIMP_ANIM_CMD_PLAY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-prev-frame", "go-previous-symbolic",
++    "Image précédente", NULL, { NULL },
++    "Aller à l'image précédente de l'animation",
++    CHOPGIMP_ANIM_CMD_PREV_FRAME, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-next-frame", "go-next-symbolic",
++    "Image suivante", NULL, { NULL },
++    "Aller à l'image suivante de l'animation",
++    CHOPGIMP_ANIM_CMD_NEXT_FRAME, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-prev-key", "go-first-symbolic",
++    "Image clé précédente", NULL, { NULL },
++    "Aller à l'image clé précédente",
++    CHOPGIMP_ANIM_CMD_PREV_KEY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-next-key", "go-last-symbolic",
++    "Image clé suivante", NULL, { NULL },
++    "Aller à l'image clé suivante",
++    CHOPGIMP_ANIM_CMD_NEXT_KEY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-first", "media-skip-backward-symbolic",
++    "Début de la lecture", NULL, { NULL },
++    "Aller à la première image de la lecture",
++    CHOPGIMP_ANIM_CMD_FIRST, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-last", "media-skip-forward-symbolic",
++    "Fin de la lecture", NULL, { NULL },
++    "Aller à la dernière image de la lecture",
++    CHOPGIMP_ANIM_CMD_LAST, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-new-layer", "video-x-generic-symbolic",
++    "Nouveau calque animé", NULL, { NULL },
++    "Nouveau calque animé, avec une première image vide",
++    CHOPGIMP_ANIM_CMD_NEW_LAYER, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-convert", NULL,
++    "Convertir en calque animé", NULL, { NULL },
++    "Le calque devient la première image d'un calque animé (un groupe : ses calques deviennent les images)",
++    CHOPGIMP_ANIM_CMD_CONVERT, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-new-key", "document-new-symbolic",
++    "Nouvelle image", NULL, { NULL },
++    "Nouvelle image vide à l'image courante (ou juste après si elle existe)",
++    CHOPGIMP_ANIM_CMD_NEW_KEY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-dup-key", "edit-copy-symbolic",
++    "Dupliquer l'image", NULL, { NULL },
++    "Copie de l'image affichée à l'image courante (ou juste après), pour la modifier",
++    CHOPGIMP_ANIM_CMD_DUP_KEY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-del-key", "edit-delete-symbolic",
++    "Supprimer l'image", NULL, { NULL },
++    "Supprimer l'image clé de l'image courante",
++    CHOPGIMP_ANIM_CMD_DEL_KEY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-insert", "list-add-symbolic",
++    "Insérer une image", NULL, { NULL },
++    "L'image affichée dure une image de plus (la suite est décalée)",
++    CHOPGIMP_ANIM_CMD_INSERT, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-remove", "list-remove-symbolic",
++    "Retirer une image", NULL, { NULL },
++    "L'image affichée dure une image de moins (la suite est avancée)",
++    CHOPGIMP_ANIM_CMD_REMOVE, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-onion", NULL,
++    "Pelure d'oignon", NULL, { NULL },
++    "Afficher ou masquer la pelure d'oignon (les images voisines en transparence)",
++    CHOPGIMP_ANIM_CMD_ONION, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-flip", "media-playlist-repeat-symbolic",
++    "Feuilleter", NULL, { NULL },
++    "Les images autour de l'image courante, en aller-retour (cliquer à nouveau pour arrêter)",
++    CHOPGIMP_ANIM_CMD_FLIP, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-sketch", NULL,
++    "Nouveau brouillon d'animation", NULL, { NULL },
++    "Calque animé de recherche : bleu, jamais exporté",
++    CHOPGIMP_ANIM_CMD_SKETCH, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-pose-copy", NULL,
++    "Copier la pose", NULL, { NULL },
++    "La position de toutes les parties du pantin à l'image courante",
++    CHOPGIMP_ANIM_CMD_POSE_COPY, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-pose-paste", NULL,
++    "Coller la pose", NULL, { NULL },
++    "La pose copiée, à l'image courante",
++    CHOPGIMP_ANIM_CMD_POSE_PASTE, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-pose-mirror", NULL,
++    "Coller la pose en miroir", NULL, { NULL },
++    "Gauche ⇄ droite, rotations inversées",
++    CHOPGIMP_ANIM_CMD_POSE_MIRROR, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-auto-rig", NULL,
++    "Pantin automatique", NULL, { NULL },
++    "Le groupe sélectionné devient un pantin : chaque partie s'accroche à celle qu'elle chevauche le plus, pivot à la jonction",
++    CHOPGIMP_ANIM_CMD_AUTO_RIG, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-switch", NULL,
++    "Calque de substitution", NULL, { NULL },
++    "Le groupe sélectionné devient une bibliothèque de dessins (bouches, mains…) choisis image par image",
++    CHOPGIMP_ANIM_CMD_SWITCH, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-camera", NULL,
++    "Ajouter la caméra", NULL, { NULL },
++    "Un cadre animé (travelling, zoom, rotation) qui définit ce qui est exporté",
++    CHOPGIMP_ANIM_CMD_CAMERA, FALSE,
++    GIMP_HELP_LAYER_DIALOG }
++};
++
 +static const GimpEnumActionEntry layers_vobjects_arrange_actions[] =
 +{
 +  { "layers-vobjects-raise-to-top", GIMP_ICON_GO_TOP,
@@ -884,6 +1099,68 @@ index 4b03def..91577e4 100644
 +    NULL }
 +};
 +
++/*  4.5.0 (lot 4) D3: draw modes (Illustrator)  */
++static const GimpRadioActionEntry layers_vobjects_draw_mode_actions[] =
++{
++  { "layers-vobjects-draw-normal", NULL,
++    "Dessin _normal", NULL, { NULL },
++    "Les nouveaux objets vont au-dessus (Maj+D : mode de dessin suivant)",
++    CHOPGIMP_DRAW_NORMAL,
++    NULL },
++
++  { "layers-vobjects-draw-behind", NULL,
++    "Dessiner _derrière", NULL, { NULL },
++    "Les nouveaux objets vont juste derrière l'objet sélectionné, sinon tout en bas "
++    "du calque",
++    CHOPGIMP_DRAW_BEHIND,
++    NULL },
++
++  { "layers-vobjects-draw-inside", NULL,
++    "Dessiner à l'_intérieur", NULL, { NULL },
++    "Les nouveaux objets vont à l'intérieur de l'objet sélectionné (il devient le "
++    "masque d'écrêtage d'un groupe)",
++    CHOPGIMP_DRAW_INSIDE,
++    NULL }
++};
++
++/*  4.5.0: the effects of the objects (path/chopgimp-vfx.h), on the
++ *  selected objects (all the objects of the layer without selection),
++ *  with their parameters dialog
++ */
++static const GimpStringActionEntry layers_vobjects_fx_actions[] =
++{
++  { "layers-vobjects-fx-zigzag", NULL, "_Zigzag…", NULL, { NULL },
++    "Effet vivant : zigzag le long du tracé des objets", "zigzag", NULL },
++  { "layers-vobjects-fx-roughen", NULL, "_Rugosité…", NULL, { NULL },
++    "Effet vivant : tracé irrégulier", "roughen", NULL },
++  { "layers-vobjects-fx-wave", NULL, "_Ondulation…", NULL, { NULL },
++    "Effet vivant : vagues le long du tracé", "wave", NULL },
++  { "layers-vobjects-fx-pucker", NULL, "_Contracter / Dilater…", NULL, { NULL },
++    "Effet vivant : contracter (−) ou dilater (+) la forme", "pucker", NULL },
++  { "layers-vobjects-fx-twist", NULL, "_Torsion…", NULL, { NULL },
++    "Effet vivant : torsion autour du centre", "twist", NULL },
++  { "layers-vobjects-fx-bend", NULL, "Co_urbure…", NULL, { NULL },
++    "Effet vivant : courber la forme en arc", "bend", NULL },
++  { "layers-vobjects-fx-taper", NULL, "_Effilé…", NULL, { NULL },
++    "Effet vivant : trait effilé aux extrémités", "taper", NULL },
++  { "layers-vobjects-fx-powerstroke", NULL, "_Largeur variable…", NULL, { NULL },
++    "Effet vivant : épaisseur variable le long du tracé", "powerstroke", NULL },
++  { "layers-vobjects-fx-offset", NULL, "_Décalage du contour…", NULL, { NULL },
++    "Effet vivant : tracé décalé vers l'extérieur (+) ou l'intérieur (−)", "offset", NULL },
++  { "layers-vobjects-fx-round", NULL, "Coins a_rrondis…", NULL, { NULL },
++    "Effet vivant : arrondir les angles", "round", NULL },
++  { "layers-vobjects-fx-shadow", NULL, "_Ombre portée…", NULL, { NULL },
++    "Effet de l'objet : ombre portée (couleur, opacité, décalage, flou)", "shadow", NULL },
++  { "layers-vobjects-fx-outer-glow", NULL, "Lueur e_xterne…", NULL, { NULL },
++    "Effet de l'objet : lueur autour de l'objet", "outer-glow", NULL },
++  { "layers-vobjects-fx-inner-glow", NULL, "Lueur _interne…", NULL, { NULL },
++    "Effet de l'objet : lueur à l'intérieur des bords", "inner-glow", NULL },
++  { "layers-vobjects-fx-blur", NULL, "_Flou gaussien…", NULL, { NULL },
++    "Effet de l'objet : flou", "blur", NULL },
++  { "layers-vobjects-fx-bevel", NULL, "_Biseau…", NULL, { NULL },
++    "Effet de l'objet : relief biseauté (reflets et ombres)", "bevel", NULL }
++};
++
 +static const GimpEnumActionEntry layers_vobjects_pathfinder_actions[] =
 +{
 +  { "layers-vobjects-pathfinder-union", "chopgimp-pf-union",
@@ -920,7 +1197,7 @@ index 4b03def..91577e4 100644
  static const GimpEnumActionEntry layers_color_tag_actions[] =
  {
    { "layers-color-tag-none", GIMP_ICON_EDIT_CLEAR,
-@@ -466,6 +1249,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
+@@ -466,6 +1526,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
      GIMP_HELP_LAYER_COLOR_TAG }
  };
  
@@ -1021,10 +1298,15 @@ index 4b03def..91577e4 100644
  static const GimpEnumActionEntry layers_mask_apply_actions[] =
  {
    { "layers-mask-apply", NULL,
-@@ -710,11 +1587,47 @@ layers_actions_setup (GimpActionGroup *group)
+@@ -710,11 +1864,63 @@ layers_actions_setup (GimpActionGroup *group)
                                         NULL, 0,
                                         layers_composite_mode_cmd_callback);
  
++  gimp_action_group_add_enum_actions (group, "layers-action",
++                                      layers_anim_actions,
++                                      G_N_ELEMENTS (layers_anim_actions),
++                                      animation_cmd_callback);
++
 +  gimp_action_group_add_enum_actions (group, "layers-action",
 +                                      layers_vobjects_arrange_actions,
 +                                      G_N_ELEMENTS (layers_vobjects_arrange_actions),
@@ -1040,6 +1322,17 @@ index 4b03def..91577e4 100644
 +                                       G_N_ELEMENTS (layers_vobjects_align_to_actions),
 +                                       NULL, CHOPGIMP_ALIGN_TO_SELECTION,
 +                                       vector_objects_align_to_cmd_callback);
++
++  gimp_action_group_add_radio_actions (group, "layers-action",
++                                       layers_vobjects_draw_mode_actions,
++                                       G_N_ELEMENTS (layers_vobjects_draw_mode_actions),
++                                       NULL, CHOPGIMP_DRAW_NORMAL,
++                                       vector_objects_draw_mode_cmd_callback);
++
++  gimp_action_group_add_string_actions (group, "layers-action",
++                                        layers_vobjects_fx_actions,
++                                        G_N_ELEMENTS (layers_vobjects_fx_actions),
++                                        vector_objects_fx_add_cmd_callback);
 +
 +  gimp_action_group_add_enum_actions (group, "layers-action",
 +                                      layers_vobjects_pathfinder_actions,
@@ -1069,7 +1362,7 @@ index 4b03def..91577e4 100644
    gimp_action_group_add_enum_actions (group, "layers-action",
                                        layers_mask_apply_actions,
                                        G_N_ELEMENTS (layers_mask_apply_actions),
-@@ -1037,7 +1950,228 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1037,9 +2243,277 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-new-last-values",  image);
    SET_SENSITIVE ("layers-new-from-visible", image);
    SET_SENSITIVE ("layers-new-group",        image && !indexed && !fs);
@@ -1162,9 +1455,12 @@ index 4b03def..91577e4 100644
 +    {
 +      GimpVectorLayer *vlayer = (image && !fs && !ac)
 +                                ? chopgimp_vobjects_get_active_layer (image) : NULL;
-+      gint             n_obj  = chopgimp_vobjects_n_selected (vlayer);
++      /*  4.5.0 (lot 3): the objects of all the layers of the selection  */
++      gint             n_obj  = vlayer ? chopgimp_vobjects_n_selected_all (image) : 0;
++      GList           *multi  = vlayer ? chopgimp_vobjects_get_multi (image) : NULL;
 +
-+      SET_SENSITIVE ("layers-vobjects-group",           vlayer && chopgimp_vobjects_can_group (vlayer));
++      SET_SENSITIVE ("layers-vobjects-group",           vlayer && (multi || chopgimp_vobjects_can_group (vlayer)));
++      g_list_free (multi);
 +      SET_SENSITIVE ("layers-vobjects-ungroup",         vlayer && chopgimp_vobjects_can_ungroup (vlayer));
 +      SET_SENSITIVE ("layers-vobjects-raise-to-top",    n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-raise",           n_obj > 0);
@@ -1193,6 +1489,10 @@ index 4b03def..91577e4 100644
 +      SET_SENSITIVE ("layers-vobjects-select-same-fill", vlayer && n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-select-same-stroke", vlayer && n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-select-same-color", vlayer && n_obj > 0);
++      SET_SENSITIVE ("layers-vobjects-select-same-width", vlayer && n_obj > 0);
++      SET_SENSITIVE ("layers-vobjects-select-same-opacity", vlayer && n_obj > 0);
++      SET_SENSITIVE ("layers-vobjects-select-same-mode", vlayer && n_obj > 0);
++      SET_SENSITIVE ("layers-vobjects-select-same-appearance", vlayer && n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-select-inverse", vlayer && n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-select-smaller", vlayer != NULL);
 +      SET_SENSITIVE ("layers-vobjects-delete-smaller", vlayer != NULL);
@@ -1213,6 +1513,14 @@ index 4b03def..91577e4 100644
 +      SET_SENSITIVE ("layers-vobjects-distort-to-mesh", vlayer && chopgimp_vdistort_any_warp (vlayer));
 +      SET_SENSITIVE ("layers-vobjects-distort-release", vlayer && chopgimp_vdistort_any (vlayer));
 +      SET_SENSITIVE ("layers-vobjects-delete",          n_obj > 0);
++      SET_SENSITIVE ("layers-vobjects-send-to-layer",   n_obj > 0);
++      /*  4.5.0  */
++      for (guint k = 0; k < G_N_ELEMENTS (layers_vobjects_fx_actions); k++)
++        SET_SENSITIVE (layers_vobjects_fx_actions[k].name, vlayer != NULL);
++      SET_SENSITIVE ("layers-vobjects-expand-appearance",
++                     vlayer && chopgimp_vfx_can_expand (vlayer));
++      SET_SENSITIVE ("layers-vobjects-new-layer-from-selection", n_obj > 0);
++      SET_SENSITIVE ("layers-new-vector-layer", image != NULL);
 +      SET_SENSITIVE ("layers-vobjects-transform-again", chopgimp_vtransform_can_repeat (vlayer));
 +      SET_SENSITIVE ("layers-vobjects-transform-each",  n_obj > 0);
 +      SET_SENSITIVE ("layers-vobjects-flip-h",          n_obj > 0);
@@ -1222,6 +1530,14 @@ index 4b03def..91577e4 100644
 +      SET_SENSITIVE ("layers-vobjects-align-to-selection", vlayer != NULL);
 +      SET_SENSITIVE ("layers-vobjects-align-to-key",       vlayer != NULL);
 +      SET_SENSITIVE ("layers-vobjects-align-to-artboard",  vlayer != NULL);
++      /*  4.5.0 (lot 4) D3, D4  */
++      switch (chopgimp_vobjects_get_draw_mode ())
++        {
++        case CHOPGIMP_DRAW_BEHIND: SET_ACTIVE ("layers-vobjects-draw-behind", TRUE); break;
++        case CHOPGIMP_DRAW_INSIDE: SET_ACTIVE ("layers-vobjects-draw-inside", TRUE); break;
++        default:                   SET_ACTIVE ("layers-vobjects-draw-normal", TRUE); break;
++        }
++      SET_SENSITIVE ("layers-vobjects-global-edit", vlayer && n_obj > 0);
 +      switch (chopgimp_vtransform_get_align_to ())
 +        {
 +        case CHOPGIMP_ALIGN_TO_KEY:      SET_ACTIVE ("layers-vobjects-align-to-key", TRUE);       break;
@@ -1297,8 +1613,34 @@ index 4b03def..91577e4 100644
 +  }
    SET_SENSITIVE ("layers-delete",           n_selected_layers > 0 && !ac);
  
++  /*  ChopGimp 4.4.0: animation  */
++  {
++    static const gchar *anim[] = { "play", "prev-frame", "next-frame", "prev-key", "next-key",
++                                   "first", "last", "new-layer", "onion", "flip", "sketch",
++                                   "pose-copy", "pose-paste", "pose-mirror", "auto-rig",
++                                   "switch", "camera" };
++    static const gchar *edit[] = { "new-key", "dup-key", "del-key", "insert", "remove" };
++    gboolean in_anim = n_selected_layers == 1 && layer && chopgimp_anim_group_of (layer);
++
++    for (guint i = 0; i < G_N_ELEMENTS (anim); i++)
++      {
++        gchar *name = g_strconcat ("layers-anim-", anim[i], NULL);
++        SET_SENSITIVE (name, image != NULL);
++        g_free (name);
++      }
++    for (guint i = 0; i < G_N_ELEMENTS (edit); i++)
++      {
++        gchar *name = g_strconcat ("layers-anim-", edit[i], NULL);
++        SET_SENSITIVE (name, image != NULL && (in_anim || i < 2) && !ac);
++        g_free (name);
++      }
++    SET_SENSITIVE ("layers-anim-convert", n_selected_layers == 1 && layer && ! in_anim && !ac);
++  }
++
    SET_SENSITIVE ("layers-mode-first",       n_selected_layers > 0 && !ac && first_mode);
-@@ -1126,6 +2260,19 @@ layers_actions_update (GimpActionGroup *group,
+   SET_SENSITIVE ("layers-mode-last",        n_selected_layers > 0 && !ac && last_mode);
+   SET_SENSITIVE ("layers-mode-previous",    n_selected_layers > 0 && !ac && prev_mode);
+@@ -1126,6 +2600,19 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-alpha-selection-intersect", n_selected_layers > 0 && !fs && !ac);
  
  #undef SET_VISIBLE
@@ -2958,10 +3300,10 @@ index 518efbb..2c2a168 100644
    'file-open-dialog.c',
    'file-open-location-dialog.c',
 diff --git a/app/display/gimpcanvasitem.c b/app/display/gimpcanvasitem.c
-index d17bebb..8ac3eca 100644
+index d17bebb..7dd9b2f 100644
 --- a/app/display/gimpcanvasitem.c
 +++ b/app/display/gimpcanvasitem.c
-@@ -302,6 +302,20 @@ gimp_canvas_item_real_stroke (GimpCanvasItem *item,
+@@ -302,6 +302,33 @@ gimp_canvas_item_real_stroke (GimpCanvasItem *item,
  
    gimp_canvas_set_tool_fg_style (gimp_canvas_item_get_canvas (item), cr,
                                   item->private->highlight);
@@ -2979,27 +3321,175 @@ index d17bebb..8ac3eca 100644
 +      }
 +  }
 +
++  /*  ChopGimp 4.5.0: the selection of a vector layer in the layer's color
++   *  (Illustrator), « chopgimp-layer-rgb »: r, g, b, line width
++   */
++  {
++    const gdouble *lrgb = g_object_get_data (G_OBJECT (item), "chopgimp-layer-rgb");
++
++    if (lrgb)
++      {
++        cairo_set_source_rgba (cr, lrgb[0], lrgb[1], lrgb[2], 1.0);
++        cairo_set_line_width (cr, lrgb[3]);
++      }
++  }
++
    cairo_stroke (cr);
  }
  
+@@ -315,6 +342,15 @@ gimp_canvas_item_real_fill (GimpCanvasItem *item,
+ 
+   gimp_canvas_set_tool_fg_style (gimp_canvas_item_get_canvas (item), cr,
+                                  item->private->highlight);
++
++  /*  ChopGimp 4.5.0: see gimp_canvas_item_real_stroke()  */
++  {
++    const gdouble *lrgb = g_object_get_data (G_OBJECT (item), "chopgimp-layer-rgb");
++
++    if (lrgb)
++      cairo_set_source_rgba (cr, lrgb[0], lrgb[1], lrgb[2], 1.0);
++  }
++
+   cairo_fill (cr);
+ }
+ 
 diff --git a/app/display/gimpdisplayshell-dnd.c b/app/display/gimpdisplayshell-dnd.c
-index 88388f3..edc10ed 100644
+index 88388f3..570be2a 100644
 --- a/app/display/gimpdisplayshell-dnd.c
 +++ b/app/display/gimpdisplayshell-dnd.c
-@@ -59,6 +59,12 @@
+@@ -58,6 +58,13 @@
+ #include "tools/gimptools-utils.h"
  
  #include "widgets/gimpdnd.h"
- 
++#include "widgets/chopgimp-objects-strip.h"
++
 +#include "path/chopgimp-vobject.h"
 +#include "path/chopgimp-vobject-ops.h"
 +#include "path/chopgimp-vcolors.h"
 +#include "path/chopgimp-vrecolor.h"
 +#include "path/chopgimp-vsymbols.h"
-+
+ 
  #include "gimpdisplay.h"
  #include "gimpdisplayshell.h"
- #include "gimpdisplayshell-dnd.h"
-@@ -495,11 +501,74 @@ gimp_display_shell_drop_pattern (GtkWidget    *widget,
+@@ -119,6 +126,16 @@ static void   gimp_display_shell_drop_pixbuf    (GtkWidget       *widget,
+                                                  gpointer         data);
+ 
+ 
++static void   chopgimp_display_shell_drop_vobjects (GtkWidget        *widget,
++                                                    GdkDragContext   *context,
++                                                    gint              x,
++                                                    gint              y,
++                                                    GtkSelectionData *data,
++                                                    guint             info,
++                                                    guint             time,
++                                                    GimpDisplayShell *shell);
++
++
+ /*  public functions  */
+ 
+ void
+@@ -159,6 +176,21 @@ gimp_display_shell_dnd_init (GimpDisplayShell *shell)
+   gimp_dnd_pixbuf_dest_add    (shell->canvas,
+                                gimp_display_shell_drop_pixbuf,
+                                shell);
++
++  /*  ChopGimp 4.5.0 (lot 4) G1: objects dragged from the objects strip
++   *  or the layers list of another document: into the active vector
++   *  layer (else a new one), centered on the pointer. After GIMP's
++   *  handler, which ignores this target.
++   */
++  if (chopgimp_vobjects_enabled ())
++    {
++      gtk_target_list_add (gtk_drag_dest_get_target_list (shell->canvas),
++                           gdk_atom_intern_static_string (CHOPGIMP_VOBJECT_XML_TARGET),
++                           GTK_TARGET_SAME_APP, CHOPGIMP_VOBJECT_XML_INFO);
++      g_signal_connect (shell->canvas, "drag-data-received",
++                        G_CALLBACK (chopgimp_display_shell_drop_vobjects),
++                        shell);
++    }
+ }
+ 
+ 
+@@ -307,6 +339,47 @@ gimp_display_shell_drop_path (GtkWidget    *widget,
+     }
+ }
+ 
++static void
++chopgimp_display_shell_drop_vobjects (GtkWidget        *widget,
++                                      GdkDragContext   *context,
++                                      gint              x,
++                                      gint              y,
++                                      GtkSelectionData *data,
++                                      guint             info,
++                                      guint             time,
++                                      GimpDisplayShell *shell)
++{
++  GimpImage *image = gimp_display_get_image (shell->display);
++  gboolean   done  = FALSE;
++
++  if (info != CHOPGIMP_VOBJECT_XML_INFO)
++    return;
++
++  /*  from the same document: nothing (a row dropped on its own canvas
++   *  would duplicate the objects)
++   */
++  if (image && ! shell->display->gimp->busy &&
++      gtk_selection_data_get_length (data) > 0 &&
++      ! (chopgimp_vobjects_drag_get_layer () &&
++         gimp_item_get_image (GIMP_ITEM (chopgimp_vobjects_drag_get_layer ())) == image))
++    {
++      gchar   *xml = g_strndup ((const gchar *) gtk_selection_data_get_data (data),
++                                gtk_selection_data_get_length (data));
++      gdouble  at[2];
++
++      gimp_display_shell_untransform_xy_f (shell, x, y, &at[0], &at[1]);
++
++      done = chopgimp_vobjects_drop_xml (image, NULL, xml, at,
++                                         gimp_get_user_context (shell->display->gimp)) != NULL;
++      g_free (xml);
++
++      if (done)
++        gimp_display_shell_dnd_flush (shell, image);
++    }
++
++  gtk_drag_finish (context, done, FALSE, time);
++}
++
+ static void
+ gimp_display_shell_drop_svg (GtkWidget     *widget,
+                              gint           x,
+@@ -327,6 +400,30 @@ gimp_display_shell_drop_svg (GtkWidget     *widget,
+   if (! image)
+     return;
+ 
++  /*  ChopGimp 4.5.0 (lot 4) G1: an SVG dragged from Inkscape or
++   *  Illustrator becomes objects of the active vector layer (else a new
++   *  one), centered on the pointer, as Ctrl+V
++   */
++  if (chopgimp_vobjects_enabled () && ! g_getenv ("CHOPGIMP_NO_SVG_DROP_OBJECTS"))
++    {
++      gchar   *svg = g_strndup ((const gchar *) svg_data, svg_data_len);
++      gdouble  at[2];
++      gboolean done;
++
++      gimp_display_shell_untransform_xy_f (shell, x, y, &at[0], &at[1]);
++
++      done = chopgimp_vobjects_paste_svg (image,
++                                          gimp_get_user_context (shell->display->gimp),
++                                          svg, at, NULL);
++      g_free (svg);
++
++      if (done)
++        {
++          gimp_display_shell_dnd_flush (shell, image);
++          return;
++        }
++    }
++
+   if (! gimp_path_import_buffer (image,
+                                  (const gchar *) svg_data, svg_data_len,
+                                  TRUE, FALSE,
+@@ -495,11 +592,74 @@ gimp_display_shell_drop_pattern (GtkWidget    *widget,
                                   gpointer      data)
  {
    GimpDisplayShell *shell   = GIMP_DISPLAY_SHELL (data);
@@ -10525,10 +11015,10 @@ index 0000000..680f7bf
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vtransform.c b/app/path/chopgimp-vtransform.c
 new file mode 100644
-index 0000000..a391c0e
+index 0000000..0496fe0
 --- /dev/null
 +++ b/app/path/chopgimp-vtransform.c
-@@ -0,0 +1,1159 @@
+@@ -0,0 +1,1209 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -11289,6 +11779,15 @@ index 0000000..a391c0e
 +                           const gdouble   *xy,
 +                           gint             n)
 +{
++  return chopgimp_vtransform_knife_gap (layer, xy, n, 0.0);
++}
++
++gboolean
++chopgimp_vtransform_knife_gap (GimpVectorLayer *layer,
++                               const gdouble   *xy,
++                               gint             n,
++                               gdouble          gap)
++{
 +  GimpImage  *image;
 +  GimpPath   *knife;
 +  GimpStroke *stroke;
@@ -11398,6 +11897,35 @@ index 0000000..a391c0e
 +          g_free (faces);
 +          g_free (edges);
 +          g_free (edge_src);
++        }
++
++      /*  4.4.0: a gutter: each face of a shape loses the band of width
++       *  @gap around the cutter (its outer edges stay)
++       */
++      if (keep->len > 1 && ! open && gap > 0.0)
++        {
++          GimpPath *band = chopgimp_geom_outline (knife, gap, CHOPGIMP_JOIN_MITER,
++                                                  CHOPGIMP_CAP_SQUARE);
++
++          if (band)
++            {
++              g_object_ref_sink (band);
++
++              for (guint i = 0; i < keep->len; i++)
++                {
++                  GimpPath *two[2] = { keep->pdata[i], band };
++                  GimpPath *piece  = chopgimp_geom_boolean (two, 2, CHOPGIMP_BOOL_DIFFERENCE);
++
++                  if (piece)
++                    {
++                      g_object_ref_sink (piece);
++                      g_object_unref (keep->pdata[i]);
++                      keep->pdata[i] = piece;
++                    }
++                }
++
++              g_object_unref (band);
++            }
 +        }
 +
 +      if (keep->len > 1)
@@ -11673,6 +12201,18 @@ index 0000000..a391c0e
 +      *done = chopgimp_vtransform_knife (layer, xy, np);
 +      g_free (xy);
 +    }
++  /*  4.4.0: « knife-gap:gap:x1:y1:x2:y2… »  */
++  else if (! strcmp (v[0], "knife-gap") && n >= 6)
++    {
++      gint     np = (n - 2) / 2;
++      gdouble *xy = g_new (gdouble, 2 * np);
++
++      for (gint i = 0; i < 2 * np; i++)
++        xy[i] = D (i + 2);
++
++      *done = chopgimp_vtransform_knife_gap (layer, xy, np, D (1));
++      g_free (xy);
++    }
 +  else if (! strcmp (v[0], "join-at") && n >= 3)
 +    {
 +      *done = chopgimp_vtransform_join (layer, D (1), D (2), n > 3 ? D (3) : 10.0);
@@ -11690,10 +12230,10 @@ index 0000000..a391c0e
 +}
 diff --git a/app/path/chopgimp-vtransform.h b/app/path/chopgimp-vtransform.h
 new file mode 100644
-index 0000000..6136a4b
+index 0000000..0e2cba3
 --- /dev/null
 +++ b/app/path/chopgimp-vtransform.h
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,193 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vtransform.h — ChopGimp 3.29.0: precise transformations and
 + * path editing of the objects of vector layers, like Illustrator:
@@ -11860,6 +12400,11 @@ index 0000000..6136a4b
 +gboolean          chopgimp_vtransform_knife         (GimpVectorLayer *layer,
 +                                                     const gdouble   *xy,
 +                                                     gint             n);
++/*  4.4.0: @gap > 0: the pieces of a shape are apart by @gap along the cut  */
++gboolean          chopgimp_vtransform_knife_gap     (GimpVectorLayer *layer,
++                                                     const gdouble   *xy,
++                                                     gint             n,
++                                                     gdouble          gap);
 +/*  joins the two nearest open ends within @radius of (x, y)  */
 +gboolean          chopgimp_vtransform_join          (GimpVectorLayer *layer,
 +                                                     gdouble          x,
@@ -15026,10 +15571,10 @@ index 0000000..d56fae0
 +                                                GeglColor *color);
 diff --git a/app/tools/chopgimp-vpentools.c b/app/tools/chopgimp-vpentools.c
 new file mode 100644
-index 0000000..358b2ef
+index 0000000..75341c5
 --- /dev/null
 +++ b/app/tools/chopgimp-vpentools.c
-@@ -0,0 +1,1234 @@
+@@ -0,0 +1,1250 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -15126,7 +15671,8 @@ index 0000000..358b2ef
 +  PROP_FIDELITY,
 +  PROP_KEEP_SELECTED,
 +  PROP_SMOOTH_STRENGTH,
-+  PROP_BRUSH_RADIUS
++  PROP_BRUSH_RADIUS,
++  PROP_KNIFE_GAP
 +};
 +
 +typedef struct
@@ -15137,6 +15683,7 @@ index 0000000..358b2ef
 +  gboolean        keep_selected;
 +  gdouble         smooth_strength;   /* 0..100                           */
 +  gdouble         brush_radius;      /* screen px                        */
++  gdouble         knife_gap;         /* 4.4.0: Cutter gutter, image px   */
 +} GimpVPenOptions;
 +
 +typedef GimpToolOptionsClass GimpVPenOptionsClass;
@@ -15162,6 +15709,7 @@ index 0000000..358b2ef
 +    case PROP_KEEP_SELECTED:   o->keep_selected   = g_value_get_boolean (value); break;
 +    case PROP_SMOOTH_STRENGTH: o->smooth_strength = g_value_get_double  (value); break;
 +    case PROP_BRUSH_RADIUS:    o->brush_radius    = g_value_get_double  (value); break;
++    case PROP_KNIFE_GAP:       o->knife_gap       = g_value_get_double  (value); break;
 +    default:
 +      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
 +      break;
@@ -15182,6 +15730,7 @@ index 0000000..358b2ef
 +    case PROP_KEEP_SELECTED:   g_value_set_boolean (value, o->keep_selected);   break;
 +    case PROP_SMOOTH_STRENGTH: g_value_set_double  (value, o->smooth_strength); break;
 +    case PROP_BRUSH_RADIUS:    g_value_set_double  (value, o->brush_radius);    break;
++    case PROP_KNIFE_GAP:       g_value_set_double  (value, o->knife_gap);       break;
 +    default:
 +      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
 +      break;
@@ -15216,6 +15765,14 @@ index 0000000..358b2ef
 +                           "brush-radius", "Rayon",
 +                           "Rayon du lissage (pixels à l'écran)",
 +                           4.0, 200.0, 20.0,
++                           GIMP_PARAM_STATIC_STRINGS);
++  /*  4.4.0: cases de BD : la découpe laisse un espace (gouttière)  */
++  GIMP_CONFIG_PROP_DOUBLE (object_class, PROP_KNIFE_GAP,
++                           "knife-gap", "Gouttière",
++                           "Espace laissé entre les morceaux, le long du trait de coupe "
++                           "(pixels de l'image ; 0 : découpe simple). Pour découper les "
++                           "cases d'une planche de BD",
++                           0.0, 2000.0, 0.0,
 +                           GIMP_PARAM_STATIC_STRINGS);
 +}
 +
@@ -15857,7 +16414,8 @@ index 0000000..358b2ef
 +              xy[2 * i + 1] = v->y;
 +            }
 +
-+          if (chopgimp_vtransform_knife (vt->layer, xy, vt->pts->len))
++          if (chopgimp_vtransform_knife_gap (vt->layer, xy, vt->pts->len,
++                                             VPEN_OPTIONS (vt)->knife_gap))
 +            gimp_image_flush (image);
 +
 +          g_free (xy);
@@ -15988,6 +16546,9 @@ index 0000000..358b2ef
 +
 +  if (! dt->display)
 +    return;
++
++  /*  4.5.0 (lot 4) D3  */
++  chopgimp_draw_mode_target_draw (dt);
 +
 +  switch (kind)
 +    {
@@ -17242,7 +17803,7 @@ index 0000000..6336f74
 +void   gimp_width_tool_register (GimpToolRegisterCallback  callback,
 +                                gpointer                  data);
 diff --git a/app/tools/gimp-tools.c b/app/tools/gimp-tools.c
-index 7179c09..4e95513 100644
+index 7179c09..19478f6 100644
 --- a/app/tools/gimp-tools.c
 +++ b/app/tools/gimp-tools.c
 @@ -17,6 +17,8 @@
@@ -17262,7 +17823,7 @@ index 7179c09..4e95513 100644
  
  #include "core/gimp.h"
  #include "core/gimp-contexts.h"
-@@ -70,6 +73,19 @@
+@@ -70,6 +73,20 @@
  #include "gimpoperationtool.h"
  #include "gimppathtool.h"
  #include "gimpmagnifytool.h"
@@ -17278,11 +17839,12 @@ index 7179c09..4e95513 100644
 +#include "chopgimp-materialtools.h"
 +#include "chopgimp-blobtool.h"
 +#include "chopgimp-artboardtool.h"
++#include "chopgimp-animtool.h"
 +#include "chopgimp-pgridtools.h"
  #include "gimpmeasuretool.h"
  #include "gimpmovetool.h"
  #include "gimpmybrushtool.h"
-@@ -140,17 +156,40 @@ gimp_tools_init (Gimp *gimp)
+@@ -140,17 +157,40 @@ gimp_tools_init (Gimp *gimp)
      gimp_fuzzy_select_tool_register,
      gimp_by_color_select_tool_register,
      gimp_iscissors_tool_register,
@@ -17323,15 +17885,16 @@ index 7179c09..4e95513 100644
      gimp_measure_tool_register,
  
      /*  transform tools  */
-@@ -158,6 +197,7 @@ gimp_tools_init (Gimp *gimp)
+@@ -158,6 +198,8 @@ gimp_tools_init (Gimp *gimp)
      gimp_move_tool_register,
      gimp_align_tool_register,
      gimp_crop_tool_register,
 +    gimp_artboard_tool_register,      /* ChopGimp 3.31.0 (Plan de travail, Maj+O) */
++    gimp_anim_tool_register,          /* ChopGimp 4.4.0 (Animation) */
      gimp_unified_transform_tool_register,
      gimp_rotate_tool_register,
      gimp_scale_tool_register,
-@@ -218,6 +258,7 @@ gimp_tools_init (Gimp *gimp)
+@@ -218,6 +260,7 @@ gimp_tools_init (Gimp *gimp)
    gimp_tool_options_manager_init (gimp);
  
    tool_manager_init (gimp);
@@ -17339,17 +17902,17 @@ index 7179c09..4e95513 100644
  
    toolbox_groups_binding = g_object_bind_property (
      gimp->config,            "toolbox-groups",
-@@ -578,6 +619,9 @@ gimp_tools_deserialize (Gimp          *gimp,
+@@ -578,6 +621,9 @@ gimp_tools_deserialize (Gimp          *gimp,
    return result;
  }
  
 +/*  ChopGimp: version of the factory toolbox layout (config/toolrc)  */
-+#define CHOPGIMP_TOOLBOX_LAYOUT 2
++#define CHOPGIMP_TOOLBOX_LAYOUT 3   /*  4.4.0: outil Animation  */
 +
  void
  gimp_tools_reset (Gimp          *gimp,
                    GimpContainer *container,
-@@ -589,6 +633,26 @@ gimp_tools_reset (Gimp          *gimp,
+@@ -589,6 +635,26 @@ gimp_tools_reset (Gimp          *gimp,
    g_return_if_fail (GIMP_IS_GIMP (gimp));
    g_return_if_fail (GIMP_IS_CONTAINER (container));
  
@@ -17376,7 +17939,7 @@ index 7179c09..4e95513 100644
    if (user_toolrc)
      files = g_list_prepend (files, gimp_directory_file       ("toolrc", NULL));
    files = g_list_prepend (files, gimp_sysconf_directory_file ("toolrc", NULL));
-@@ -618,7 +682,11 @@ gimp_tools_reset (Gimp          *gimp,
+@@ -618,7 +684,11 @@ gimp_tools_reset (Gimp          *gimp,
          }
        else
          {
@@ -17389,7 +17952,7 @@ index 7179c09..4e95513 100644
              {
                gimp_message_literal (gimp, NULL,
                                      GIMP_MESSAGE_WARNING, error->message);
-@@ -752,9 +820,11 @@ gimp_tools_register (GType                   tool_type,
+@@ -752,9 +822,11 @@ gimp_tools_register (GType                   tool_type,
      tool_info->hidden = TRUE;
  
    /* hack to not require experimental tools to be present in toolrc */
@@ -17910,7 +18473,7 @@ index ad07227a7..34c22e4 100644
      {
        g_clear_object (&gradient_tool->graph);
 diff --git a/app/tools/meson.build b/app/tools/meson.build
-index 91e976c..0d2831a 100644
+index 91e976c..89e24a9 100644
 --- a/app/tools/meson.build
 +++ b/app/tools/meson.build
 @@ -47,6 +47,7 @@ libapptools_sources = [
@@ -17921,7 +18484,7 @@ index 91e976c..0d2831a 100644
    'gimpfiltertool-settings.c',
    'gimpfiltertool-widgets.c',
    'gimpfiltertool.c',
-@@ -78,6 +79,21 @@ libapptools_sources = [
+@@ -78,6 +79,22 @@ libapptools_sources = [
    'gimpmeasuretool.c',
    'gimpmoveoptions.c',
    'gimpmovetool.c',
@@ -17935,6 +18498,7 @@ index 91e976c..0d2831a 100644
 +  'chopgimp-vpentools.c',
 +  'chopgimp-blobtool.c',
 +  'chopgimp-artboardtool.c',
++  'chopgimp-animtool.c',
 +  'chopgimp-pgridtools.c',
 +  'chopgimp-livepainttool.c',
 +  'chopgimp-materialtools.c',

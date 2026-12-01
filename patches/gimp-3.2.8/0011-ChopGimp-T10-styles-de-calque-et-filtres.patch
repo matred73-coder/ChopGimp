@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 11/23] ChopGimp T10: styles de calque et filtres
+Subject: [PATCH 11/24] ChopGimp T10: styles de calque et filtres
 
 Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
 ---
@@ -18,12 +18,12 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  app/display/gimptooldialog.c                 |   69 +-
  app/display/gimptoolgui.c                    |   95 +-
  app/display/gimptoolgui.h                    |    1 +
- app/operations/gimp-operations.c             |   10 +
+ app/operations/gimp-operations.c             |   12 +
  app/operations/gimpoperationbehindknockout.c |  157 ++
  app/operations/gimpoperationbehindknockout.h |   49 +
  app/operations/gimpoperationcontour.c        | 2598 ++++++++++++++++++
  app/operations/gimpoperationcontour.h        |  208 ++
- app/operations/meson.build                   |    4 +
+ app/operations/meson.build                   |    5 +
  app/tools/gimpfilteroptions.c                |   35 +-
  app/tools/gimpfilteroptions.h                |    1 +
  app/tools/gimpfiltertool.c                   |  330 ++-
@@ -33,7 +33,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  libgimpbase/gimpbaseenums.c                  |   78 +
  libgimpbase/gimpbaseenums.h                  |   60 +
  pdb/enums.pl                                 |   32 +
- 28 files changed, 5621 insertions(+), 80 deletions(-)
+ 28 files changed, 5624 insertions(+), 80 deletions(-)
  create mode 100644 app/core/chopgimp-behind-effects.c
  create mode 100644 app/core/chopgimp-behind-effects.h
  create mode 100644 app/core/chopgimp-style-clipboard.c
@@ -2577,7 +2577,7 @@ index f528771..68545f8 100644
  gboolean      gimp_tool_gui_get_visible            (GimpToolGui      *gui);
  void          gimp_tool_gui_show                   (GimpToolGui      *gui);
 diff --git a/app/operations/gimp-operations.c b/app/operations/gimp-operations.c
-index 6a8c2a9..4af1a02 100644
+index 6a8c2a9..66e069b 100644
 --- a/app/operations/gimp-operations.c
 +++ b/app/operations/gimp-operations.c
 @@ -35,6 +35,10 @@
@@ -2591,7 +2591,15 @@ index 6a8c2a9..4af1a02 100644
  #include "gimpoperationequalize.h"
  #include "gimpoperationfillsource.h"
  #include "gimpoperationflood.h"
-@@ -126,11 +130,17 @@ gimp_operations_init (Gimp *gimp)
+@@ -43,6 +47,7 @@
+ #include "gimpoperationhistogramsink.h"
+ #include "gimpoperationmaskcomponents.h"
+ #include "gimpoperationoffset.h"
++#include "chopgimp-operationbones.h"
+ #include "gimpoperationprofiletransform.h"
+ #include "gimpoperationscalarmultiply.h"
+ #include "gimpoperationsemiflatten.h"
+@@ -126,11 +131,17 @@ gimp_operations_init (Gimp *gimp)
  
    gimp_layer_modes_init ();
  
@@ -2609,6 +2617,14 @@ index 6a8c2a9..4af1a02 100644
    g_type_class_ref (GIMP_TYPE_OPERATION_EQUALIZE);
    g_type_class_ref (GIMP_TYPE_OPERATION_FILL_SOURCE);
    g_type_class_ref (GIMP_TYPE_OPERATION_FLOOD);
+@@ -142,6 +153,7 @@ gimp_operations_init (Gimp *gimp)
+   g_type_class_ref (GIMP_TYPE_OPERATION_PROFILE_TRANSFORM);
+   g_type_class_ref (GIMP_TYPE_OPERATION_SCALAR_MULTIPLY);
+   g_type_class_ref (GIMP_TYPE_OPERATION_SEMI_FLATTEN);
++  g_type_class_ref (CHOPGIMP_TYPE_OPERATION_BONES);   /*  ChopGimp 4.4.0  */
+   g_type_class_ref (GIMP_TYPE_OPERATION_SET_ALPHA);
+   g_type_class_ref (GIMP_TYPE_OPERATION_SHRINK);
+   g_type_class_ref (GIMP_TYPE_OPERATION_THRESHOLD_ALPHA);
 diff --git a/app/operations/gimpoperationbehindknockout.c b/app/operations/gimpoperationbehindknockout.c
 new file mode 100644
 index 0000000..0fc0fd1
@@ -5646,7 +5662,7 @@ index 0000000..6b9d26d
 +                                                    gint                  y,
 +                                                    gint                  width);
 diff --git a/app/operations/meson.build b/app/operations/meson.build
-index 7b6194d..e45e658 100644
+index 7b6194d..ef711e1 100644
 --- a/app/operations/meson.build
 +++ b/app/operations/meson.build
 @@ -26,6 +26,7 @@ libappoperations_sources = [
@@ -5667,6 +5683,14 @@ index 7b6194d..e45e658 100644
    'gimpoperationcurves.c',
    'gimpoperationdesaturate.c',
    'gimpoperationequalize.c',
+@@ -46,6 +50,7 @@ libappoperations_sources = [
+   'gimpoperationlevels.c',
+   'gimpoperationmaskcomponents.cc',
+   'gimpoperationoffset.c',
++  'chopgimp-operationbones.c',
+   'gimpoperationpointfilter.c',
+   'gimpoperationposterize.c',
+   'gimpoperationprofiletransform.c',
 diff --git a/app/tools/gimpfilteroptions.c b/app/tools/gimpfilteroptions.c
 index acf37e9..61ed4ef 100644
 --- a/app/tools/gimpfilteroptions.c

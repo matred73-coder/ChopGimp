@@ -5,6 +5,8 @@ ChopGimp — test de fonctionnement exécuté DANS le paquet Flatpak :
 Résultats : <SMOKE_OUT> (une ligne « OK|ÉCHEC  test  détail » par test).
 """
 import functools
+import json
+import math
 import os
 import sys
 import re
@@ -12,7 +14,7 @@ import traceback
 import time
 import zlib
 
-from gi.repository import Gimp, Gegl, Gio
+from gi.repository import Gimp, Gegl, Gio, GLib
 
 OUT = os.environ.get("SMOKE_OUT", "/tmp/chopgimp-smoke.txt")
 TMP = os.environ.get("SMOKE_TMP", "/tmp/chopgimp-smoke")
@@ -278,8 +280,54 @@ try:
         par = item.get_parasite("chopgimp-fx")
         return par is not None
 
-    for proc in ["chopgimp-fx-zigzag", "chopgimp-fx-stroke-outside", "chopgimp-fx-arrows",
-                 "chopgimp-fx-brush-stroke", "chopgimp-fx-gradient-overlay"]:
+    # 4.5.0 : Zigzag, Position du contour, Flèches = effets vivants des objets
+    # (le calque n'est plus reconstruit, pas de parasite chopgimp-fx)
+    for proc, mark in [("chopgimp-fx-zigzag", "type=zigzag"), ("chopgimp-fx-stroke-outside", 'align="outside"'),
+                       ("chopgimp-fx-arrows", "arrow-end=")]:
+        name = "4.5.0 Effet vivant par objet : " + proc.replace("chopgimp-fx-", "")
+        try:
+            im, vl = shape_image()
+            if proc == "chopgimp-fx-arrows":
+                p2 = Gimp.Path.new(im, "Trait")
+                im.insert_path(p2, None, 0)
+                p2.stroke_new_from_points(Gimp.PathStrokeType.BEZIER,
+                                          [20, 20, 20, 20, 20, 20, 250, 150, 250, 150, 250, 150], False)
+                im.remove_layer(vl)
+                vl = Gimp.VectorLayer.new(im, p2)
+                im.insert_layer(vl, None, 0)
+                vl.set_enable_stroke(True); vl.set_stroke_width(4); vl.refresh()
+            n0 = len(im.get_layers())
+            r1 = nonint(proc, im, vl)
+            x = vxml(vl)
+            okk = (r1.index(0) == Gimp.PDBStatusType.SUCCESS and vl.is_valid() and len(im.get_layers()) == n0
+                   and im.get_selected_layers()[0] == vl and not fx_of(vl) and mark in x)
+            report(okk, name, "couches %d→%d, %s" % (n0, len(im.get_layers()), mark in x))
+        except Exception as e:
+            report(False, name, repr(e)[:160])
+
+    # 4.5.0 : un effet d'un ancien fichier (parasite chopgimp-fx, calque
+    # reconstruit) reste modifiable : la forme d'origine revient avec l'effet vivant
+    try:
+        im, vl = shape_image()
+        strokes = []
+        for sid in vl.get_path().get_strokes():
+            t, pts, closed = vl.get_path().stroke_get_points(sid)
+            strokes.append([int(t), list(pts), bool(closed)])
+        src = {"name": "Forme", "strokes": strokes, "fill": True, "fill-color": [1, 1, 1, 1],
+               "stroke": True, "stroke-color": [0, 0, 0, 1], "stroke-width": 4}
+        old = {"proc": "chopgimp-fx-zigzag", "args": {"size": 6, "ridges": 20, "smooth": False}, "src": src}
+        vl.attach_parasite(Gimp.Parasite.new("chopgimp-fx", 3, json.dumps(old).encode()))
+        r2 = nonint("chopgimp-fx-edit", im, vl)
+        res = im.get_selected_layers()[0]
+        x = vxml(res)
+        report(r2.index(0) == Gimp.PDBStatusType.SUCCESS and res != vl and "type=zigzag" in x
+               and not fx_of(res) and len(im.get_layers()) == 2,
+               "4.5.0 Ancien effet (chopgimp-fx) modifié : forme d'origine + effet vivant",
+               "%s %d" % ("type=zigzag" in x, len(im.get_layers())))
+    except Exception as e:
+        report(False, "4.5.0 Ancien effet (chopgimp-fx) modifié", repr(e)[:160])
+
+    for proc in ["chopgimp-fx-brush-stroke", "chopgimp-fx-gradient-overlay"]:
         name = "Effet dynamique : " + proc.replace("chopgimp-fx-", "")
         try:
             im, vl = shape_image()
@@ -3280,6 +3328,953 @@ try:
                ", ".join(miss))
     except Exception:
         report(False, "3.32.0 menus", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.4.0 : animation (calques animés, clés, mouvement, export) et mode BD
+    try:
+        def acmd(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        ima = Gimp.Image.new(64, 48, Gimp.ImageBaseType.RGB)
+        bga = Gimp.Layer.new(ima, "Fond", 64, 48, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        ima.insert_layer(bga, None, 0)
+        Gimp.context_set_background(color(1, 1, 1))
+        bga.fill(Gimp.FillType.BACKGROUND)
+        gid = acmd(ima, "new")
+        grp = Gimp.Item.get_by_id(int(gid)) if gid else None
+        report(isinstance(grp, Gimp.GroupLayer), "4.4.0 Animation : nouveau calque animé", str(gid))
+        acmd(ima, "settings:8:0:5:0")
+        k1 = acmd(ima, "key:3", grp)
+        info = (acmd(ima, "info") or "").split()
+        report(k1 and len(info) >= 3 and float(info[0]) == 8 and info[1:3] == ["0", "5"], "4.4.0 Animation : clé à l'image 4, réglages",
+               " ".join(info))
+        keys = grp.get_children()            # du haut : la clé de l'image 4 en premier
+        acmd(ima, "frame:0")
+        v0 = [k.get_visible() for k in keys]
+        acmd(ima, "frame:4")
+        v4 = [k.get_visible() for k in keys]
+        report(v0 == [False, True] and v4 == [True, False],
+               "4.4.0 Animation : la bonne clé visible à chaque image", "%s %s" % (v0, v4))
+        # une image différente par clé (rouge à l'image 4)
+        Gimp.context_set_foreground(color(1, 0, 0))
+        keys[0].edit_fill(Gimp.FillType.FOREGROUND)
+        tmpd = os.path.join(GLib.get_tmp_dir(), "chopgimp-smoke-anim")
+        os.makedirs(tmpd, exist_ok=True)
+        outs = {}
+        for fmt, ext in (("gif", ".gif"), ("webp", ".webp"), ("apng", ".png"), ("png", ".png"),
+                         ("mp4", ".mp4"), ("mp4av1", ".mp4"), ("webm", ".webm"), ("webmav1", ".webm")):
+            path = os.path.join(tmpd, "anim-" + fmt + ext)
+            for f in os.listdir(tmpd):
+                if f.startswith("anim-" + fmt):
+                    os.remove(os.path.join(tmpd, f))
+            r = run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ima,
+                    format=fmt, path=path, whole=False, scale=100)
+            okr = r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS
+            if fmt == "png":
+                files = sorted(f for f in os.listdir(tmpd) if f.startswith("anim-png_"))
+                outs[fmt] = okr and len(files) == 6
+            else:
+                outs[fmt] = okr and os.path.exists(path) and os.path.getsize(path) > 0
+        apng = os.path.join(tmpd, "anim-apng.png")
+        is_apng = os.path.exists(apng) and b"acTL" in open(apng, "rb").read(200)
+        report(all(outs[k] for k in ("gif", "webp", "apng", "png")) and is_apng,
+               "4.4.0 Animation : export GIF, WebP, APNG, séquence PNG", str(outs))
+        report(all(outs[k] for k in ("mp4", "mp4av1", "webm", "webmav1")),
+               "4.4.0 Animation : export vidéo MP4 (H.264, AV1), WebM (VP9, AV1)",
+               str({k: outs[k] for k in ("mp4", "mp4av1", "webm", "webmav1")}))
+        gif = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE,
+                             Gio.File.new_for_path(os.path.join(tmpd, "anim-gif.gif")))
+        report(gif is not None and len(gif.get_layers()) == 2,
+               "4.4.0 Animation : GIF à 2 images (images identiques fusionnées)",
+               str(len(gif.get_layers())) if gif else "")
+        if gif:
+            gif.delete()
+        # mouvement : la clé de mouvement décale le calque à l'image 4
+        mv = Gimp.Layer.new(ima, "Balle", 10, 10, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        ima.insert_layer(mv, None, 0)
+        mv.fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(ima)
+        okm = acmd(ima, "tween:0:0:0:0:1:1:0", mv) is not None and \
+            acmd(ima, "tween:4:30:0:0:1:1:0", mv) is not None
+        acmd(ima, "frame:4")
+        ima.select_rectangle(Gimp.ChannelOps.REPLACE, 0, 0, 64, 48)
+        vis = Gimp.Layer.new_from_visible(ima, ima, "v")
+        ima.insert_layer(vis, None, 0)
+        px_moved = rgba_at(vis, 35, 5)
+        report(okm and px_moved[0] > 230 and px_moved[1] < 25,
+               "4.4.0 Animation : mouvement interpolé (décalage de 30 px)", str(px_moved))
+        ima.delete()
+    except Exception:
+        report(False, "4.4.0 Animation", traceback.format_exc().replace("\n", " | ")[:400])
+
+    try:
+        # Cutteur avec gouttière : deux cases séparées par 20 px
+        imk, vlk, ck = scene(300, 300, [square(50, 50, 200), square(270, 270, 20)])
+        ck("select-none")
+        okk = ck("knife-gap:20:150:20:150:280")
+        xk = vxml(vlk)
+        report(okk and xk.count("<path ") == 3 and "M 140 50" in xk and "M 160 50" in xk,
+               "4.4.0 Cutteur : gouttière de BD (2 cases à 20 px)",
+               "%d objets" % xk.count("<path "))
+        imk.delete()
+
+        before = set(i.get_id() for i in Gimp.get_images())
+        r = run("chopgimp-bd-new-page", run_mode=Gimp.RunMode.NONINTERACTIVE, image=None)
+        new = [i for i in Gimp.get_images() if i.get_id() not in before]
+        imb = new[0] if new else None
+        boards = run("chopgimp-artboards-command", image=imb, command="list") if imb else None
+        names = [l.get_name() for l in imb.get_layers()] if imb else []
+        report(imb is not None and boards is not None and boards.index(2).count("Planche") == 1 and
+               "Encrage" in names and "Lettrage" in names and any(n.startswith("Cases") for n in names),
+               "4.4.0 BD : nouvelle planche (plan de travail, cases, calques)", ", ".join(names))
+        if imb:
+            imb.set_selected_layers([l for l in imb.get_layers() if l.get_name() == "Lettrage"])
+            imb.select_rectangle(Gimp.ChannelOps.REPLACE, 600, 600, 1200, 600)
+            rb = run("chopgimp-comic-balloon", run_mode=Gimp.RunMode.NONINTERACTIVE, image=imb,
+                     drawables=imb.get_selected_drawables())
+            grp_b = [l for l in all_layers(imb.get_layers()) if l.get_name().startswith("Bulle")]
+            report(rb is not None and rb.index(0) == Gimp.PDBStatusType.SUCCESS and grp_b,
+                   "4.4.0 BD : bulle (forme + texte)", str(len(grp_b)))
+            ro = run("chopgimp-bd-onomatopoeia", run_mode=Gimp.RunMode.NONINTERACTIVE, image=imb,
+                     drawables=imb.get_selected_drawables())
+            report(ro is not None and ro.index(0) == Gimp.PDBStatusType.SUCCESS and
+                   any(isinstance(l, Gimp.TextLayer) and l.get_name() == "BOUM !"
+                       for l in all_layers(imb.get_layers())),
+                   "4.4.0 BD : onomatopée")
+            imb.delete()
+        report(os.path.exists("/app/share/fonts/chopgimp-bd/Bangers-Regular.ttf") or
+               os.path.exists("/app/share/fonts/chopgimp-bd/bangers-Bangers-Regular.ttf"),
+               "4.4.0 BD : polices de lettrage (Bangers, Comic Neue)")
+    except Exception:
+        report(False, "4.4.0 BD", traceback.format_exc().replace("\n", " | ")[:400])
+
+    try:
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        tops = re.findall(r'^    <submenu>\n      <attribute name="label" translatable="no">([^<]+)<', ui, re.M)
+        stray = []
+        for proc in ("chopgimp-bd-new-page", "chopgimp-comic-balloon", "chopgimp-screentone",
+                     "chopgimp-anim-export", "chopgimp-anim-import"):
+            pr = pdb.lookup_procedure(proc)
+            if pr is not None:
+                stray += [p_ for p_ in (pr.get_menu_paths() or []) if p_.startswith("<Image>")]
+        # chaque entrée de menu d'un greffon a sa procédure (sinon : plantage
+        # au démarrage de la fenêtre, 4.4.0)
+        missing = sorted(set(n for n in re.findall(r'app\.((?:chopgimp|photogimp|python-fu|plug-in)-[\w-]+)', ui)
+                             if pdb.lookup_procedure(n) is None and n not in
+                             ("chopgimp-cmyk-convert-profile", "plug-in-reset-all")))  # actions du cœur
+        report(not missing, "4.4.0 Menus : chaque entrée de greffon existe", ", ".join(missing))
+        report("_Animation" not in tops and "_BD" not in tops and not stray,
+               "4.4.0 Menus Animation et BD masqués (pour l'instant)", " ".join(stray))
+    except Exception:
+        report(False, "4.4.0 menus", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.4.0 (suite) : pantin, os, tracé, effets, substitution, caméra, scènes,
+    # poses, brouillons, son, sprites, formats, APNG, BD
+    try:
+        def acmd2(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def world(im, layer, f):
+            v = (acmd2(im, "world:%d" % f, layer) or "1 0 0 1 0 0").split()
+            return [float(x) for x in v]
+
+        def solid(im, name, w, h, x, y, rgb):
+            l = Gimp.Layer.new(im, name, w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, None, 0)
+            l.set_offsets(x, y)
+            Gimp.context_set_foreground(color(*rgb))
+            l.fill(Gimp.FillType.FOREGROUND)
+            return l
+
+        imr = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        bg = Gimp.Layer.new(imr, "Fond", 200, 200, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imr.insert_layer(bg, None, 0)
+        Gimp.context_set_background(color(1, 1, 1))
+        bg.fill(Gimp.FillType.BACKGROUND)
+        acmd2(imr, "settings:10:0:9:0")
+
+        # rotation réelle (la 1re version n'appliquait que la translation)
+        bar = solid(imr, "Barre", 80, 10, 60, 95, (1, 0, 0))
+        acmd2(imr, "pivot:40:5", bar)
+        acmd2(imr, "tween:0:0:0:90:1:1:0", bar)
+        acmd2(imr, "frame:0")
+        vis = Gimp.Layer.new_from_visible(imr, imr, "v")
+        imr.insert_layer(vis, None, 0)
+        top = rgba_at(vis, 100, 65)       # la barre debout : du rouge au-dessus du centre
+        side = rgba_at(vis, 65, 100)      # plus rien à gauche
+        imr.remove_layer(vis)
+        report(top[0] > 200 and top[1] < 60 and side[1] > 200,
+               "4.4.0 Mouvement : rotation de 90° autour du pivot", "%s %s" % (top, side))
+
+        # pantin : l'enfant suit le parent
+        arm = solid(imr, "Avant-bras", 20, 20, 150, 90, (0, 0, 1))
+        acmd2(imr, "parent:%d:-1" % bar.get_tattoo(), arm)
+        acmd2(imr, "tween:0:0:0:0:1:1:0", bar)
+        acmd2(imr, "tween:5:30:0:0:1:1:0", bar)
+        wa = world(imr, arm, 5)
+        report(abs(wa[4] - 30) < 0.5 and abs(wa[5]) < 0.5, "4.4.0 Pantin : l'enfant suit le parent",
+               str(wa))
+        acmd2(imr, "unparent", arm)
+
+        # os : une barre pliée à 90° au milieu
+        rod = solid(imr, "Tige", 100, 10, 50, 150, (0, 0.6, 0))
+        acmd2(imr, "bones:0.2:0:5:50:5:100:5", rod)
+        acmd2(imr, "joints:0:90", rod)
+        acmd2(imr, "frame:0")
+        vis = Gimp.Layer.new_from_visible(imr, imr, "v")
+        imr.insert_layer(vis, None, 0)
+        bent = rgba_at(vis, 100, 185)     # la 2e moitié pend vers le bas
+        gone = rgba_at(vis, 140, 155)     # plus à droite
+        imr.remove_layer(vis)
+        report(bent[1] > 100 and bent[0] < 60 and gone[0] > 200,
+               "4.4.0 Os : la tige se plie à l'articulation", "%s %s" % (bent, gone))
+
+        # suivre un tracé
+        pth = Gimp.Path.new(imr, "Chemin")
+        imr.insert_path(pth, None, 0)
+        st = pth.bezier_stroke_new_moveto(20, 20)
+        pth.bezier_stroke_lineto(st, 180, 20)
+        dot = solid(imr, "Point", 10, 10, 0, 0, (0, 0, 0))
+        acmd2(imr, "tween:0:0:0:0:1:1:0", dot)
+        acmd2(imr, "tween:8:0:0:0:1:1:0", dot)
+        acmd2(imr, "path:%d:0" % pth.get_tattoo(), dot)
+        w0, w8 = world(imr, dot, 0), world(imr, dot, 8)
+        report(abs(w0[4] - 15) < 1 and abs(w8[4] - 175) < 1 and abs(w8[5] - 15) < 1,
+               "4.4.0 Suivre un tracé (début et fin)", "%s %s" % (w0[4:], w8[4:]))
+
+        # courbe de vitesse personnalisée : « ralentit » fort, la moitié du
+        # temps fait plus de la moitié du chemin
+        slow = solid(imr, "Lent", 10, 10, 0, 180, (0, 0, 0))
+        ok_b = acmd2(imr, "tween:0:0:0:0:1:1:6", slow) is not None
+        acmd2(imr, "tween:8:80:0:0:1:1:0", slow)
+        wq, wm = world(imr, slow, 2), world(imr, slow, 4)
+        report(ok_b and 0 < wq[4] < 20 and abs(wm[4] - 40) < 1,
+               "4.4.0 Courbe de vitesse (Bézier : départ lent, milieu au milieu)",
+               "%.1f %.1f" % (wq[4], wm[4]))
+
+        # effets animés
+        fx = Gimp.DrawableFilter.new(dot, "gegl:gaussian-blur", "Flou animé")
+        dot.append_filter(fx)
+        lst = acmd2(imr, "fx-list", dot) or ""
+        okfx = acmd2(imr, "fx-key|0|0|0|Flou animé|std-dev-x", dot) is not None and \
+            acmd2(imr, "fx-key|6|12|0|Flou animé|std-dev-x", dot) is not None
+        report("Flou animé\tstd-dev-x" in lst and okfx, "4.4.0 Effets animés (clés sur un réglage)",
+               str(len(lst.splitlines())))
+
+        # substitution
+        grp = Gimp.GroupLayer.new(imr, "Bouche")
+        imr.insert_layer(grp, None, 0)
+        ma = Gimp.Layer.new(imr, "A", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        mo = Gimp.Layer.new(imr, "O", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imr.insert_layer(ma, grp, 0)
+        imr.insert_layer(mo, grp, 0)
+        acmd2(imr, "switch-make", grp)
+        acmd2(imr, "switch-set:3:%d" % ma.get_tattoo(), grp)
+        acmd2(imr, "frame:0")
+        v0 = (ma.get_visible(), mo.get_visible())
+        acmd2(imr, "frame:4")
+        v4 = (ma.get_visible(), mo.get_visible())
+        report(v0 == (False, True) and v4 == (True, False), "4.4.0 Calque de substitution",
+               "%s %s" % (v0, v4))
+
+        # caméra
+        acmd2(imr, "camera-size:100:60")
+        acmd2(imr, "camera-key:0:50:50:1:0:1")
+        cm = (acmd2(imr, "camera-matrix:0") or "").split()
+        report(len(cm) == 8 and cm[6:] == ["100", "60"], "4.4.0 Caméra (cadre 100 × 60)", " ".join(cm))
+
+        # scènes
+        acmd2(imr, "scene-add|0|4|Intro")
+        acmd2(imr, "scene-add|5|9|Fin")
+        sc1 = acmd2(imr, "scenes") or ""
+        okm = acmd2(imr, "scene-move:0:1") is not None
+        sc2 = acmd2(imr, "scenes") or ""
+        report("Intro" in sc1 and okm and sc2.splitlines()[0].endswith("Fin"),
+               "4.4.0 Scènes : ajouter, échanger", sc2.replace("\n", " | "))
+
+        # poses en miroir
+        lg = solid(imr, "bras gauche", 10, 10, 0, 0, (0, 0, 0))
+        ld = solid(imr, "bras droit", 10, 10, 20, 0, (0, 0, 0))
+        acmd2(imr, "tween:0:0:0:30:1:1:0", lg)
+        acmd2(imr, "tween:0:0:0:0:1:1:0", ld)
+        nc = acmd2(imr, "pose-copy:0", lg)
+        acmd2(imr, "pose-paste:7:1")
+        wd = world(imr, ld, 7)
+        ang = math.degrees(math.atan2(wd[1], wd[0]))
+        report(nc and abs(ang + 30) < 1, "4.4.0 Pose collée en miroir (gauche → droit)", "%.1f°" % ang)
+        imr.delete()
+
+        # frames : exposer en 2, inverser, répéter ; brouillon non exporté
+        ime = Gimp.Image.new(40, 40, Gimp.ImageBaseType.RGB)
+        b2 = Gimp.Layer.new(ime, "Fond", 40, 40, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        ime.insert_layer(b2, None, 0)
+        b2.fill(Gimp.FillType.BACKGROUND)
+        g = Gimp.Item.get_by_id(int(acmd2(ime, "new")))
+        acmd2(ime, "key:1", g)
+        acmd2(ime, "key:2", g)
+        acmd2(ime, "expose:0:2:2")
+        keys = sorted(int(bytes(b & 0xFF for b in k.get_parasite("chopgimp-anim-start").get_data())
+                          .decode().strip("\x00")) for k in g.get_children())
+        acmd2(ime, "repeat:0:5:1:0")
+        n_rep = len(g.get_children())
+        report(keys == [0, 2, 4] and n_rep == 6, "4.4.0 Exposer en 2, répéter",
+               "%s, %d clés" % (keys, n_rep))
+        sk = Gimp.Item.get_by_id(int(acmd2(ime, "sketch")))
+        skey = sk.get_children()[0]
+        Gimp.context_set_foreground(color(1, 0, 0))
+        skey.edit_fill(Gimp.FillType.FOREGROUND)
+        tmpd2 = os.path.join(GLib.get_tmp_dir(), "chopgimp-smoke-anim2")
+        os.makedirs(tmpd2, exist_ok=True)
+        for f_ in os.listdir(tmpd2):
+            os.remove(os.path.join(tmpd2, f_))
+        run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ime, format="png",
+            path=os.path.join(tmpd2, "s.png"), whole=False, scale=100, range="play", aspect="orig")
+        firsts = sorted(f_ for f_ in os.listdir(tmpd2) if f_.startswith("s_"))
+        im_s = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(os.path.join(tmpd2, firsts[0]))) if firsts else None
+        px_s = rgba_at(im_s.get_layers()[0], 20, 20) if im_s else (0, 0, 0, 0)
+        report(firsts and px_s[1] > 200, "4.4.0 Brouillon d'animation jamais exporté", str(px_s))
+        if im_s:
+            im_s.delete()
+
+        # sprites + formats réseaux
+        run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ime, format="sheet",
+            path=os.path.join(tmpd2, "sheet.png"), whole=False, scale=100, range="play", aspect="orig")
+        js = os.path.join(tmpd2, "sheet.json")
+        meta = json.load(open(js)) if os.path.exists(js) else {}
+        report(os.path.exists(os.path.join(tmpd2, "sheet.png")) and len(meta.get("frames", [])) >= 1,
+               "4.4.0 Planche de sprites (PNG + JSON)", str(len(meta.get("frames", []))))
+        run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ime, format="apng",
+            path=os.path.join(tmpd2, "v916.png"), whole=False, scale=100, range="play", aspect="9:16")
+        v916 = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(os.path.join(tmpd2, "v916.png")))
+        report(v916 is not None and abs(v916.get_width() / v916.get_height() - 9 / 16) < 0.02,
+               "4.4.0 Format réseaux 9:16", "%dx%d" % ((v916.get_width(), v916.get_height()) if v916 else (0, 0)))
+        if v916:
+            v916.delete()
+
+        # import d'un PNG animé (celui du premier test)
+        apng_in = os.path.join(GLib.get_tmp_dir(), "chopgimp-smoke-anim", "anim-apng.png")
+        before = set(i.get_id() for i in Gimp.get_images())
+        run("chopgimp-anim-import", run_mode=Gimp.RunMode.NONINTERACTIVE, image=None, files=apng_in, fps=8)
+        new = [i for i in Gimp.get_images() if i.get_id() not in before]
+        n_ap = len(new[0].get_layers()[0].get_children()) if new and new[0].get_layers() else 0
+        report(n_ap == 2, "4.4.0 Import d'un PNG animé (2 images)", str(n_ap))
+        for i in new:
+            i.delete()
+
+        # son : un WAV d'une seconde, la vidéo MP4 avec le son
+        import gi
+        import wave, struct as _st
+        wav = os.path.join(tmpd2, "bip.wav")
+        with wave.open(wav, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(22050)
+            wf.writeframes(b"".join(_st.pack("<h", int(8000 * math.sin(i * 0.12))) for i in range(22050)))
+        rs = run("chopgimp-anim-sound-import", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ime, file=wav)
+        has_snd = ime.get_parasite("chopgimp-anim-sound") is not None
+        mp4 = os.path.join(tmpd2, "son.mp4")
+        run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=ime, format="mp4",
+            path=mp4, whole=False, scale=100, range="play", aspect="orig")
+        audio_ok = False
+        try:
+            gi.require_version("GstPbutils", "1.0")
+            from gi.repository import Gst, GstPbutils
+            Gst.init(None)
+            info = GstPbutils.Discoverer.new(10 * Gst.SECOND).discover_uri(Gst.filename_to_uri(mp4))
+            audio_ok = len(info.get_audio_streams()) == 1 and len(info.get_video_streams()) == 1
+        except Exception:
+            audio_ok = False
+        report(has_snd and audio_ok, "4.4.0 Son : import, vidéo MP4 avec la piste son",
+               "%s %s" % (has_snd, audio_ok))
+        ime.delete()
+    except Exception:
+        report(False, "4.4.0 Animation (suite)", traceback.format_exc().replace("\n", " | ")[:500])
+
+    try:
+        sys.path.insert(0, os.path.join(Gimp.PlugIn.directory() if hasattr(Gimp.PlugIn, "directory")
+                                        else "/app/lib/gimp/3.0", "plug-ins", "chopgimp_atelier"))
+        sys.path.insert(0, "/app/lib/gimp/3.0/plug-ins/chopgimp_atelier")
+        import bd as _bd
+        before = set(i.get_id() for i in Gimp.get_images())
+        _bd.new_cover("fb", 150, 48, 0.1, True)
+        new = [i for i in Gimp.get_images() if i.get_id() not in before]
+        cov = new[0] if new else None
+        meta = _bd.page_meta(cov) if cov else {}
+        report(cov is not None and meta.get("spine", 0) > 0 and len(_bd.artboards(cov)) == 1,
+               "4.4.0 BD : couverture (4e, dos, 1re)", str(meta))
+        if cov:
+            cov.delete()
+
+        before = set(i.get_id() for i in Gimp.get_images())
+        _bd.new_page("a5", 2, 150, "2,2", 4, True, 12800)
+        new = [i for i in Gimp.get_images() if i.get_id() not in before]
+        imp = new[0]
+        boards = _bd.artboards(imp)
+        # une bulle dans chaque planche, l'ordre de lecture
+        for nm, bx in (("A", boards[0][0] + 100), ("B", boards[1][0] + 100)):
+            imp.select_rectangle(Gimp.ChannelOps.REPLACE, bx, 100, 200, 100)
+            _bd.balloon(imp, "parole", "bg", "Salut " + nm, 150)
+        msg = _bd.reading_order(imp)
+        og = [l for l in imp.get_layers() if l.get_name() == _bd.ORDER_GROUP]
+        report(og and len(og[0].get_children()) == 2, "4.4.0 BD : ordre de lecture des bulles", msg)
+        # chemin de fer : les deux planches échangées, la bulle suit
+        def bx_of(name):
+            for l in _bd._all_layers(imp.get_layers()):
+                if l.get_name().startswith("Bulle") and l.get_name().endswith(name):
+                    return min(c.get_offsets()[1] for c in l.get_children())
+            return None
+        a0, b0 = bx_of("A"), bx_of("B")
+        _bd.reorder_pages(imp, [1, 0])
+        a1, b1 = bx_of("A"), bx_of("B")
+        report(a0 is not None and abs(a1 - b0) < 2 and abs(b1 - a0) < 2,
+               "4.4.0 BD : chemin de fer (planches échangées, les bulles suivent)",
+               "A %s→%s, B %s→%s" % (a0, a1, b0, b1))
+        imp.delete()
+    except Exception:
+        report(False, "4.4.0 BD (suite)", traceback.format_exc().replace("\n", " | ")[:500])
+
+    for label, path in [("4.4.0 Préréglage BD — Plume G",
+                         os.path.join(Gimp.data_directory(), "tool-presets", "PhotoGIMP", "BD-Plume-G.gtp")),
+                        ("4.4.0 Espace de travail Animation",
+                         os.path.join(Gimp.sysconf_directory(), "workspaces", "animation.sessionrc")),
+                        ("4.4.0 Espace de travail BD",
+                         os.path.join(Gimp.sysconf_directory(), "workspaces", "bd.sessionrc"))]:
+        report(os.path.exists(path), label, path)
+
+    # 4.5.0 — calques et objets (lot 1)
+    def nobj(l):
+        x = vxml(l)
+        return x.count("<path ")
+    try:
+        im, va, c = scene(300, 200, [square(10, 10, 40), square(100, 10, 40), square(200, 10, 40)])
+        pb = Gimp.Path.new(im, "B")
+        im.insert_path(pb, None, 0)
+        st = pb.bezier_stroke_new_moveto(10, 120)
+        for x, y in ((60, 120), (60, 170)):
+            pb.bezier_stroke_lineto(st, x, y)
+        pb.stroke_close(st)
+        vb = Gimp.VectorLayer.new(im, pb)
+        im.insert_layer(vb, None, 0)
+        vb.refresh()
+        # A5 : envoyer la sélection vers un autre calque
+        im.set_selected_layers([va])
+        c("select-at:30:30")
+        n0a, n0b = nobj(va), nobj(vb)
+        ok = c("send-to-layer:%d" % vb.get_tattoo())
+        sel = im.get_selected_layers()
+        report(ok and nobj(va) == n0a - 1 and nobj(vb) == n0b + 1 and len(sel) == 1 and sel[0] == vb
+               and not va.is_rasterized() and not vb.is_rasterized(),
+               "4.5.0 Envoyer vers le calque (objet déplacé, calque cible actif, rien de pixellisé)",
+               "%d→%d, %d→%d" % (n0a, nobj(va), n0b, nobj(vb)))
+        r = run("chopgimp-vobjects-command", image=im, command="select-none")
+        nsel = run("chopgimp-vobjects-command", image=im, command="select-at:30:30").index(2)
+        report(nsel == 1 and alpha_at(vb, 30, 30) > 0 and alpha_at(va, 30, 30) == 0,
+               "4.5.0 Envoyer vers le calque : même place, sélectionné dans le calque cible",
+               "%d %d %d" % (nsel, alpha_at(vb, 30, 30), alpha_at(va, 30, 30)))
+        # une seule étape d'annulation : tout revient
+        u = c("bench-undo")
+        report(u and nobj(va) == n0a and nobj(vb) == n0b,
+               "4.5.0 Envoyer vers le calque : une seule étape d'annulation",
+               "%s %d %d" % (u, nobj(va), nobj(vb)))
+        im.set_selected_layers([va])
+        rr = c("bench-redo")
+        report(rr and nobj(va) == n0a - 1 and nobj(vb) == n0b + 1, "4.5.0 Envoyer vers le calque : refaire", "%s %d %d" % (rr, nobj(va), nobj(vb)))
+        # Nouveau calque avec la sélection
+        im.set_selected_layers([va])
+        c("select-at:120:30")
+        nl0 = len(im.get_layers())
+        ok = c("new-layer-from-selection")
+        sel = im.get_selected_layers()
+        report(ok and len(im.get_layers()) == nl0 + 1 and sel and sel[0] not in (va, vb)
+               and nobj(sel[0]) == 1 and nobj(va) == 1 and alpha_at(sel[0], 120, 30) > 0,
+               "4.5.0 Nouveau calque avec la sélection", "%d calques" % len(im.get_layers()))
+        u = c("bench-undo")
+        report(u and len(im.get_layers()) == nl0 and nobj(va) == 2,
+               "4.5.0 Nouveau calque avec la sélection : une seule étape d'annulation",
+               "%s %d %d" % (u, len(im.get_layers()), nobj(va)))
+        im.set_selected_layers([va])
+        c("bench-redo")
+        # groupe transformé : l'objet envoyé garde sa place vue (transformations des groupes)
+        im2, v2, c2 = scene(300, 200, [square(10, 10, 20), square(60, 10, 20)])
+        c2("select-all"); c2("group"); c2("scale-objects:2")
+        a_before = alpha_at(v2, 130, 40)
+        pc = Gimp.Path.new(im2, "C")
+        im2.insert_path(pc, None, 0)
+        st = pc.bezier_stroke_new_moveto(200, 150)
+        pc.bezier_stroke_lineto(st, 220, 150); pc.bezier_stroke_lineto(st, 220, 170); pc.stroke_close(st)
+        v3 = Gimp.VectorLayer.new(im2, pc)
+        im2.insert_layer(v3, None, 0); v3.refresh()
+        im2.set_selected_layers([v2])
+        c2("select-all")
+        ok = c2("send-to-layer:%d" % v3.get_tattoo())
+        report(ok and a_before > 0 and alpha_at(v3, 130, 40) > 0 and alpha_at(v2, 130, 40) == 0,
+               "4.5.0 Envoyer un groupe agrandi : il reste à sa place", "%s %d" % (ok, a_before))
+        # A6 : Ctrl+X d'objets (copie + suppression), Ctrl+V les recolle, rien de pixellisé
+        im3, v4, c3 = scene(300, 200, [square(10, 10, 40), square(100, 10, 40)])
+        c3("select-at:30:30")
+        ok = c3("cut-objects")
+        n_after = nobj(v4)
+        okp = c3("paste-objects")
+        report(ok and n_after == 1 and okp and nobj(v4) == 2 and alpha_at(v4, 30, 30) > 0
+               and not v4.is_rasterized(),
+               "4.5.0 Couper / coller des objets (pas de pixellisation)", "%d %d" % (n_after, nobj(v4)))
+        # copie d'un objet d'un groupe agrandi : collé où on le voyait (4.2.0 : transformation perdue)
+        im4, v5, c4 = scene(300, 200, [square(10, 10, 20), square(60, 10, 20)])
+        c4("select-all"); c4("group"); c4("scale-objects:2")
+        pe = Gimp.Path.new(im4, "E")
+        im4.insert_path(pe, None, 0)
+        st = pe.bezier_stroke_new_moveto(250, 150)
+        pe.bezier_stroke_lineto(st, 280, 150); pe.bezier_stroke_lineto(st, 280, 180); pe.stroke_close(st)
+        v7 = Gimp.VectorLayer.new(im4, pe)
+        im4.insert_layer(v7, None, 0); v7.refresh()
+        im4.set_selected_layers([v5])
+        okc = c4("select-leaf-at:30:30")
+        c4("copy-objects")
+        im4.set_selected_layers([v7])
+        okp = c4("paste-objects")
+        report(okc and okp and alpha_at(v7, 50, 50) > 0 and alpha_at(v7, 15, 15) == 0,
+               "4.5.0 Copier un objet d'un groupe agrandi : collé où on le voyait",
+               "%s %s %d %d" % (okc, okp, alpha_at(v7, 50, 50), alpha_at(v7, 15, 15)))
+        # A1 : objets dès la création (« adopt »), calque non pixellisé
+        im5 = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        pd = Gimp.Path.new(im5, "D")
+        im5.insert_path(pd, None, 0)
+        st = pd.bezier_stroke_new_moveto(10, 10)
+        pd.bezier_stroke_lineto(st, 60, 10); pd.bezier_stroke_lineto(st, 60, 60); pd.stroke_close(st)
+        v6 = Gimp.VectorLayer.new(im5, pd)
+        im5.insert_layer(v6, None, 0); v6.refresh()
+        im5.set_selected_layers([v6])
+        # un calque « ancien » (un seul objet jamais modifié) refuse les commandes d'objets
+        before = vcmd(im5, "select-inverse")
+        oka = vcmd(im5, "adopt")
+        vcmd(im5, "select-none")
+        after = vcmd(im5, "select-inverse")
+        report(not before and oka and after and alpha_at(v6, 50, 20) > 0 and not v6.is_rasterized(),
+               "4.5.0 Calque vectoriel en objets dès sa création", "%s %s %s" % (before, oka, after))
+        for i in (im, im2, im3, im4, im5):
+            i.delete()
+    except Exception:
+        report(False, "4.5.0 Calques et objets", traceback.format_exc().replace("\n", " | ")[:500])
+
+    # 4.5.0 — effets par objet, aspect, styles graphiques (lot 2)
+    def vq(image, query):
+        r = run("chopgimp-vobjects-query", image=image, query=query)
+        return r.index(1) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+    try:
+        im, vl, c = scene(320, 200, [square(20, 20, 60), square(180, 20, 60)])
+        out_a, out_b = alpha_at(vl, 50, 14), alpha_at(vl, 210, 14)
+        c("select-at:50:50")
+        # C1 : Zigzag sur l'objet sélectionné seulement (effet vivant, rien de pixellisé)
+        ok = c("lpe-add:type=zigzag;size=8;ridges=12")
+        x = vxml(vl)
+        report(ok and x.count("<lpe>") == 1 and "type=zigzag" in x and not vl.is_rasterized()
+               and alpha_at(vl, 210, 14) == out_b and vq(im, "lpe-count") == "1",
+               "4.5.0 Zigzag sur l'objet sélectionné seul",
+               "%s lpe=%d hors B %d→%d" % (ok, x.count("<lpe>"), out_b, alpha_at(vl, 210, 14)))
+        u = c("bench-undo")
+        report(u and "<lpe>" not in vxml(vl), "4.5.0 Effet vivant : une étape d'annulation", str(u))
+        c("bench-redo")
+        # C2 : afficher / masquer, modifier, ordre, supprimer (verbes du panneau Aspect)
+        ok1 = c("lpe-add:type=twist;angle=30")
+        ok2 = c("lpe-move:1:-1")
+        g = vq(im, "lpe-get") or ""
+        ok3 = c("lpe-enable:0:0")
+        ok4 = c("lpe-edit:1:size=4")
+        g2 = vq(im, "lpe-get") or ""
+        ok5 = c("lpe-remove:0")
+        report(ok1 and ok2 and ok3 and ok4 and ok5 and g.index("twist") < g.index("zigzag")
+               and "enabled=0" in g2 and "size=4" in g2 and vq(im, "lpe-count") == "1",
+               "4.5.0 Panneau Aspect : masquer, modifier, réordonner, supprimer un effet",
+               g2.replace("\n", " ")[:120])
+        # C3 : Décomposer l'aspect (le tracé devient celui de l'effet, une étape)
+        def nseg(xml):   # segments des tracés (attributs d, sans d-effective)
+            return sum(d.count(" C ") for d in re.findall(r' d="([^"]*)"', xml))
+        a_zig = alpha_at(vl, 50, 14)
+        n_before = nseg(vxml(vl))
+        ok = c("expand-appearance")
+        x = vxml(vl)
+        report(ok and "<lpe>" not in x and "d-effective" not in x and nseg(x) > n_before
+               and alpha_at(vl, 50, 14) == a_zig,
+               "4.5.0 Décomposer l'aspect", "%s %d→%d" % (ok, n_before, nseg(x)))
+        u = c("bench-undo")
+        report(u and "<lpe>" in vxml(vl), "4.5.0 Décomposer l'aspect : une étape d'annulation", str(u))
+        # E1 : ombre portée = pixels hors de l'objet, dans le XML, relue du XCF
+        c("select-none"); c("select-at:210:50")
+        before = alpha_at(vl, 250, 88)
+        ok = c("rfx-add:type=shadow;dx=8;dy=8;blur=4;opacity=100")
+        after = alpha_at(vl, 250, 88)
+        report(ok and before == 0 and after > 0 and "<rfx>" in vxml(vl) and alpha_at(vl, 50, 88) == 0,
+               "4.5.0 Ombre portée par objet (pixels hors de l'objet)", "%d→%d" % (before, after))
+        okg = all(c("fx-add:type=" + t) for t in ("outer-glow", "inner-glow", "blur", "bevel"))
+        report(okg and vq(im, "rfx-count") == "5", "4.5.0 Lueurs, flou, biseau par objet", vq(im, "rfx-count"))
+        xcf = os.path.join(TMP, "lot2-rfx.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(xcf), None)
+        im2 = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(xcf))
+        v2 = [l for l in im2.get_layers() if isinstance(l, Gimp.VectorLayer)][0]
+        report(vxml(v2).count("type=shadow") == 1 and alpha_at(v2, 250, 88) > 0,
+               "4.5.0 Effets d'objet relus du XCF", str(alpha_at(v2, 250, 88)))
+        im2.delete()
+        # E2 : styles graphiques (enregistrer, appliquer en un clic, renommer, supprimer)
+        ok = c("style-save:Essai lot 2")
+        names = (vq(im, "styles") or "").split("\n")
+        c("select-none"); c("select-at:50:50")
+        oka = c("style-apply:Essai lot 2")
+        report(ok and "Essai lot 2" in names and oka and vq(im, "rfx-count") == "5"
+               and os.path.exists(os.path.join(Gimp.directory(), "chopgimp-graphic-styles.xml")),
+               "4.5.0 Style graphique enregistré puis appliqué", ", ".join(names[:8]))
+        report(c("style-rename:Essai lot 2|Essai 2") and c("style-delete:Essai 2")
+               and "Essai 2" not in (vq(im, "styles") or ""), "4.5.0 Style graphique renommé, supprimé")
+        # ancien parasite de calque « chopgimp-lpe » : lu, puis passé dans les objets
+        im3, v3, c3 = scene(320, 200, [square(20, 20, 60), square(180, 20, 60)])
+        v3.attach_parasite(Gimp.Parasite.new("chopgimp-lpe", 3, b"[0]\ntype=twist\nangle=45\n"))
+        v3.refresh()
+        c3("select-at:50:50")
+        old_get = vq(im3, "lpe-get") or ""
+        ok = c3("lpe-add:type=zigzag")
+        x = vxml(v3)
+        report("twist" in old_get and ok and x.count("type=twist") == 2 and x.count("type=zigzag") == 1
+               and v3.get_parasite("chopgimp-lpe") is None,
+               "4.5.0 Ancien effet de calque (chopgimp-lpe) passé dans les objets", old_get.replace("\n", " "))
+        u = c3("bench-undo")
+        report(u and v3.get_parasite("chopgimp-lpe") is not None and "type=twist" not in vxml(v3),
+               "4.5.0 Ancien effet de calque : une étape d'annulation", str(u))
+        # menus : un seul sous-menu « Effets » d'effets par objet, panneau Styles graphiques
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report("app.layers-vobjects-fx-zigzag" in ui and "app.layers-vobjects-fx-shadow" in ui
+               and "app.layers-vobjects-expand-appearance" in ui and "app.dialogs-graphic-styles" in ui
+               and "app.chopgimp-fx-zigzag<" not in ui and "app.chopgimp-fx-width<" not in ui,
+               "4.5.0 Menu Vecteur > Effets (par objet), Fenêtres > Styles graphiques")
+        for i in (im, im3):
+            i.delete()
+    except Exception:
+        report(False, "4.5.0 Effets par objet", traceback.format_exc().replace("\n", " | ")[:500])
+
+    # 4.5.0 — sélection sur plusieurs calques, isolation, Sélectionner > Même (lot 3)
+    def vq3(image, query):
+        r = run("chopgimp-vobjects-query", image=image, query=query)
+        return r.index(1) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+    def nsel3(image, cmd):
+        r = run("chopgimp-vobjects-command", image=image, command=cmd)
+        return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else -1
+    try:
+        im, va, c = scene(300, 260, [square(10, 10, 40), square(100, 10, 40)])
+        pb = Gimp.Path.new(im, "B")
+        im.insert_path(pb, None, 0)
+        for (x, y) in ((10, 120), (100, 120)):
+            st = pb.bezier_stroke_new_moveto(x, y)
+            for px, py in ((x + 40, y), (x + 40, y + 40), (x, y + 40)):
+                pb.bezier_stroke_lineto(st, px, py)
+            pb.stroke_close(st)
+        vb = Gimp.VectorLayer.new(im, pb)
+        im.insert_layer(vb, None, 0)
+        vb.set_enable_fill(True); vb.set_enable_stroke(True); vb.set_stroke_width(2)
+        vb.refresh()
+        im.set_selected_layers([vb]); c("split-new")
+        # B1 : clic puis Maj+clic sur un objet d'un autre calque → deux calques sélectionnés
+        im.set_selected_layers([va])
+        ok1 = c("vsel-click:30:30")
+        ok2 = c("vsel-click:30:140:1")
+        report(ok1 and ok2 and len(im.get_selected_layers()) == 2 and vq3(im, "multi") == "2 2",
+               "4.5.0 Sélection d'objets sur deux calques (Maj+clic)",
+               "%d calques, %s" % (len(im.get_selected_layers()), vq3(im, "multi")))
+        a0, b0 = alpha_at(va, 55, 35), alpha_at(vb, 55, 145)
+        ok = c("multi-move:10:0")
+        report(ok and a0 == 0 and b0 == 0 and alpha_at(va, 55, 35) > 0 and alpha_at(vb, 55, 145) > 0
+               and not va.is_rasterized() and not vb.is_rasterized(),
+               "4.5.0 Déplacer des objets de deux calques ensemble",
+               "%d %d" % (alpha_at(va, 55, 35), alpha_at(vb, 55, 145)))
+        u = c("bench-undo")
+        report(u and alpha_at(va, 55, 35) == 0 and alpha_at(vb, 55, 145) == 0,
+               "4.5.0 Déplacer sur deux calques : une seule étape d'annulation", str(u))
+        c("bench-redo")
+        ok = c("vsel-rect:0:0:300:260")
+        report(ok and vq3(im, "multi") == "2 4", "4.5.0 Rectangle de sélection à travers les calques",
+               vq3(im, "multi"))
+        ok = c("deselect-all")
+        report(ok and vq3(im, "multi") == "0 0" and len(im.get_selected_layers()) == 1,
+               "4.5.0 Clic dans le vide : tout désélectionné, le calque reste", vq3(im, "multi"))
+        # D2 : Même épaisseur de contour, à travers les calques
+        im.set_selected_layers([vb]); c("vsel-click:120:140")
+        okw = c("stroke-align:center:6")
+        c("vsel-click:30:30"); c("vsel-click:30:140:1")
+        oks = c("select-same-width")
+        report(okw and oks and vq3(im, "multi") == "2 3",
+               "4.5.0 Sélectionner > Même épaisseur de contour (tous les calques)", vq3(im, "multi"))
+        # aligner à gauche sur deux calques, une étape
+        c("vsel-click:30:30"); c("vsel-click:120:140:1")
+        oka = c("align-left")
+        report(oka and alpha_at(vb, 135, 145) == 0, "4.5.0 Aligner des objets de deux calques",
+               "%s %d" % (oka, alpha_at(vb, 135, 145)))
+        u = c("bench-undo")
+        report(u and alpha_at(vb, 135, 145) > 0,
+               "4.5.0 Aligner sur deux calques : une seule étape d'annulation", str(u))
+        # grouper à travers les calques : dans le calque du dessus
+        c("vsel-click:30:30"); c("vsel-click:120:140:1")
+        na, nb = nobj(va), nobj(vb)
+        okg = c("group")
+        x = vxml(vb)
+        report(okg and nobj(va) == na - 1 and "<group" in x and x.count("<path ") == nb + 1,
+               "4.5.0 Grouper des objets de deux calques (dans celui du dessus)",
+               "%d %d" % (nobj(va), x.count("<path ")))
+        u = c("bench-undo")
+        report(u and nobj(va) == na and nobj(vb) == nb,
+               "4.5.0 Grouper sur deux calques : une seule étape d'annulation", "%d %d" % (nobj(va), nobj(vb)))
+        # Ctrl+Alt+clic : l'objet du dessous, d'un calque à l'autre ; objet suivant au-dessus
+        im2, v1, c2 = scene(200, 200, [square(10, 10, 60)])
+        p2 = Gimp.Path.new(im2, "B2"); im2.insert_path(p2, None, 0)
+        st = p2.bezier_stroke_new_moveto(20, 20)
+        for px, py in ((60, 20), (60, 60), (20, 60)):
+            p2.bezier_stroke_lineto(st, px, py)
+        p2.stroke_close(st)
+        v2 = Gimp.VectorLayer.new(im2, p2); im2.insert_layer(v2, None, 0); v2.refresh()
+        im2.set_selected_layers([v2]); c2("adopt")
+        c2("vsel-click:40:40")
+        p1 = vq3(im2, "primary")
+        u1 = c2("select-under:40:40"); pu = vq3(im2, "primary")
+        u2 = c2("select-under:40:40"); pw = vq3(im2, "primary")
+        report(u1 and u2 and p1 == v2.get_name() and pu == v1.get_name() and pw == p1,
+               "4.5.0 Ctrl+Alt+clic : objet du dessous à travers les calques", "%s %s %s" % (p1, pu, pw))
+        im2.set_selected_layers([v1]); c2("vsel-click:15:15")
+        okn = c2("select-next-above")
+        report(okn and vq3(im2, "primary") == v2.get_name(),
+               "4.5.0 Objet suivant au-dessus à travers les calques", vq3(im2, "primary"))
+        # D1 : mode isolation (double-clic), Échap
+        oki = c2("isolate-at:15:15")
+        lab = vq3(im2, "isolation") or ""
+        oke = c2("isolation-exit")
+        report(oki and lab.startswith("Isolation") and oke and vq3(im2, "isolation") == "",
+               "4.5.0 Mode isolation : entrer, sortir", lab)
+        # D2 : même aspect / opacité / mode ; un effet distingue l'aspect
+        im3, v3, c3 = scene(300, 100, [square(10, 10, 30), square(60, 10, 30), square(110, 10, 30)])
+        c3("vsel-click:20:20")
+        oka = c3("select-same-appearance")
+        no = nsel3(im3, "select-same-opacity")
+        nm = nsel3(im3, "select-same-mode")
+        c3("vsel-click:20:20"); c3("lpe-add:type=zigzag"); c3("vsel-click:20:20")
+        nl = nsel3(im3, "select-same-appearance")
+        report(oka and no == 3 and nm == 3 and nl == 1,
+               "4.5.0 Sélectionner > Même aspect, opacité, mode de fusion", "%d %d %d" % (no, nm, nl))
+        # F2 : Vue tracés dans le menu Affichage ; Même … dans Vecteur > Sélectionner
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report("app.view-outline" in ui and "app.layers-vobjects-select-same-appearance" in ui,
+               "4.5.0 Menus : Affichage > Vue tracés, Sélectionner > Même aspect")
+        for i in (im, im2, im3):
+            i.delete()
+    except Exception:
+        report(False, "4.5.0 Sélection sur plusieurs calques", traceback.format_exc().replace("\n", " | ")[:500])
+
+    # 4.5.0 — style sur plusieurs calques, modes de dessin, modification globale, glisser entre documents (lot 4)
+    def vq4(image, query):
+        r = run("chopgimp-vobjects-query", image=image, query=query)
+        return r.index(1) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+    def names4(l):
+        return re.findall(r'<(path|group) id="\d+" name="([^"]*)"', vxml(l))
+    try:
+        # 1. un changement de style touche les objets sélectionnés de TOUS les calques
+        im, va, c = scene(300, 260, [square(10, 10, 40), square(100, 10, 40)])
+        pb = Gimp.Path.new(im, "B")
+        im.insert_path(pb, None, 0)
+        for (x, y) in ((10, 120), (100, 120)):
+            st = pb.bezier_stroke_new_moveto(x, y)
+            for px, py in ((x + 40, y), (x + 40, y + 40), (x, y + 40)):
+                pb.bezier_stroke_lineto(st, px, py)
+            pb.stroke_close(st)
+        vb = Gimp.VectorLayer.new(im, pb)
+        im.insert_layer(vb, None, 0)
+        vb.set_enable_fill(True); vb.set_enable_stroke(True); vb.set_stroke_width(2)
+        vb.refresh()
+        im.set_selected_layers([vb]); c("split-new")
+        im.set_selected_layers([va])
+        c("vsel-click:30:30"); c("vsel-click:30:140:1")
+        multi0 = vq4(im, "multi")
+        okf = c("fill-color:ff0000")
+        ra, rb, rc = rgba_at(va, 30, 30), rgba_at(vb, 30, 140), rgba_at(vb, 120, 140)
+        report(multi0 == "2 2" and okf and ra[:3] == (255, 0, 0) and rb[:3] == (255, 0, 0)
+               and rc[:3] != (255, 0, 0),
+               "4.5.0 Couleur de fond sur deux calques (objets sélectionnés seulement)",
+               "%s %s %s %s" % (multi0, ra, rb, rc))
+        u = c("bench-undo")
+        report(u and rgba_at(va, 30, 30)[:3] != (255, 0, 0) and rgba_at(vb, 30, 140)[:3] != (255, 0, 0),
+               "4.5.0 Couleur sur deux calques : une seule étape d'annulation", str(u))
+        c("vsel-click:30:30"); c("vsel-click:30:140:1")
+        okz = c("lpe-add:type=zigzag;size=6;ridges=10")
+        xa, xb = vxml(va), vxml(vb)
+        report(okz and xa.count("<lpe>") == 1 and xb.count("<lpe>") == 1,
+               "4.5.0 Effet vivant ajouté sur deux calques", "%d %d" % (xa.count("<lpe>"), xb.count("<lpe>")))
+        u = c("bench-undo")
+        report(u and "<lpe>" not in vxml(va) and "<lpe>" not in vxml(vb),
+               "4.5.0 Effet sur deux calques : une seule étape d'annulation", str(u))
+        c("vsel-click:120:30")
+        c("lpe-add:type=twist;angle=20")
+        oks = c("style-save:Essai lot 4")
+        c("vsel-click:30:30"); c("vsel-click:30:140:1")
+        oka = c("style-apply:Essai lot 4")
+        report(oks and oka and "type=twist" in vxml(vb) and vxml(va).count("type=twist") == 2,
+               "4.5.0 Style graphique appliqué sur deux calques",
+               "%d %d" % (vxml(va).count("type=twist"), vxml(vb).count("type=twist")))
+        c("style-delete:Essai lot 4")
+        oksw = c("swap-fill-stroke")
+        u = c("bench-undo")
+        report(oksw and u, "4.5.0 Permuter fond et contour sur deux calques (une étape)")
+        im.delete()
+
+        # 2. D3 : dessiner derrière / à l'intérieur
+        im, vl, c = scene(300, 200, [square(10, 10, 40), square(100, 10, 40)])
+        c("select-at:120:30")
+        okm = c("draw-mode:1")
+        okr = c("add-rect:110:20:20:20")
+        nm = [n for _, n in names4(vl)]
+        report(okm and okr and nm[1:] == ["Formes 1", "Rectangle", "Formes 2"],
+               "4.5.0 Dessiner derrière : juste derrière l'objet sélectionné", " ".join(nm))
+        c("select-none")
+        c("add-rect:200:100:20:20")
+        nm = [n for _, n in names4(vl)]
+        report(nm[1] == "Rectangle" and len(nm) == 5,
+               "4.5.0 Dessiner derrière sans sélection : tout en bas du calque", " ".join(nm))
+        u = c("bench-undo")
+        c("select-at:30:30")
+        c("draw-mode:2")
+        n0 = vxml(vl).count("<path ")
+        oki = c("add-rect:40:40:30:30")
+        x = vxml(vl)
+        report(oki and 'clip="1"' in x and alpha_at(vl, 65, 65) == 0 and alpha_at(vl, 45, 45) > 0
+               and x.count("<path ") == n0 + 2,
+               "4.5.0 Dessiner à l'intérieur : groupe d'écrêtage, rien hors de l'objet",
+               "%d %d" % (alpha_at(vl, 65, 65), alpha_at(vl, 45, 45)))
+        oki2 = c("add-rect:15:15:5:5")
+        x2 = vxml(vl)
+        report(oki2 and x2.count('clip="1"') == 1 and x2.count("<path ") == n0 + 3,
+               "4.5.0 Dessiner à l'intérieur : l'objet suivant va dans le même groupe")
+        c("bench-undo")
+        u = c("bench-undo")
+        report(u and 'clip="1"' not in vxml(vl) and vxml(vl).count("<path ") == n0,
+               "4.5.0 Dessiner à l'intérieur : une étape d'annulation par objet", str(u))
+        c("draw-mode:0")
+        okc = c("draw-mode-cycle")
+        c("select-none"); c("add-rect:200:150:10:10")
+        nm = [n for _, n in names4(vl)]
+        c("draw-mode:0")
+        report(okc and nm[1] == "Rectangle", "4.5.0 Maj+D : mode de dessin suivant (normal → derrière)",
+               " ".join(nm))
+        im.delete()
+
+        # 3. D4 : modification globale (même forme, même taille, même aspect ; calque / document)
+        im, va, c = scene(400, 300, [square(10, 10, 30), square(60, 10, 30), square(110, 10, 30),
+                                     square(10, 80, 60), ([(200, 10), (260, 10), (230, 60)], True)])
+        c("select-at:20:20")
+        n_shape = vcmd(im, "global-edit:1:0:0.5") and run("chopgimp-vobjects-command", image=im,
+                                                          command="global-edit:1:0:0.5").index(2)
+        n_size = run("chopgimp-vobjects-command", image=im, command="global-edit:3:0:0.5").index(2)
+        report(n_shape == 4 and n_size == 3,
+               "4.5.0 Modification globale : même forme (4), même forme et taille (3)",
+               "%s %s" % (n_shape, n_size))
+        okf = c("fill-color:00ff00")
+        report(okf and rgba_at(va, 125, 25)[:3] == (0, 255, 0) and rgba_at(va, 40, 110)[:3] != (0, 255, 0),
+               "4.5.0 Modification globale : la couleur change sur les objets identiques",
+               "%s %s" % (rgba_at(va, 125, 25), rgba_at(va, 40, 110)))
+        c("select-at:40:110")
+        n_look = run("chopgimp-vobjects-command", image=im, command="global-edit:4:0:0.5").index(2)
+        report(n_look == 2, "4.5.0 Modification globale : même aspect", str(n_look))
+        pc = Gimp.Path.new(im, "C"); im.insert_path(pc, None, 0)
+        st = pc.bezier_stroke_new_moveto(300, 200)
+        for px, py in ((330, 200), (330, 230), (300, 230)):
+            pc.bezier_stroke_lineto(st, px, py)
+        pc.stroke_close(st)
+        vc = Gimp.VectorLayer.new(im, pc); im.insert_layer(vc, None, 0); vc.refresh()
+        im.set_selected_layers([vc]); c("adopt")
+        im.set_selected_layers([va]); c("select-at:20:20")
+        okd = c("global-edit:3:1:0.5")
+        report(okd and vq4(im, "multi") == "2 4",
+               "4.5.0 Modification globale dans tout le document (deux calques)", vq4(im, "multi"))
+        im.delete()
+
+        # 4. G1 : objets glissés d'un document à l'autre ; SVG collé dans le calque actif
+        im, va, c = scene(300, 200, [square(10, 10, 40), square(100, 10, 40)])
+        im2 = Gimp.Image.new(300, 200, Gimp.ImageBaseType.RGB)
+        bg = Gimp.Layer.new(im2, "Fond", 300, 200, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im2.insert_layer(bg, None, 0)
+        im2.set_selected_layers([bg])
+        c("select-at:30:30")
+        n2 = len(im2.get_layers())
+        okg = c("drag-copy-to:%d:200:150" % im2.get_id())
+        sel2 = im2.get_selected_layers()
+        v2 = sel2[0] if len(sel2) == 1 and isinstance(sel2[0], Gimp.VectorLayer) else None
+        report(okg and v2 is not None and len(im2.get_layers()) == n2 + 1 and nobj(v2) == 1
+               and alpha_at(v2, 200, 150) > 0 and nobj(va) == 2,
+               "4.5.0 Objet glissé sur le canevas d'un autre document (nouveau calque vectoriel, copie)",
+               "%s %d" % (okg, len(im2.get_layers())))
+        okg2 = c("drag-copy-to:%d" % im2.get_id())
+        report(okg2 and len(im2.get_layers()) == n2 + 1 and nobj(v2) == 2 and alpha_at(v2, 30, 30) > 0,
+               "4.5.0 Objet glissé vers le calque vectoriel actif d'un autre document, même place")
+        u = vcmd(im2, "bench-undo")
+        report(u and nobj(v2) == 1, "4.5.0 Glisser entre documents : une étape d'annulation", str(u))
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">'
+               '<rect x="2" y="2" width="30" height="20" fill="#cc2020"/></svg>')
+        im2.set_selected_layers([v2])
+        nl = len(im2.get_layers())
+        r = run("chopgimp-vobjects-command", image=im2, command="paste-svg:" + svg)
+        report(r is not None and bool(r.index(1)) and len(im2.get_layers()) == nl and nobj(v2) == 2,
+               "4.5.0 SVG (Illustrator / Inkscape) collé dans le calque vectoriel actif",
+               "%d calques, %d objets" % (len(im2.get_layers()), nobj(v2)))
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        rc = open(os.path.join(Gimp.sysconf_directory(), "shortcutsrc"), encoding="utf-8").read()
+        report("app.layers-vobjects-draw-inside" in ui and "app.layers-vobjects-global-edit" in ui
+               and '"layers-vobjects-draw-mode-cycle" "<Shift>d"' in rc,
+               "4.5.0 Menus Vecteur > Mode de dessin, Sélectionner > Modification globale ; Maj+D")
+        for i in (im, im2):
+            i.delete()
+    except Exception:
+        report(False, "4.5.0 Lot 4", traceback.format_exc().replace("\n", " | ")[:500])
+
+    # 4.5.0 : brosses libres (GPS, CC-BY-SA 3.0 ; David Revoy, CC-BY 3.0)
+    try:
+        bdir = os.path.join(Gimp.data_directory(), "brushes")
+        cats = sorted(d for d in os.listdir(bdir) if d.startswith("ChopGimp-"))
+        nb = sum(len(os.listdir(os.path.join(bdir, d))) for d in cats)
+        found = [n for n in ("O_Oils 1", "A - 15 Speed Blocking Knife", "P_Graphite Pencil",
+                             "A-4 Fairy Dust", "L_Foliage 1") if Gimp.Brush.get_by_name(n)]
+        presets = [f for f in os.listdir(os.path.join(Gimp.data_directory(), "tool-presets", "PhotoGIMP"))
+                   if f.startswith("Libre-")]
+        credits = os.path.exists("/app/share/licenses/chopgimp-brushes/CREDITS.txt")
+        report(len(cats) == 8 and nb == 57 and len(found) == 5 and len(presets) == 11 and credits,
+               "4.5.0 Brosses libres (8 catégories, 57 brosses, 11 préréglages, crédits)",
+               "%d cat., %d brosses, %d trouvées, %d préréglages" % (len(cats), nb, len(found), len(presets)))
+    except Exception:
+        report(False, "4.5.0 Brosses libres", traceback.format_exc().replace("\n", " | ")[:300])
+
+    try:
+        img = Gimp.Image.new(120, 120, Gimp.ImageBaseType.RGB)
+        bg = Gimp.Layer.new(img, "bg", 120, 120, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        img.insert_layer(bg, None, 0)
+        made = vcmd(img, "new-empty-layer")
+        vl = img.get_selected_layers()[0]
+        empty = vl.is_vector_layer() and "<path " not in vxml(vl)
+        vcmd(img, 'paste-svg:<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+                  '<rect width="20" height="20" fill="red"/></svg>')
+        inside = len(img.get_layers()) == 2 and vxml(vl).count("<path ") == 1
+        report(made and empty and inside, "4.5.0 Nouveau calque vectoriel vide (puis objet ajouté dedans)",
+               "créé=%s vide=%s ajout=%s" % (made, empty, inside))
+        img.delete()
+    except Exception:
+        report(False, "4.5.0 Nouveau calque vectoriel vide", traceback.format_exc().replace("\n", " | ")[:300])
+
+    try:
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        lui = open(os.path.join(Gimp.data_directory(), "menus", "layers-menu.ui"), encoding="utf-8").read()
+        sc = open(os.path.join(Gimp.sysconf_directory(), "shortcutsrc"), encoding="utf-8").read()
+        m = re.search(r'\(action "view-snap-enabled"[^)]*\)', sc)
+        icon = os.path.exists("/app/share/gimp/3.0/icons/Default/scalable/apps/chopgimp-magnet-symbolic.svg") or \
+            any(os.path.exists(os.path.join(Gimp.data_directory(), "icons", t, "scalable", "apps",
+                                            "chopgimp-magnet-symbolic.svg"))
+                for t in os.listdir(os.path.join(Gimp.data_directory(), "icons")))
+        report("app.view-snap-enabled" in ui and bool(m and "semicolon" in m.group(0)) and icon,
+               "4.5.0 Magnétisme : interrupteur général (menu, Ctrl+Maj+;, icône aimant)",
+               "menu=%s raccourci=%s icône=%s" % ("app.view-snap-enabled" in ui, bool(m), icon))
+        report("app.layers-new-vector-layer" in ui and "app.layers-new-vector-layer" in lui,
+               "4.5.0 Menus : Calque > Nouveau calque vectoriel (et clic droit du panneau)")
+    except Exception:
+        report(False, "4.5.0 Magnétisme / menus", traceback.format_exc().replace("\n", " | ")[:300])
 
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()

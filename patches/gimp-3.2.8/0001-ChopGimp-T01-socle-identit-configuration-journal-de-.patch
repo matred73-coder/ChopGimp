@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 01/23] =?UTF-8?q?ChopGimp=20T01:=20socle=20:=20identit?=
+Subject: [PATCH 01/24] =?UTF-8?q?ChopGimp=20T01:=20socle=20:=20identit?=
  =?UTF-8?q?=C3=A9,=20configuration,=20journal=20de=20session,=20rapport=20?=
  =?UTF-8?q?de=20plantage?=
 MIME-Version: 1.0
@@ -15,7 +15,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/chopgimp-crash.h                     |  35 ++
  app/core/gimp-user-install.c             |  10 +-
  app/core/gimptooloptions.c               |  18 +
- app/display/gimpdisplayshell-callbacks.c |  85 ++-
+ app/display/gimpdisplayshell-callbacks.c |  90 ++-
  app/errors.c                             |   9 +
  app/gimpcoreapp.h                        |   2 +-
  app/gui/gimpdbusservice.h                |   2 +-
@@ -23,11 +23,11 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/plug-in/gimppluginmanager-call.c     |   5 +
  app/widgets/gimpcriticaldialog.c         |  68 ++-
  app/widgets/gimpcriticaldialog.h         |   2 +
- app/widgets/gimpmenumodel.c              |  19 +-
+ app/widgets/gimpmenumodel.c              |  34 +-
  app/widgets/gimpmenumodel.h              |   3 +
  app/widgets/gimpuimanager.c              |   8 +
  libgimpbase/gimpenv.c                    |  18 +-
- 17 files changed, 1013 insertions(+), 20 deletions(-)
+ 17 files changed, 1033 insertions(+), 20 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -876,7 +876,7 @@ index db2dafb..91a80cd 100644
      g_print ("Parsing '%s'\n", gimp_file_get_utf8_name (file));
  
 diff --git a/app/display/gimpdisplayshell-callbacks.c b/app/display/gimpdisplayshell-callbacks.c
-index 6cbd719..2a0cb39 100644
+index 6cbd719..5713ce1 100644
 --- a/app/display/gimpdisplayshell-callbacks.c
 +++ b/app/display/gimpdisplayshell-callbacks.c
 @@ -20,6 +20,7 @@
@@ -887,7 +887,26 @@ index 6cbd719..2a0cb39 100644
  #include "libgimpmath/gimpmath.h"
  #include "libgimpwidgets/gimpwidgets.h"
  
-@@ -634,6 +635,88 @@ gimp_display_shell_canvas_draw_image (GimpDisplayShell *shell,
+@@ -36,6 +37,7 @@
+ #include "widgets/gimpuimanager.h"
+ 
+ #include "gimpcanvasitem.h"
++#include "chopgimp-outline-view.h"
+ #include "gimpdisplay.h"
+ #include "gimpdisplayshell.h"
+ #include "gimpdisplayshell-appearance.h"
+@@ -617,6 +619,10 @@ gimp_display_shell_canvas_draw_image (GimpDisplayShell *shell,
+   /*  finally, draw all the remaining image window stuff on top
+    */
+ 
++  /*  ChopGimp 4.5.0 (lot 3): « Vue tracés » over the rendering  */
++  if (shell->show_image)
++    chopgimp_outline_view_draw (shell, cr);
++
+   /* draw canvas items */
+   cairo_save (cr);
+ 
+@@ -634,6 +640,88 @@ gimp_display_shell_canvas_draw_image (GimpDisplayShell *shell,
    gimp_display_shell_selection_restart (shell);
  }
  
@@ -976,7 +995,7 @@ index 6cbd719..2a0cb39 100644
  static void
  gimp_display_shell_canvas_draw_drop_zone (GimpDisplayShell *shell,
                                            cairo_t          *cr)
-@@ -642,7 +725,7 @@ gimp_display_shell_canvas_draw_drop_zone (GimpDisplayShell *shell,
+@@ -642,7 +730,7 @@ gimp_display_shell_canvas_draw_drop_zone (GimpDisplayShell *shell,
  
    gimp_display_shell_draw_background (shell, cr);
  
@@ -1226,7 +1245,7 @@ index b1254e9..f339c70 100644
  
  struct _GimpCriticalDialogClass
 diff --git a/app/widgets/gimpmenumodel.c b/app/widgets/gimpmenumodel.c
-index 94bf329..f1c981c 100644
+index 94bf329..81c3174 100644
 --- a/app/widgets/gimpmenumodel.c
 +++ b/app/widgets/gimpmenumodel.c
 @@ -514,7 +514,19 @@ gimp_menu_model_is_mutable (GMenuModel* model)
@@ -1250,7 +1269,29 @@ index 94bf329..f1c981c 100644
  
  GimpMenuModel *
  gimp_menu_model_new (GimpUIManager *manager,
-@@ -893,7 +905,10 @@ gimp_menu_model_initialize (GimpMenuModel *model,
+@@ -817,6 +829,21 @@ gimp_menu_model_initialize (GimpMenuModel *model,
+ 
+           action = gimp_ui_manager_find_action (model->priv->manager, NULL, action_name);
+ 
++          /*  ChopGimp 4.4.0: an entry whose action does not exist (a
++           *  plug-in that failed to load, an old menu file) is left out
++           *  instead of crashing at startup
++           */
++          if (! action)
++            {
++              g_printerr ("ChopGimp: menu entry without action « %s », left out\n", action_name);
++              g_clear_object (&item);
++              g_free (label);
++              g_free (action_name);
++              g_clear_object (&subsection);
++              g_clear_object (&submenu);
++              continue;
++            }
++
+           if (model->priv->manager->store_action_paths)
+             {
+               /* Special-case the main menu manager when constructing it as
+@@ -893,7 +920,10 @@ gimp_menu_model_initialize (GimpMenuModel *model,
        g_clear_object (&submenu);
      }
  

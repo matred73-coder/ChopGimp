@@ -1,18 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 05/23] ChopGimp T04: barre d'options
+Subject: [PATCH 05/24] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/gimpoptionsbar.c       | 3967 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.c       | 4069 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   52 +
- app/display/meson.build            |    7 +
+ app/display/meson.build            |   10 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 +++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 5115 insertions(+), 31 deletions(-)
+ 7 files changed, 5220 insertions(+), 31 deletions(-)
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
@@ -20,10 +20,10 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..838b71f
+index 0000000..766c3df
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,3967 @@
+@@ -0,0 +1,4069 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -259,18 +259,22 @@ index 0000000..838b71f
 +  /*  3.29.0: Courbure, Crayon vectoriel, Lissage  */
 +  { "gimp-curvature-tool",         { "enable-fill", "fill-foreground", "@fill-opacity",
 +                                     "|", "enable-stroke", "stroke-foreground", "stroke-width",
-+                                     "@stroke-opacity", "|", "add-to-vector-layer", NULL } },
++                                     "@stroke-opacity", "|", "add-to-vector-layer", "@drawmode", NULL } },
 +  { "gimp-vpencil-tool",           { "fidelity", "keep-selected", "|", "enable-stroke",
 +                                     "stroke-foreground", "stroke-width", "@stroke-opacity",
 +                                     "|", "enable-fill", "fill-foreground",
-+                                     "|", "add-to-vector-layer", NULL } },
++                                     "|", "add-to-vector-layer", "@drawmode", NULL } },
 +  { "gimp-vsmooth-tool",           { "brush-radius", "smooth-strength", NULL } },
++  /*  4.4.0: Cutter, gouttière des cases de BD  */
++  { "gimp-vknife-tool",            { "knife-gap", NULL } },
++  /*  4.4.0: Animation  */
++  { "gimp-animation-tool",         { "anim-mode", "|", "anim-auto-key", "anim-pick", NULL } },
 +  /*  3.30.0: Pinceau goutte  */
 +  { "gimp-vblob-tool",             { "blob-size", "blob-fidelity", "|", "enable-stroke",
 +                                     "stroke-foreground", "@stroke-opacity", "|",
 +                                     "fill-foreground", "@fill-opacity", "|",
 +                                     "blob-merge-selection-only",
-+                                     "blob-keep-selected", NULL } },
++                                     "blob-keep-selected", "|", "@drawmode", NULL } },
 +  /*  3.31.0: Plan de travail, Grille de perspective  */
 +  { "gimp-artboard-tool",          { "artboard-move-artwork", "artboard-fit-canvas", NULL } },
 +  { "gimp-perspective-grid-tool",  { "pgrid-type", "pgrid-cell", "pgrid-opacity", "|",
@@ -282,7 +286,7 @@ index 0000000..838b71f
 +                                     "|", "enable-fill", "fill-foreground", "@fill-opacity",
 +                                     "|", "enable-stroke", "stroke-foreground", "stroke-width",
 +                                     "@stroke-opacity", "@stroke-dash", "|",
-+                                     "add-to-vector-layer", "|", "@pathfinder", NULL } },
++                                     "add-to-vector-layer", "@drawmode", "|", "@pathfinder", NULL } },
 +  { "gimp-shape-builder-tool",     { "@pathfinder", "|", "@vobjects", NULL } },
 +  /*  3.29.5: the objects first: at equal priority the rightmost item
 +   *  goes first into « ⋯ », so the « Rayon » of the dynamic corners stays
@@ -300,7 +304,7 @@ index 0000000..838b71f
 +                                     "|", "enable-fill", "fill-foreground", "@fill-opacity",
 +                                     "|", "enable-stroke", "stroke-foreground", "stroke-width",
 +                                     "@stroke-opacity", "@stroke-dash",
-+                                     "|", "add-to-vector-layer", "@vector-layer",
++                                     "|", "add-to-vector-layer", "@vector-layer", "@drawmode",
 +                                     "|", "@pathfinder", NULL } },
 +};
 +
@@ -338,7 +342,7 @@ index 0000000..838b71f
 +    "spiral-turns", "spiral-decay", "arc-closed", "arc-concave", "grid-rows",
 +    "grid-cols", "grid-frame", "mix", "load", "fluidity", "pressure-mix",
 +    "@mixpresets",
-+    "add-to-vector-layer", NULL
++    "add-to-vector-layer", "@drawmode", NULL
 +  };
 +  static const gchar *const low[] =     /*  first ones in « ⋯ »  */
 +  {
@@ -745,6 +749,66 @@ index 0000000..838b71f
 +
 +  gtk_widget_show_all (row);
 +  return row;
++}
++
++/*  ChopGimp 4.5.0 (lot 4) D3: the draw mode of the drawing tools (Maj+D
++ *  cycles), shared by all the bars
++ */
++static void
++gimp_options_bar_draw_mode_changed (GtkComboBox *combo,
++                                    gpointer     data)
++{
++  gint active = gtk_combo_box_get_active (combo);
++
++  if (active >= 0)
++    chopgimp_vobjects_set_draw_mode ((ChopGimpDrawMode) active);
++}
++
++static void
++gimp_options_bar_draw_mode_notify (GtkComboBox *combo,
++                                   gint         mode)
++{
++  g_signal_handlers_block_by_func (combo, gimp_options_bar_draw_mode_changed, NULL);
++  gtk_combo_box_set_active (combo, mode);
++  g_signal_handlers_unblock_by_func (combo, gimp_options_bar_draw_mode_changed, NULL);
++}
++
++static void
++gimp_options_bar_draw_mode_destroyed (GtkWidget *combo,
++                                      GClosure  *closure)
++{
++  chopgimp_vobjects_draw_mode_unwatch (closure);
++}
++
++static GtkWidget *
++gimp_options_bar_draw_mode_combo (void)
++{
++  GtkWidget *combo = gtk_combo_box_text_new ();
++  GClosure  *closure;
++
++  for (gint i = CHOPGIMP_DRAW_NORMAL; i <= CHOPGIMP_DRAW_INSIDE; i++)
++    gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo),
++                                    chopgimp_vobjects_draw_mode_label (i));
++
++  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), chopgimp_vobjects_get_draw_mode ());
++  gtk_widget_set_can_focus (combo, FALSE);
++  gimp_help_set_help_data (combo,
++                           _("Où vont les nouveaux objets : au-dessus (normal), juste "
++                             "derrière l'objet sélectionné (ou tout en bas), ou à "
++                             "l'intérieur de l'objet sélectionné (il devient un masque "
++                             "d'écrêtage). Maj+D : mode suivant"), NULL);
++
++  g_signal_connect (combo, "changed",
++                    G_CALLBACK (gimp_options_bar_draw_mode_changed), NULL);
++
++  closure = chopgimp_vobjects_draw_mode_watch (G_CALLBACK (gimp_options_bar_draw_mode_notify),
++                                               combo);
++  g_signal_connect (combo, "destroy",
++                    G_CALLBACK (gimp_options_bar_draw_mode_destroyed), closure);
++
++  gtk_widget_show (combo);
++
++  return combo;
 +}
 +
 +/*  ChopGimp: quick pressure curve of the current input device  */
@@ -2630,6 +2694,13 @@ index 0000000..838b71f
 +      return gimp_options_bar_align_row (GIMP_CONTEXT (options)->gimp);
 +    }
 +
++  /*  ChopGimp 4.5.0 (lot 4) D3: Dessin normal / derrière / à l'intérieur  */
++  if (! strcmp (prop, "@drawmode"))
++    {
++      *title = _("Dessin");
++      return gimp_options_bar_draw_mode_combo ();
++    }
++
 +  /*  ChopGimp lot V2: the selected objects of a vector layer  */
 +  if (! strcmp (prop, "@vobjects"))
 +    return chopgimp_vobject_bar_new (GIMP_CONTEXT (options)->gimp,
@@ -2906,6 +2977,24 @@ index 0000000..838b71f
 + */
 +#define BAR_STATE_KEY   "chopgimp-bar-state"
 +#define BAR_ROW_LABEL   "chopgimp-bar-row-label"
++
++/*  4.5.0: two lines all the time (see gimp_options_bar_new)  */
++#define bar_fixed(st) ((st)->row2 && \
++                       g_object_get_data (G_OBJECT ((st)->row2), "chopgimp-bar-fixed"))
++
++/*  the bar keeps the highest height it had: no jump of the canvas  */
++static void
++bar_rows_size_allocate (GtkWidget     *rows,
++                        GtkAllocation *allocation,
++                        gpointer       data)
++{
++  gint h;
++
++  gtk_widget_get_size_request (rows, NULL, &h);
++
++  if (allocation->height > h)
++    gtk_widget_set_size_request (rows, -1, allocation->height);
++}
 +#define BAR_HYSTERESIS  24
 +
 +typedef struct
@@ -3257,7 +3346,7 @@ index 0000000..838b71f
 +  if (st->row2)
 +    {
 +      gtk_widget_set_margin_start (st->row2, fixed);
-+      gtk_widget_set_visible (st->row2, last >= 0);
++      gtk_widget_set_visible (st->row2, last >= 0 || bar_fixed (st));
 +    }
 +
 +  /*  « ⋯ » menu: one row per item, its name in front when needed  */
@@ -3572,7 +3661,7 @@ index 0000000..838b71f
 +      for (iter = children; iter; iter = iter->next)
 +        gtk_widget_destroy (iter->data);
 +      g_list_free (children);
-+      gtk_widget_set_visible (st->row2, FALSE);
++      gtk_widget_set_visible (st->row2, bar_fixed (st));
 +    }
 +  g_list_free (st->row2_seps);
 +  st->row2_seps = NULL;
@@ -3843,6 +3932,19 @@ index 0000000..838b71f
 +    gtk_box_pack_start (GTK_BOX (rows), st->row2, FALSE, FALSE, 0);
 +    gtk_widget_set_no_show_all (st->row2, TRUE);
 +    gtk_widget_set_visible (st->row2, FALSE);
++
++    /*  4.5.0: always two lines of the same height, and the bar never gets
++     *  lower again: the canvas does not move when the tool changes
++     *  (CHOPGIMP_NO_BAR_FIXED=1: one line when it fits, as before)
++     */
++    if (! g_getenv ("CHOPGIMP_NO_BAR_FIXED"))
++      {
++        gtk_box_set_homogeneous (GTK_BOX (rows), TRUE);
++        gtk_widget_set_visible (st->row2, TRUE);
++        g_object_set_data (G_OBJECT (st->row2), "chopgimp-bar-fixed", GINT_TO_POINTER (1));
++        g_signal_connect (rows, "size-allocate",
++                          G_CALLBACK (bar_rows_size_allocate), NULL);
++      }
 +  }
 +
 +  /*  « ⚡ » : Aperçu rapide / Rendu en arrière-plan (display preferences,
@@ -4050,14 +4152,17 @@ index 0000000..bb31c46
 +void        chopgimp_options_bar_set_global_hooks (GObject                        *options,
 +                                                   const ChopGimpGlobalColorHooks *hooks);
 diff --git a/app/display/meson.build b/app/display/meson.build
-index c8450bf..63c772e 100644
+index c8450bf..8858900 100644
 --- a/app/display/meson.build
 +++ b/app/display/meson.build
-@@ -42,6 +42,11 @@ libappdisplay_sources = [
+@@ -42,6 +42,14 @@ libappdisplay_sources = [
    'gimpcanvasprogress.c',
    'gimpcanvasproxygroup.c',
    'gimpcanvasrectangle.c',
 +  'chopgimp-canvasartboards.c',
++  'chopgimp-outline-view.c',
++  'chopgimp-canvasonion.c',
++  'chopgimp-canvasrig.c',
 +  'chopgimp-canvashighlight.c',
 +  'chopgimp-canvastrace.c',
 +  'chopgimp-statusbar-info.c',
@@ -4065,7 +4170,7 @@ index c8450bf..63c772e 100644
    'gimpcanvasrectangleguides.c',
    'gimpcanvassamplepoint.c',
    'gimpcanvastextcursor.c',
-@@ -86,6 +91,8 @@ libappdisplay_sources = [
+@@ -86,6 +94,8 @@ libappdisplay_sources = [
    'gimpdisplayshell.c',
    'gimpmodifiersmanager.c',
    'gimpimagewindow.c',

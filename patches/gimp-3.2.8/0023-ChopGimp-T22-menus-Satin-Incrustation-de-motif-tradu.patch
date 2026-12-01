@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 23/23] ChopGimp T22: menus, Satin / Incrustation de motif,
+Subject: [PATCH 23/24] ChopGimp T22: menus, Satin / Incrustation de motif,
  traductions
 
 Anciens patchs : 0012, 0027, 0139, 0145, 0164.
@@ -9,8 +9,8 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  app/actions/tools-commands.c               |  198 ++
  app/display/chopgimp-statusbar-info.c      |  389 ++++
  app/display/chopgimp-statusbar-info.h      |   27 +
- app/display/gimpstatusbar.c                |   35 +
- app/display/gimpstatusbar.h                |    3 +
+ app/display/gimpstatusbar.c                |  129 ++
+ app/display/gimpstatusbar.h                |    4 +
  app/menus/filters-menu.c                   |    8 +-
  app/operations/gimpoperationinnereffects.c |  562 +++++
  app/operations/gimpoperationinnereffects.h |   88 +
@@ -21,7 +21,7 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  po-python/fr.po                            |   17 +
  po-script-fu/fr.po                         |   32 +
  po/fr.po                                   | 2201 +++++++++++++++++++-
- 15 files changed, 3874 insertions(+), 33 deletions(-)
+ 15 files changed, 3969 insertions(+), 33 deletions(-)
  create mode 100644 app/display/chopgimp-statusbar-info.c
  create mode 100644 app/display/chopgimp-statusbar-info.h
  create mode 100644 app/operations/gimpoperationinnereffects.c
@@ -713,10 +713,15 @@ index 0000000..52abbf0
 +                                               GimpImage *image);
 +void        chopgimp_statusbar_info_update    (GtkWidget *info);
 diff --git a/app/display/gimpstatusbar.c b/app/display/gimpstatusbar.c
-index 359f85e..c2edb71 100644
+index 359f85e..1d5be29 100644
 --- a/app/display/gimpstatusbar.c
 +++ b/app/display/gimpstatusbar.c
-@@ -47,6 +47,7 @@
+@@ -43,10 +43,12 @@
+ 
+ #include "gimpdisplay.h"
+ #include "gimpdisplayshell.h"
++#include "gimpdisplayshell-appearance.h"
+ #include "gimpdisplayshell-scale.h"
  #include "gimpimagewindow.h"
  #include "gimpscalecombobox.h"
  #include "gimpstatusbar.h"
@@ -724,7 +729,16 @@ index 359f85e..c2edb71 100644
  
  #include "gimp-intl.h"
  
-@@ -331,6 +332,13 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
+@@ -105,6 +107,8 @@ static gboolean gimp_statusbar_progress_message   (GimpProgress      *progress,
+                                                    const gchar       *message);
+ static void     gimp_statusbar_progress_canceled  (GtkWidget         *button,
+                                                    GimpStatusbar     *statusbar);
++static void     chopgimp_statusbar_snap_toggled (GtkToggleButton *button,
++                                                 GimpStatusbar   *statusbar);
+ static void     gimp_statusbar_soft_proof_button_toggled
+                                                   (GtkWidget         *button,
+                                                    GimpStatusbar     *statusbar);
+@@ -331,6 +335,13 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
                      G_CALLBACK (gimp_statusbar_scale_changed),
                      statusbar);
  
@@ -738,7 +752,126 @@ index 359f85e..c2edb71 100644
    g_signal_connect (statusbar->scale_combo, "entry-activated",
                      G_CALLBACK (gimp_statusbar_scale_activated),
                      statusbar);
-@@ -1300,6 +1308,21 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+@@ -432,6 +443,29 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
+                     G_CALLBACK (gimp_statusbar_progress_canceled),
+                     statusbar);
+ 
++  /*  ChopGimp 4.5.0: the magnet (« Activer le magnétisme »), on the
++   *  right of the soft-proofing button
++   */
++  statusbar->chopgimp_snap_button = gtk_toggle_button_new ();
++  gtk_widget_set_can_focus (statusbar->chopgimp_snap_button, FALSE);
++  gtk_button_set_relief (GTK_BUTTON (statusbar->chopgimp_snap_button),
++                         GTK_RELIEF_NONE);
++  image = gtk_image_new_from_icon_name ("chopgimp-magnet", GTK_ICON_SIZE_MENU);
++  gtk_container_add (GTK_CONTAINER (statusbar->chopgimp_snap_button), image);
++  gtk_widget_set_visible (image, TRUE);
++  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (statusbar->chopgimp_snap_button), TRUE);
++  gtk_box_pack_end (GTK_BOX (hbox), statusbar->chopgimp_snap_button, FALSE, FALSE, 0);
++  gimp_statusbar_add_size_widget (statusbar, statusbar->chopgimp_snap_button);
++  gtk_widget_set_visible (statusbar->chopgimp_snap_button, TRUE);
++  gimp_help_set_help_data (statusbar->chopgimp_snap_button,
++                           _("Magnétisme (Ctrl+Maj+;) : enfoncé, les options de "
++                             "Affichage > Magnétisme s'appliquent ; relâché, plus "
++                             "rien ne s'aimante"),
++                           NULL);
++  g_signal_connect (statusbar->chopgimp_snap_button, "toggled",
++                    G_CALLBACK (chopgimp_statusbar_snap_toggled),
++                    statusbar);
++
+   /* soft proofing button */
+   statusbar->soft_proof_button = gtk_toggle_button_new();
+   gtk_widget_set_can_focus (statusbar->soft_proof_button, FALSE);
+@@ -1243,6 +1277,70 @@ gimp_statusbar_new (void)
+   return g_object_new (GIMP_TYPE_STATUSBAR, NULL);
+ }
+ 
++/*  ChopGimp 4.5.0: the magnet of the status bar = « Activer le magnétisme »  */
++static void
++chopgimp_statusbar_snap_toggled (GtkToggleButton *button,
++                                 GimpStatusbar   *statusbar)
++{
++  gboolean active = gtk_toggle_button_get_active (button);
++
++  if (statusbar->shell &&
++      active != gimp_display_shell_get_snap_enabled (statusbar->shell))
++    {
++      gimp_display_shell_set_snap_enabled (statusbar->shell, active);
++      gimp_statusbar_push_temp (statusbar, GIMP_MESSAGE_INFO, "chopgimp-magnet", "%s",
++                                active ? _("Magnétisme activé")
++                                       : _("Magnétisme désactivé"));
++    }
++}
++
++static void
++chopgimp_statusbar_snap_sync (GObject       *options,
++                              GParamSpec    *pspec,
++                              GimpStatusbar *statusbar)
++{
++  GtkToggleButton *button = GTK_TOGGLE_BUTTON (statusbar->chopgimp_snap_button);
++
++  if (! button || ! statusbar->shell)
++    return;
++
++  g_signal_handlers_block_by_func (button, chopgimp_statusbar_snap_toggled, statusbar);
++  gtk_toggle_button_set_active (button,
++                                gimp_display_shell_get_snap_enabled (statusbar->shell));
++  g_signal_handlers_unblock_by_func (button, chopgimp_statusbar_snap_toggled, statusbar);
++}
++
++static void
++chopgimp_statusbar_snap_watch (GimpStatusbar *statusbar,
++                               gboolean       watch)
++{
++  GimpDisplayOptions *all[3];
++
++  if (! statusbar->shell)
++    return;
++
++  all[0] = statusbar->shell->options;
++  all[1] = statusbar->shell->fullscreen_options;
++  all[2] = statusbar->shell->no_image_options;
++
++  for (gint i = 0; i < 3; i++)
++    {
++      if (! all[i])
++        continue;
++
++      if (watch)
++        g_signal_connect_object (all[i], "notify::snap-enabled",
++                                 G_CALLBACK (chopgimp_statusbar_snap_sync),
++                                 statusbar, 0);
++      else
++        g_signal_handlers_disconnect_by_func (all[i], chopgimp_statusbar_snap_sync,
++                                              statusbar);
++    }
++
++  if (watch)
++    chopgimp_statusbar_snap_sync (NULL, NULL, statusbar);
++}
++
+ void
+ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+                           GimpDisplayShell *shell)
+@@ -1253,6 +1351,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+   if (shell == statusbar->shell)
+     return;
+ 
++  chopgimp_statusbar_snap_watch (statusbar, FALSE);
++
+   if (statusbar->shell)
+     {
+       g_signal_handlers_disconnect_by_func (statusbar->shell,
+@@ -1284,6 +1384,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+ 
+   statusbar->shell = shell;
+ 
++  chopgimp_statusbar_snap_watch (statusbar, TRUE);
++
+   g_signal_connect_object (statusbar->shell, "scaled",
+                            G_CALLBACK (gimp_statusbar_shell_scaled),
+                            statusbar, 0);
+@@ -1300,6 +1402,21 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
                        statusbar);
  
    statusbar->gimp = gimp_display_get_gimp (statusbar->shell->display);
@@ -760,7 +893,7 @@ index 359f85e..c2edb71 100644
    if (statusbar->gimp)
      {
        GimpContext *context;
-@@ -2072,6 +2095,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
+@@ -2072,6 +2189,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
  
    g_set_weak_pointer (&statusbar->image, image);
  
@@ -780,10 +913,18 @@ index 359f85e..c2edb71 100644
      {
        g_signal_connect (statusbar->image, "simulation-profile-changed",
 diff --git a/app/display/gimpstatusbar.h b/app/display/gimpstatusbar.h
-index 225d289..62a3aaa 100644
+index 225d289..8940c27 100644
 --- a/app/display/gimpstatusbar.h
 +++ b/app/display/gimpstatusbar.h
-@@ -92,6 +92,9 @@ struct _GimpStatusbar
+@@ -81,6 +81,7 @@ struct _GimpStatusbar
+   guint64              progress_last_update_time;
+ 
+   GtkWidget           *soft_proof_button;
++  GtkWidget           *chopgimp_snap_button;   /* 4.5.0: « Activer le magnétisme » */
+   GtkWidget           *soft_proof_container;
+   GtkWidget           *soft_proof_popover;
+   GtkWidget           *proof_colors_toggle;
+@@ -92,6 +93,9 @@ struct _GimpStatusbar
    GtkWidget           *out_of_gamut_toggle;
  
    GSList              *size_widgets;

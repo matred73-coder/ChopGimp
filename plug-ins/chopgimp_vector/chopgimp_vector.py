@@ -24,7 +24,7 @@ from gi.repository import Gimp, GimpUi, GLib, GObject, Gtk
 
 from chopgimp_common import (ok, fail, pdb_call as call, copy_vector_style,
                              get_parasite_text, set_parasite_text, walk_layers, dialog_box, vbox,
-                             spin_scale, form_grid)
+                             spin_scale, form_grid, vobjects_command, vobjects_query)
 
 AUTHOR = "ChopGimp"
 YEAR = "2026"
@@ -330,13 +330,34 @@ EFFECTS = [
 EFFECT_BY_KEY = {e[0]: e for e in EFFECTS}
 
 
-def read_lpe(layer):
-    text = get_parasite_text(layer, LPE_PARASITE)
+# 4.5.0 : les effets vivants sont ceux des OBJETS sélectionnés (tous les
+# objets du calque sans sélection) : chopgimp-vobjects-query « lpe-get »,
+# chopgimp-vobjects-command « lpe-set:… ». Le parasite de calque
+# « chopgimp-lpe » des anciens fichiers est lu par ChopGimp et passe dans les
+# objets à la première modification. Sans objets vectoriels
+# (CHOPGIMP_NO_VOBJECTS=1), le parasite du calque comme avant.
+
+def objects_mode(image, layer):
+    return bool(vobjects_query(image, layer, "lpe-count"))
+
+
+def lpe_text(effects):
+    text = ""
+    for i, e in enumerate(effects):
+        text += "[%d]\n" % i + "".join("%s=%s\n" % (k, v) for k, v in e.items())
+    return text
+
+
+def read_lpe(layer, image=None):
+    if image is not None and objects_mode(image, layer):
+        text = vobjects_query(image, layer, "lpe-get") or ""
+    else:
+        text = get_parasite_text(layer, LPE_PARASITE)
     if text is None:
         return []
     kf = GLib.KeyFile.new()
     try:
-        kf.load_from_data(text, -1, GLib.KeyFileFlags.NONE)
+        kf.load_from_data(text, len(text.encode("utf-8")), GLib.KeyFileFlags.NONE)
     except Exception:
         return []
     out = []
@@ -348,7 +369,11 @@ def read_lpe(layer):
     return out
 
 
-def write_lpe(layer, effects):
+def write_lpe(layer, effects, image=None):
+    if image is not None and objects_mode(image, layer):
+        vobjects_command(image, layer, "lpe-set:" + lpe_text(effects))
+        Gimp.displays_flush()
+        return
     if not effects:
         try:
             layer.detach_parasite(LPE_PARASITE)
@@ -366,21 +391,25 @@ def write_lpe(layer, effects):
 
 def effects_dialog(image, layer):
     GimpUi.init("chopgimp_vector")
-    original = read_lpe(layer)
+    objects = objects_mode(image, layer)
+    original = read_lpe(layer, image)
     effects = [dict(e) for e in original]
     # réglages de fond / contour que « Ajouter l'effet » peut modifier
     style = (layer.get_enable_fill(), layer.get_fill_color(), layer.get_enable_stroke())
     others = [l for l in walk_layers(image.get_layers())
               if isinstance(l, Gimp.VectorLayer) and l != layer]
 
-    dialog = GimpUi.Dialog(title="Effets vivants — " + layer.get_name(), role="chopgimp-lpe", modal=True)
+    title = "Effets vivants — " + layer.get_name() + (" (objets sélectionnés)" if objects else "")
+    dialog = GimpUi.Dialog(title=title, role="chopgimp-lpe", modal=True)
     dialog.add_button("_Annuler", Gtk.ResponseType.CANCEL)
     dialog.add_button("_OK", Gtk.ResponseType.OK)
     dialog.set_default_size(520, 420)
     box = dialog_box(dialog)
 
-    intro = Gtk.Label(label="Les effets s'appliquent au rendu : le chemin reste modifiable nœud par nœud "
-                            "(outil Sélection directe, A) et l'effet suit en direct.", wrap=True, xalign=0)
+    intro = Gtk.Label(label="Les effets s'appliquent au rendu des objets sélectionnés (tous les objets "
+                            "du calque sans sélection) : le chemin reste modifiable nœud par nœud "
+                            "(outil Sélection directe, A) et l'effet suit en direct. Aussi dans le "
+                            "panneau Aspect (fx).", wrap=True, xalign=0)
     intro.get_style_context().add_class("dim-label")
     box.pack_start(intro, False, False, 0)
 
@@ -404,7 +433,7 @@ def effects_dialog(image, layer):
 
     def apply_now():
         pending[0] = 0
-        write_lpe(layer, effects)
+        write_lpe(layer, effects, image)
         return False
 
     def changed(*_):
@@ -484,6 +513,16 @@ def effects_dialog(image, layer):
     def add(_):
         key = combo.get_active_id()
         _, _, params, shape = EFFECT_BY_KEY[key]
+        if objects and shape:
+            # l'effet fait une forme pleine : ChopGimp passe le contour en fond
+            if pending[0]:
+                GLib.source_remove(pending[0])
+                apply_now()
+            vobjects_command(image, layer, "lpe-add:type=" + key)
+            effects[:] = read_lpe(layer, image)
+            Gimp.displays_flush()
+            rebuild()
+            return
         e = {"type": key, "enabled": "1"}
         for pk, _, lo, hi, default in params:
             e[pk] = str(default)
@@ -504,11 +543,12 @@ def effects_dialog(image, layer):
     resp = dialog.run()
     if pending[0]:
         GLib.source_remove(pending[0])
-    if resp != Gtk.ResponseType.OK:
+    if resp != Gtk.ResponseType.OK and not objects:
         layer.set_enable_fill(style[0])
         layer.set_fill_color(style[1])
         layer.set_enable_stroke(style[2])
-    write_lpe(layer, effects if resp == Gtk.ResponseType.OK else original)
+    # (avec les objets, Annuler : l'étape d'annulation de la fenêtre défait tout)
+    write_lpe(layer, effects if resp == Gtk.ResponseType.OK else original, image)
     dialog.destroy()
 
 

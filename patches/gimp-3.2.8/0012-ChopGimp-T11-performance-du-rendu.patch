@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 12/23] ChopGimp T11: performance du rendu
+Subject: [PATCH 12/24] ChopGimp T11: performance du rendu
 
 Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
 ---
@@ -29,10 +29,10 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/core/gimpgrouplayer.c                     |   54 +-
  app/core/gimpprojection.c                     | 1816 +++++++++-
  app/core/gimpprojection.h                     |    9 +
- app/core/meson.build                          |   12 +
+ app/core/meson.build                          |   14 +
  app/display/gimpcanvasboundary.c              |   65 +-
  app/display/gimpdisplayshell-selection.c      |  296 +-
- app/display/gimpdisplayshell.c                |   36 +
+ app/display/gimpdisplayshell.c                |   41 +
  app/gegl/gimp-gegl-graph-lock.c               |  781 +++++
  app/gegl/gimp-gegl-graph-lock.h               |   60 +
  app/gegl/gimptilehandlervalidate.c            |   51 +
@@ -64,7 +64,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/xcf/xcf-load.c                            |   66 +
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
- 59 files changed, 15893 insertions(+), 283 deletions(-)
+ 59 files changed, 15900 insertions(+), 283 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -8134,7 +8134,7 @@ index ead2692..02aa660 100644
  
  void             gimp_projection_flush             (GimpProjection    *proj);
 diff --git a/app/core/meson.build b/app/core/meson.build
-index 2c8db3b..04ccf7e 100644
+index 2c8db3b..6dfaf8f 100644
 --- a/app/core/meson.build
 +++ b/app/core/meson.build
 @@ -102,6 +102,7 @@ libappcore_sources = [
@@ -8145,10 +8145,12 @@ index 2c8db3b..04ccf7e 100644
    'gimpdrawable-foreground-extract.c',
    'gimpdrawable-gradient.c',
    'gimpdrawable-histogram.c',
-@@ -219,6 +220,15 @@ libappcore_sources = [
+@@ -219,6 +220,17 @@ libappcore_sources = [
    'gimppatternclipboard.c',
    'gimppdbprogress.c',
    'gimppickable-auto-shrink.c',
++  'chopgimp-animation.c',
++  'chopgimp-animation-rig.c',
 +  'chopgimp-alpha-bounds.c',
 +  'chopgimp-artboards.c',
 +  'chopgimp-behind-effects.c',
@@ -8161,7 +8163,7 @@ index 2c8db3b..04ccf7e 100644
    'gimppickable-contiguous-region.cc',
    'gimppickable.c',
    'gimpprogress.c',
-@@ -278,6 +288,7 @@ libappcore = static_library('appcore',
+@@ -278,6 +290,7 @@ libappcore = static_library('appcore',
    dependencies: [
      cairo,
      gegl,
@@ -8169,7 +8171,7 @@ index 2c8db3b..04ccf7e 100644
      gdk_pixbuf,
      libarchive,
      libmypaint,
-@@ -287,5 +298,6 @@ libappcore = static_library('appcore',
+@@ -287,5 +300,6 @@ libappcore = static_library('appcore',
      dl,
      libunwind,
      pango,
@@ -8657,7 +8659,7 @@ index 44a4c19..cf61280 100644
  
    return G_SOURCE_CONTINUE;
 diff --git a/app/display/gimpdisplayshell.c b/app/display/gimpdisplayshell.c
-index 51f28da..7cb82ab 100644
+index 51f28da..d6229a9 100644
 --- a/app/display/gimpdisplayshell.c
 +++ b/app/display/gimpdisplayshell.c
 @@ -55,6 +55,7 @@
@@ -8704,7 +8706,19 @@ index 51f28da..7cb82ab 100644
    display_shell_signals[SCALED] =
      g_signal_new ("scaled",
                    G_TYPE_FROM_CLASS (klass),
-@@ -2153,6 +2177,18 @@ gimp_display_shell_update_priority_rect (GimpDisplayShell *shell)
+@@ -1857,6 +1881,11 @@ gimp_display_shell_snap_coords (GimpDisplayShell *shell,
+   shell->equidistance_side_horizontal = GIMP_ARRANGE_HFILL;
+   shell->equidistance_side_vertical = GIMP_ARRANGE_HFILL;
+ 
++  /*  ChopGimp 4.5.0: « Activer le magnétisme » off: nothing snaps  */
++  if (! gimp_display_shell_get_snap_enabled (shell))
++    snap_to_guides = snap_to_grid = snap_to_canvas = snap_to_path =
++      snap_to_bbox = snap_to_equidistance = FALSE;
++
+   if (snap_to_guides || snap_to_grid || snap_to_canvas || snap_to_path || snap_to_bbox || snap_to_equidistance)
+     {
+       gint    snap_distance;
+@@ -2153,6 +2182,18 @@ gimp_display_shell_update_priority_rect (GimpDisplayShell *shell)
        gint            x, y;
        gint            width, height;
  

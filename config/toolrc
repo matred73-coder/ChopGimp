@@ -12,6 +12,9 @@
             (visible yes))
         (GimpToolInfo "gimp-align-tool"
             (icon-name "gimp-tool-align")
+            (visible yes))
+        (GimpToolInfo "gimp-animation-tool"
+            (icon-name "chopgimp-tool-animation")
             (visible yes))))
 (GimpToolGroup "tool group"
     (visible yes)

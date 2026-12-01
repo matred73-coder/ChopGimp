@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 03/23] ChopGimp T02: Windows : build, installateur, instances,
+Subject: [PATCH 03/24] ChopGimp T02: Windows : build, installateur, instances,
  orthographe
 
 Anciens patchs : 0043, 0044, 0046, 0134, 0135.

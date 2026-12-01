@@ -1,0 +1,25 @@
+# GIMP tool preset file — ChopGimp 4.4.0 (encrage BD)
+
+(icon-name "gimp-tool-pencil")
+(name "BD — Crayonné (sur le calque de croquis)")
+(tool-options "GimpPaintOptions"
+    (tool "gimp-pencil-tool")
+    (brush "2. Hardness 075")
+    (dynamics "Pressure Opacity")
+    (dynamics-enabled yes)
+    (brush-size 4.0)
+    (brush-hardness 1.00)
+    (opacity 1.00)
+    (use-smoothing yes)
+    (smoothing-quality 20)
+    (smoothing-factor 30)
+)
+(use-fg-bg no)
+(use-brush yes)
+(use-dynamics yes)
+(use-gradient no)
+(use-pattern no)
+(use-palette no)
+(use-font no)
+
+# end of GIMP tool preset file

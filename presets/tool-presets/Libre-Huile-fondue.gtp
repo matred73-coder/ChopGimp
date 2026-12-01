@@ -1,0 +1,21 @@
+# GIMP tool preset file — ChopGimp 4.5.0 (brosses libres : David Revoy, CC-BY 3.0)
+
+(icon-name "gimp-tool-paintbrush")
+(name "Libre — Huile fondue (Revoy)")
+(tool-options "GimpPaintOptions"
+    (tool "gimp-paintbrush-tool")
+    (brush "A - 11 Blending brush")
+    (dynamics "Pressure Opacity")
+    (dynamics-enabled yes)
+    (brush-size 50.0)
+    (opacity 0.85)
+)
+(use-fg-bg no)
+(use-brush yes)
+(use-dynamics yes)
+(use-gradient no)
+(use-pattern no)
+(use-palette no)
+(use-font no)
+
+# end of GIMP tool preset file

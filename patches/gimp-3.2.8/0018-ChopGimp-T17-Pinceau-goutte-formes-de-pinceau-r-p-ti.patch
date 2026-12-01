@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 18/23] =?UTF-8?q?ChopGimp=20T17:=20Pinceau=20goutte,=20for?=
+Subject: [PATCH 18/24] =?UTF-8?q?ChopGimp=20T17:=20Pinceau=20goutte,=20for?=
  =?UTF-8?q?mes=20de=20pinceau,=20r=C3=A9p=C3=A9titions?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -11,13 +11,13 @@ Anciens patchs : 0160, 0161, 0177.
 ---
  app/dialogs/chopgimp-brushes-panel.c |  616 ++++++
  app/dialogs/chopgimp-brushes-panel.h |   16 +
- app/path/chopgimp-vbrush.c           | 2736 ++++++++++++++++++++++++++
+ app/path/chopgimp-vbrush.c           | 2740 ++++++++++++++++++++++++++
  app/path/chopgimp-vbrush.h           |  228 +++
  app/path/chopgimp-vrepeat.c          |  911 +++++++++
  app/path/chopgimp-vrepeat.h          |  137 ++
- app/tools/chopgimp-blobtool.c        |  603 ++++++
+ app/tools/chopgimp-blobtool.c        |  606 ++++++
  app/tools/chopgimp-blobtool.h        |   14 +
- 8 files changed, 5261 insertions(+)
+ 8 files changed, 5268 insertions(+)
  create mode 100644 app/dialogs/chopgimp-brushes-panel.c
  create mode 100644 app/dialogs/chopgimp-brushes-panel.h
  create mode 100644 app/path/chopgimp-vbrush.c
@@ -673,10 +673,10 @@ index 0000000..5256bd8
 +                                        gint               view_size);
 diff --git a/app/path/chopgimp-vbrush.c b/app/path/chopgimp-vbrush.c
 new file mode 100644
-index 0000000..bef91db
+index 0000000..17dc9d5
 --- /dev/null
 +++ b/app/path/chopgimp-vbrush.c
-@@ -0,0 +1,2736 @@
+@@ -0,0 +1,2740 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vbrush.c — ChopGimp 3.30.0: « Formes de pinceau » and
 + * « Pinceau goutte », see chopgimp-vbrush.h. The brushes are built like
@@ -3397,6 +3397,10 @@ index 0000000..bef91db
 +  chopgimp_vlayer_push_undo (layer, _("Pinceau goutte"));
 +  chopgimp_vlayer_freeze (layer);
 +
++  /*  4.5.0 (lot 4) D3: a new blob (not merged) follows the draw mode  */
++  if (! top)
++    chopgimp_vobjects_draw_target (layer, &parent, &position);
++
 +  chopgimp_vobjects_insert_world (layer, object, parent, position);
 +
 +  for (guint i = 0; i < hits->len; i++)
@@ -4709,10 +4713,10 @@ index 0000000..b63e5e8
 +G_END_DECLS
 diff --git a/app/tools/chopgimp-blobtool.c b/app/tools/chopgimp-blobtool.c
 new file mode 100644
-index 0000000..c36b7ec
+index 0000000..6c2a7e0
 --- /dev/null
 +++ b/app/tools/chopgimp-blobtool.c
-@@ -0,0 +1,603 @@
+@@ -0,0 +1,606 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5180,6 +5184,9 @@ index 0000000..c36b7ec
 +
 +  if (! dt->display)
 +    return;
++
++  /*  4.5.0 (lot 4) D3  */
++  chopgimp_draw_mode_target_draw (dt);
 +
 +  if (bt->painting && bt->pts->len >= 1)
 +    {

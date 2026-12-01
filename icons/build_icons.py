@@ -1118,6 +1118,18 @@ def _artboard_tool():
     return s
 
 
+# ─── 4.4.0 : outil Animation (pantin articulé) ─────────────────────────
+@icon("chopgimp-tool-animation")
+def _animation_tool():
+    # Un bras articulé : épaule, coude (pivots ronds), avant-bras levé
+    s = polygon([(2.0, 13.0), (3.6, 11.6), (8.4, 9.6), (7.4, 8.0)])
+    s += polygon([(7.4, 8.0), (8.4, 9.6), (12.8, 4.2), (11.4, 3.2)], 0.75)
+    s += circle(2.6, 12.4, 1.9)
+    s += circle(7.9, 8.8, 1.7)
+    s += circle(12.2, 3.6, 1.4, 0.6)
+    return s
+
+
 @icon("chopgimp-artboards")
 def _artboards_panel():
     # Panneau Plans de travail : trois pages en liste
@@ -1205,6 +1217,15 @@ def _threshold():
     s += rect(1.5, 1.5, 6.5, 10.0)
     s += rect(1.0, 13.0, 14.0, 0.9)
     s += polygon([(6.6, 15.4), (8.0, 13.2), (9.4, 15.4)])
+    return s
+
+
+@icon("chopgimp-magnet")
+def _magnet():
+    # Aimant en fer à cheval (Affichage > Magnétisme > Activer le magnétisme)
+    s = arc(8.0, 8.6, 4.3, 0, 180, 2.6)
+    s += rect(2.4, 4.6, 2.6, 4.1) + rect(11.0, 4.6, 2.6, 4.1)
+    s += rect(2.4, 1.4, 2.6, 2.4) + rect(11.0, 1.4, 2.6, 2.4)
     return s
 
 

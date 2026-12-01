@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 04/23] ChopGimp T03: gestes Photoshop des outils de base
+Subject: [PATCH 04/24] ChopGimp T03: gestes Photoshop des outils de base
 
 Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 0099, 0100.
 ---

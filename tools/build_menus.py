@@ -83,8 +83,9 @@ def insert_before_close(block, extra):
 # menus : boîte à outils et raccourcis.
 PANNEAUX = [("Calques et _objets", [["dialogs-layers", "dialogs-channels", "dialogs-paths"],
                                      ["dialogs-appearance", "dialogs-stroke", "dialogs-global-colors",
-                                      "dialogs-symbols", "dialogs-transform", "dialogs-vbrushes",
-                                      "dialogs-artboards"],
+                                      "dialogs-symbols", "dialogs-graphic-styles",
+                                      "dialogs-transform", "dialogs-vbrushes",
+                                      "dialogs-artboards", "dialogs-animation"],
                                      ["chopgimp-layer-comps", "chopgimp-references"]]),
             ("_Couleur et peinture", [["dialogs-colors", "dialogs-harmonies", "dialogs-palettes",
                                        "dialogs-gradients", "dialogs-patterns"],
@@ -257,7 +258,7 @@ SEC_TAILLE = pick(_secs, "layers-resize")       # tailles et recadrages
 calque = get["_Layer"][:2] + [
     "      <section>",
     '        <attribute name="section-name" translatable="no">Structure</attribute>'] + \
-    acts(["layers-new", "layers-new-group", "layers-new-from-visible"], 8) + \
+    acts(["layers-new", "layers-new-vector-layer", "layers-new-group", "layers-new-from-visible"], 8) + \
     adjustment_submenu(8) + \
     submenu("Nouveau calque de _remplissage",
             [["chopgimp-fill-color", "chopgimp-fill-gradient", "chopgimp-fill-pattern"]], 8) + \
@@ -278,7 +279,8 @@ calque = get["_Layer"][:2] + [
     style_submenu(8) + \
     acts(["photogimp-clipping-toggle"], 8) + \
     submenu("Objet _dynamique",
-            [["chopgimp-smart-convert", "chopgimp-smart-edit", "chopgimp-smart-replace"]], 8) + [
+            [["chopgimp-smart-convert", "chopgimp-smart-edit", "chopgimp-smart-replace"]], 8) + \
+    [
     "      </section>"] + \
     SEC_TEXTE + SEC_PILE + SEC_TAILLE + [
     "      <section>"] + \
@@ -297,9 +299,16 @@ VECTEUR_MENU = [
     # 4.3.0 : menu Vecteur réorganisé (154 entrées dans 23 sous-menus →
     # 18 entrées de premier niveau) ; les panneaux sont dans Fenêtres, la
     # perspective dans Affichage > Grille de perspective
-    [(None, [["layers-vobjects-group", "layers-vobjects-ungroup"]])],
+    [(None, [["layers-vobjects-group", "layers-vobjects-ungroup"]]),
+     # 4.5.0 (lot 4) : Dessin normal / derrière / à l'intérieur (Maj+D)
+     ("Mode de d_essin", [["layers-vobjects-draw-normal", "layers-vobjects-draw-behind",
+                           "layers-vobjects-draw-inside"],
+                          ["layers-vobjects-draw-mode-cycle"]])],
     [("_Disposition", [["layers-vobjects-raise-to-top", "layers-vobjects-raise",
-                        "layers-vobjects-lower", "layers-vobjects-lower-to-bottom"]]),
+                        "layers-vobjects-lower", "layers-vobjects-lower-to-bottom"],
+                       # 4.5.0 : objets d'un calque à l'autre (Illustrator)
+                       ["layers-vobjects-send-to-layer",
+                        "layers-vobjects-new-layer-from-selection"]]),
      ("_Aligner et répartir", [["layers-vobjects-align-left", "layers-vobjects-align-hcenter",
                                 "layers-vobjects-align-right", "layers-vobjects-align-top",
                                 "layers-vobjects-align-vcenter", "layers-vobjects-align-bottom"],
@@ -330,13 +339,23 @@ VECTEUR_MENU = [
                             "chopgimp-nodes-distribute-h", "chopgimp-nodes-distribute-v"],
                            ["chopgimp-nodes-select-all", "chopgimp-nodes-delete",
                             "chopgimp-nodes-join", "chopgimp-nodes-break"]])],
-    [("_Effets de tracé", [["chopgimp-path-effects-dialog"],
-                           ["chopgimp-fx-zigzag", "chopgimp-fx-roughen", "chopgimp-fx-wave",
-                            "chopgimp-fx-pucker", "chopgimp-fx-twist", "chopgimp-fx-width",
-                            "chopgimp-fx-arrows"],
-                           ["chopgimp-fx-stroke-inside", "chopgimp-fx-stroke-outside",
-                            "chopgimp-fx-brush-stroke", "chopgimp-vector-eraser"],
-                           ["chopgimp-fx-edit", "chopgimp-fx-remove"]]),
+    # 4.5.0 : un seul système d'effets, ceux des OBJETS sélectionnés (tous les
+    # objets du calque sans sélection), modifiables dans le panneau Aspect.
+    # Les anciennes entrées « tout le calque » (chopgimp-fx-zigzag… qui
+    # reconstruisaient le calque) ne sont plus dans les menus ; « Modifier /
+    # Supprimer l'effet » restent pour les fichiers faits avant.
+    [("_Effets", [["layers-vobjects-fx-zigzag", "layers-vobjects-fx-roughen",
+                   "layers-vobjects-fx-wave", "layers-vobjects-fx-pucker",
+                   "layers-vobjects-fx-twist", "layers-vobjects-fx-bend"],
+                  ["layers-vobjects-fx-taper", "layers-vobjects-fx-powerstroke",
+                   "layers-vobjects-fx-offset", "layers-vobjects-fx-round"],
+                  ["layers-vobjects-fx-shadow", "layers-vobjects-fx-outer-glow",
+                   "layers-vobjects-fx-inner-glow", "layers-vobjects-fx-blur",
+                   "layers-vobjects-fx-bevel"],
+                  ["chopgimp-fx-arrows", "chopgimp-fx-stroke-inside", "chopgimp-fx-stroke-outside",
+                   "chopgimp-fx-brush-stroke", "chopgimp-vector-eraser"],
+                  ["chopgimp-path-effects-dialog", "layers-vobjects-expand-appearance"],
+                  ["chopgimp-fx-edit", "chopgimp-fx-remove"]]),
      ("D_istorsion et transition", [["layers-vobjects-distort-warp", "layers-vobjects-distort-mesh",
                                      "layers-vobjects-distort-top", "layers-vobjects-distort-free"],
                                     ["layers-vobjects-distort-edit-envelope",
@@ -375,7 +394,13 @@ VECTEUR_MENU = [
     [("_Sélectionner", [["layers-vobjects-select-all", "layers-vobjects-select-inverse"],
                         ["layers-vobjects-select-next-above", "layers-vobjects-select-next-below"],
                         ["layers-vobjects-select-same-fill", "layers-vobjects-select-same-stroke",
-                         "layers-vobjects-select-same-color", "layers-vobjects-select-smaller"]]),
+                         "layers-vobjects-select-same-color",
+                         # 4.5.0 (lot 3) : Sélectionner > Même … (Illustrator)
+                         "layers-vobjects-select-same-width", "layers-vobjects-select-same-opacity",
+                         "layers-vobjects-select-same-mode", "layers-vobjects-select-same-appearance",
+                         "layers-vobjects-select-smaller"],
+                        # 4.5.0 (lot 4) : Modification globale (Illustrator)
+                        ["layers-vobjects-global-edit"]]),
      ("C_onvertir et nettoyer", [["layers-image-trace", "layers-image-trace-options",
                                   "layers-image-trace-expand"],
                                  ["layers-vobjects-merge", "layers-vobjects-split",
@@ -399,6 +424,34 @@ def vecteur_menu(indent):
                 l += submenu(label, sections, indent + 2)
         l.append(i + "</section>")
     return l
+
+
+# ── 4.4.0 : menus Animation et BD (premier niveau, à part) ─────────
+MONTRER_ANIMATION_BD = False
+def top_menu(label, sections):
+    l = ["    <submenu>", '      <attribute name="label" translatable="no">%s</attribute>' % label]
+    for sec in sections:
+        l += ["      <section>"] + acts(sec, 8) + ["      </section>"]
+    return l + ["    </submenu>"]
+
+
+animation_menu = top_menu("_Animation", [
+    ["layers-anim-new-layer", "layers-anim-sketch", "layers-anim-convert", "layers-anim-switch"],
+    ["layers-anim-play", "layers-anim-flip", "layers-anim-prev-frame", "layers-anim-next-frame",
+     "layers-anim-prev-key", "layers-anim-next-key", "layers-anim-first", "layers-anim-last"],
+    ["layers-anim-new-key", "layers-anim-dup-key", "layers-anim-del-key",
+     "layers-anim-insert", "layers-anim-remove"],
+    ["tools-animation", "layers-anim-auto-rig", "layers-anim-pose-copy", "layers-anim-pose-paste",
+     "layers-anim-pose-mirror", "layers-anim-camera"],
+    ["layers-anim-onion"],
+    ["chopgimp-anim-sound-import", "chopgimp-anim-import", "chopgimp-anim-export"]])
+
+bd_menu = top_menu("_BD", [
+    ["chopgimp-bd-new-page", "chopgimp-bd-pages"],
+    ["chopgimp-comic-panels", "chopgimp-comic-balloon", "chopgimp-bd-onomatopoeia",
+     "chopgimp-bd-reading-order"],
+    ["chopgimp-screentone", "chopgimp-speed-lines", "chopgimp-focus-lines"],
+    ["chopgimp-bd-export"]])
 
 
 objet = (["    <submenu>",
@@ -598,13 +651,14 @@ affichage = _V[:2] + \
     sec_(acts(["view-new", "view-show-all", "view-dot-for-dot"], 8) + ZOOM + FLIP +
          acts(["view-scroll-center"], 8)) + \
     sec_(acts(["view-shrink-wrap", "view-fullscreen"], 8) + ECRAN) + \
+    sec_(acts(["view-outline"], 8)) + \
     sec_(acts(["view-navigation-window", "view-display-filters"], 8) + GC_VUE) + \
     sec_(submenu("A_fficher", [["view-show-selection", "view-show-layer-boundary",
                                 "view-show-canvas-boundary", "view-show-guides",
                                 "view-show-grid", "view-show-sample-points"],
                                ["view-show-menubar", "view-show-rulers",
                                 "view-show-scrollbars", "view-show-statusbar"]], 8) +
-         submenu("_Magnétisme", [["view-snap-to-guides", "view-snap-to-grid",
+         submenu("_Magnétisme", [["view-snap-enabled"], ["view-snap-to-guides", "view-snap-to-grid",
                                   "view-snap-to-canvas", "view-snap-to-path",
                                   "view-snap-to-bbox", "view-snap-to-equidistance",
                                   "view-snap-to-pixels"]], 8)) + \
@@ -707,7 +761,8 @@ espace = ["      <section>",
           '        <attribute name="label" translatable="no">_Espace de travail</attribute>',
           "        <section>"] + \
     ['          <item><attribute name="action">app.windows-workspace-%s</attribute></item>' % w
-     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration"]] + \
+     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration",
+               "animation", "bd"]] + \
     ["        </section>", "        <section>",
      '          <item><attribute name="action">app.windows-workspace-personnel</attribute></item>',
      '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
@@ -755,6 +810,10 @@ order = [
     calque,
     objet,
     texte,
+    # 4.4.0 : menus Animation et BD masqués à la demande de l'utilisateur
+    # (2026-12-01, « on verra une autre fois ») : MONTRER_ANIMATION_BD = True
+    # pour les remettre
+    *([animation_menu, bd_menu] if MONTRER_ANIMATION_BD else []),
     selection,
     get["Filte_rs"],
     affichage,
@@ -892,7 +951,7 @@ layers_popup = """<?xml version="1.0" encoding="utf-8"?>
 </interface>
 """ % (
     sec(items(["layers-edit-attributes", "layers-edit-text", "layers-edit-vector"])),
-    sec(items(["layers-new", "layers-duplicate", "layers-delete", "layers-new-group",
+    sec(items(["layers-new", "layers-new-vector-layer", "layers-duplicate", "layers-delete", "layers-new-group",
                "layers-new-from-visible"])),
     sec("\n".join(style_submenu(8)),
         "\n".join(adjustment_submenu(8)),

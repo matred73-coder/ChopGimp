@@ -1,16 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 19/23] ChopGimp T18: plans de travail et grille de perspective
+Subject: [PATCH 19/24] ChopGimp T18: plans de travail et grille de perspective
 
 Anciens patchs : 0162, 0166, 0167, 0169.
 ---
  app/actions/file-actions.c                 |   12 +-
  app/actions/file-commands.c                |   27 +
  app/actions/file-commands.h                |    3 +
- app/actions/view-actions.c                 |  137 +-
- app/actions/view-commands.c                |  231 +++
- app/actions/view-commands.h                |   34 +
+ app/actions/view-actions.c                 |  161 +-
+ app/actions/view-commands.c                |  266 +++
+ app/actions/view-commands.h                |   40 +
  app/core/chopgimp-artboards.c              |  697 ++++++++
  app/core/chopgimp-artboards.h              |  146 ++
  app/core/chopgimp-pgrid.c                  | 1053 ++++++++++++
@@ -25,16 +25,16 @@ Anciens patchs : 0162, 0166, 0167, 0169.
  app/dialogs/chopgimp-artboards-panel.h     |   23 +
  app/display/chopgimp-canvasartboards.c     |  703 ++++++++
  app/display/chopgimp-canvasartboards.h     |   48 +
- app/display/gimpdisplayshell-items.c       |    7 +
+ app/display/gimpdisplayshell-items.c       |   15 +
  app/file/chopgimp-file-artboards.c         |  193 +++
  app/file/chopgimp-file-artboards.h         |   29 +
  app/file/meson.build                       |    1 +
  app/tools/chopgimp-artboardtool.c          | 1378 +++++++++++++++
  app/tools/chopgimp-artboardtool.h          |   14 +
- app/tools/chopgimp-pgridtools.c            | 1782 ++++++++++++++++++++
+ app/tools/chopgimp-pgridtools.c            | 1788 ++++++++++++++++++++
  app/tools/chopgimp-pgridtools.h            |   16 +
  plug-ins/common/chopgimp-artboards-parse.h |  124 ++
- 29 files changed, 7702 insertions(+), 6 deletions(-)
+ 29 files changed, 7781 insertions(+), 6 deletions(-)
  create mode 100644 app/core/chopgimp-artboards.c
  create mode 100644 app/core/chopgimp-artboards.h
  create mode 100644 app/core/chopgimp-pgrid.c
@@ -167,7 +167,7 @@ index b1e4d29..42992ff 100644
                                                 GVariant   *value,
                                                 gpointer    data);
 diff --git a/app/actions/view-actions.c b/app/actions/view-actions.c
-index 0886b67..44f609f 100644
+index 0886b67..1924a39 100644
 --- a/app/actions/view-actions.c
 +++ b/app/actions/view-actions.c
 @@ -17,6 +17,8 @@
@@ -187,15 +187,16 @@ index 0886b67..44f609f 100644
  
  #include "widgets/gimpactiongroup.h"
  #include "widgets/gimprender.h"
-@@ -44,6 +47,7 @@
+@@ -44,6 +47,8 @@
  #include "display/gimpdisplayshell-appearance.h"
  #include "display/gimpdisplayshell-scale.h"
  #include "display/gimpimagewindow.h"
 +#include "display/chopgimp-canvasartboards.h"
++#include "display/chopgimp-outline-view.h"
  
  #include "actions.h"
  #include "view-actions.h"
-@@ -65,8 +69,54 @@ static void   view_actions_check_type_notify (GimpDisplayConfig *config,
+@@ -65,8 +70,54 @@ static void   view_actions_check_type_notify (GimpDisplayConfig *config,
                                                GimpActionGroup   *group);
  
  
@@ -250,7 +251,7 @@ index 0886b67..44f609f 100644
    { "view-new", GIMP_ICON_WINDOW_NEW,
      NC_("view-action", "_New View"), NULL, { NULL },
      NC_("view-action", "Create another view on this image"),
-@@ -163,6 +213,43 @@ static const GimpActionEntry view_actions[] =
+@@ -163,6 +214,52 @@ static const GimpActionEntry view_actions[] =
  
  static const GimpToggleActionEntry view_toggle_actions[] =
  {
@@ -276,6 +277,15 @@ index 0886b67..44f609f 100644
 +    FALSE,
 +    NULL },
 +
++  /*  ChopGimp 4.5.0 (lot 3, F2)  */
++  { "view-outline", NULL,
++    "Vue _tracés", NULL, { NULL },
++    "Les objets vectoriels en simples tracés (sans fond, contour ni effet), "
++    "les images en cadres ; dans cette fenêtre seulement, le document ne change pas",
++    view_outline_cmd_callback,
++    FALSE,
++    NULL },
++
 +  { "view-show-artboards", NULL,
 +    "Afficher les plans de _travail", NULL, { NULL },
 +    "Afficher les contours et les noms des plans de travail",
@@ -294,7 +304,7 @@ index 0886b67..44f609f 100644
  
    { "view-show-all", NULL,
      NC_("view-action", "Show _All"), NULL, { NULL },
-@@ -278,19 +365,28 @@ static const GimpToggleActionEntry view_toggle_actions[] =
+@@ -278,19 +375,37 @@ static const GimpToggleActionEntry view_toggle_actions[] =
      GIMP_HELP_VIEW_SNAP_TO_PATH },
  
    { "view-snap-to-bbox", NULL,
@@ -316,6 +326,15 @@ index 0886b67..44f609f 100644
      FALSE,
      GIMP_HELP_VIEW_SNAP_TO_EQUIDISTANCE },
  
++  { "view-snap-enabled", NULL,
++    NC_("view-action", "_Activer le magnétisme"), NULL, { NULL },
++    NC_("view-action", "Interrupteur général : coupé, plus rien ne s'aimante "
++                       "(repères, grille, canevas, tracés, calques, objets, grille de "
++                       "perspective) ; les options gardent leur état"),
++    view_snap_enabled_cmd_callback,
++    TRUE,
++    NULL },
++
 +  { "view-snap-to-pixels", NULL,
 +    NC_("view-action", "Aligner sur les _pixels"), NULL, { NULL },
 +    NC_("view-action", "Les objets vectoriels déplacés ou transformés tombent sur des "
@@ -327,7 +346,7 @@ index 0886b67..44f609f 100644
    { "view-show-menubar", NULL,
      NC_("view-action", "Show _Menubar"), NULL, { NULL },
      NC_("view-action", "Show this window's menubar"),
-@@ -681,6 +777,12 @@ view_actions_setup (GimpActionGroup *group)
+@@ -681,6 +796,12 @@ view_actions_setup (GimpActionGroup *group)
                                          view_toggle_actions,
                                          G_N_ELEMENTS (view_toggle_actions));
  
@@ -340,7 +359,7 @@ index 0886b67..44f609f 100644
    gimp_action_group_add_enum_actions (group, "view-zoom-action",
                                        view_zoom_actions,
                                        G_N_ELEMENTS (view_zoom_actions),
-@@ -839,6 +941,31 @@ view_actions_update (GimpActionGroup *group,
+@@ -839,9 +960,37 @@ view_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("view-new",   image);
    SET_SENSITIVE ("view-close", image);
  
@@ -372,17 +391,25 @@ index 0886b67..44f609f 100644
    SET_SENSITIVE ("view-show-all", image);
    SET_ACTIVE    ("view-show-all", display && shell->show_all);
  
-@@ -949,6 +1076,8 @@ view_actions_update (GimpActionGroup *group,
++  SET_SENSITIVE ("view-outline", image);
++  SET_ACTIVE    ("view-outline", display && chopgimp_outline_view_get (shell));
++
+   SET_SENSITIVE ("view-dot-for-dot", image);
+   SET_ACTIVE    ("view-dot-for-dot", display && shell->dot_for_dot);
+ 
+@@ -949,6 +1098,10 @@ view_actions_update (GimpActionGroup *group,
    SET_ACTIVE    ("view-snap-to-bbox",         display && options->snap_to_bbox);
    SET_SENSITIVE ("view-snap-to-equidistance", image);
    SET_ACTIVE    ("view-snap-to-equidistance", display && options->snap_to_equidistance);
 +  SET_SENSITIVE ("view-snap-to-pixels",       image);
 +  SET_ACTIVE    ("view-snap-to-pixels",       display && options->snap_to_pixels);
++  SET_SENSITIVE ("view-snap-enabled",         image);
++  SET_ACTIVE    ("view-snap-enabled",         display && options->snap_enabled);
  
    SET_SENSITIVE ("view-padding-color-theme",       image);
    SET_SENSITIVE ("view-padding-color-light-check", image);
 diff --git a/app/actions/view-commands.c b/app/actions/view-commands.c
-index e317340..8cc242d 100644
+index e317340..da61625 100644
 --- a/app/actions/view-commands.c
 +++ b/app/actions/view-commands.c
 @@ -17,6 +17,8 @@
@@ -407,17 +434,19 @@ index e317340..8cc242d 100644
  
  #include "widgets/gimpactiongroup.h"
  #include "widgets/gimpcolordialog.h"
-@@ -46,6 +54,9 @@
+@@ -46,6 +54,11 @@
  #include "display/gimpdisplay.h"
  #include "display/gimpdisplay-foreach.h"
  #include "display/gimpdisplayshell.h"
++#include "display/gimpstatusbar.h"
++#include "display/chopgimp-outline-view.h"
 +#include "display/chopgimp-popup-palette.h"
 +#include "display/chopgimp-canvasartboards.h"
 +#include "gui/chopgimp-timelapse.h"
  #include "display/gimpdisplayshell-appearance.h"
  #include "display/gimpdisplayshell-filter-dialog.h"
  #include "display/gimpdisplayshell-rotate.h"
-@@ -636,6 +647,211 @@ view_color_management_enable_cmd_callback (GimpAction *action,
+@@ -636,6 +649,223 @@ view_color_management_enable_cmd_callback (GimpAction *action,
      }
  }
  
@@ -602,6 +631,18 @@ index e317340..8cc242d 100644
 +  pgrid_attach (image, CHOPGIMP_PLANE_NONE);
 +}
 +
++/*  ChopGimp 4.5.0 (lot 3, F2): « Vue tracés » of this window  */
++void
++view_outline_cmd_callback (GimpAction *action,
++                           GVariant   *value,
++                           gpointer    data)
++{
++  GimpDisplayShell *shell;
++  return_if_no_shell (shell, data);
++
++  chopgimp_outline_view_set (shell, g_variant_get_boolean (value));
++}
++
 +void
 +view_show_artboards_cmd_callback (GimpAction *action,
 +                                  GVariant   *value,
@@ -629,10 +670,31 @@ index e317340..8cc242d 100644
  void
  view_color_management_softproof_cmd_callback (GimpAction *action,
                                                GVariant   *value,
-@@ -1011,6 +1227,21 @@ view_snap_to_equidistance_cmd_callback (GimpAction *action,
+@@ -1011,6 +1241,42 @@ view_snap_to_equidistance_cmd_callback (GimpAction *action,
      gimp_display_shell_set_snap_to_equidistance (shell, active);
  }
  
++/*  ChopGimp 4.5.0: « Activer le magnétisme » (master switch)  */
++void
++view_snap_enabled_cmd_callback (GimpAction *action,
++                                GVariant   *value,
++                                gpointer    data)
++{
++  GimpDisplayShell *shell;
++  gboolean          active;
++  return_if_no_shell (shell, data);
++
++  active = g_variant_get_boolean (value);
++
++  if (active != gimp_display_shell_get_snap_enabled (shell))
++    {
++      gimp_display_shell_set_snap_enabled (shell, active);
++      gimp_statusbar_push_temp (gimp_display_shell_get_statusbar (shell), GIMP_MESSAGE_INFO, "chopgimp-magnet", "%s",
++                                active ? _("Magnétisme activé")
++                                       : _("Magnétisme désactivé"));
++    }
++}
++
 +void
 +view_snap_to_pixels_cmd_callback (GimpAction *action,
 +                                  GVariant   *value,
@@ -652,10 +714,10 @@ index e317340..8cc242d 100644
  view_padding_color_cmd_callback (GimpAction *action,
                                   GVariant   *value,
 diff --git a/app/actions/view-commands.h b/app/actions/view-commands.h
-index 3b835f3..852732a 100644
+index 3b835f3..e6e486b 100644
 --- a/app/actions/view-commands.h
 +++ b/app/actions/view-commands.h
-@@ -100,6 +100,37 @@ void   view_color_management_reset_cmd_callback     (GimpAction *action,
+@@ -100,6 +100,40 @@ void   view_color_management_reset_cmd_callback     (GimpAction *action,
  void   view_color_management_enable_cmd_callback    (GimpAction *action,
                                                       GVariant   *value,
                                                       gpointer    data);
@@ -684,6 +746,9 @@ index 3b835f3..852732a 100644
 +void   view_perspective_release_cmd_callback      (GimpAction *action,
 +                                                   GVariant   *value,
 +                                                   gpointer    data);
++void   view_outline_cmd_callback               (GimpAction *action,
++                                                  GVariant   *value,
++                                                  gpointer    data);
 +void   view_show_artboards_cmd_callback           (GimpAction *action,
 +                                                   GVariant   *value,
 +                                                   gpointer    data);
@@ -693,10 +758,13 @@ index 3b835f3..852732a 100644
  void   view_color_management_softproof_cmd_callback (GimpAction *action,
                                                       GVariant   *value,
                                                       gpointer    data);
-@@ -162,6 +193,9 @@ void   view_snap_to_bbox_cmd_callback               (GimpAction *action,
+@@ -162,6 +196,12 @@ void   view_snap_to_bbox_cmd_callback               (GimpAction *action,
  void   view_snap_to_equidistance_cmd_callback       (GimpAction *action,
                                                       GVariant   *value,
                                                       gpointer    data);
++void   view_snap_enabled_cmd_callback               (GimpAction *action,
++                                                     GVariant   *value,
++                                                     gpointer    data);
 +void   view_snap_to_pixels_cmd_callback             (GimpAction *action,
 +                                                     GVariant   *value,
 +                                                     gpointer    data);
@@ -4601,28 +4669,40 @@ index 0000000..5dee527
 +                                                       gdouble           sx,
 +                                                       gdouble           sy);
 diff --git a/app/display/gimpdisplayshell-items.c b/app/display/gimpdisplayshell-items.c
-index 3d18c99..c4412bf 100644
+index 3d18c99..9b630c3 100644
 --- a/app/display/gimpdisplayshell-items.c
 +++ b/app/display/gimpdisplayshell-items.c
-@@ -37,6 +37,7 @@
+@@ -37,6 +37,9 @@
  #include "gimpdisplayshell-expose.h"
  #include "gimpdisplayshell-items.h"
  #include "gimpdisplayshell-transform.h"
 +#include "chopgimp-canvasartboards.h"
++#include "chopgimp-canvasonion.h"
++#include "chopgimp-canvasrig.h"
  
  
  /*  local function prototypes  */
-@@ -81,6 +82,9 @@ gimp_display_shell_items_init (GimpDisplayShell *shell)
+@@ -77,10 +80,19 @@ gimp_display_shell_items_init (GimpDisplayShell *shell)
+   gimp_display_shell_add_item (shell, shell->grid);
+   g_object_unref (shell->grid);
+ 
++  /*  ChopGimp 4.4.0: onion skin of the animation, right over the image  */
++  chopgimp_canvas_onion_add (shell);
++
+   shell->guides = gimp_canvas_proxy_group_new (shell);
    gimp_display_shell_add_item (shell, shell->guides);
    g_object_unref (shell->guides);
  
 +  /*  ChopGimp 3.31.0: perspective grid and artboards, over the guides  */
 +  chopgimp_canvas_artboards_add_items (shell, FALSE);
 +
++  /*  ChopGimp 4.4.0: pivots, bones, camera, cached playback  */
++  chopgimp_canvas_rig_add (shell);
++
    shell->sample_points = gimp_canvas_proxy_group_new (shell);
    gimp_display_shell_add_item (shell, shell->sample_points);
    g_object_unref (shell->sample_points);
-@@ -110,6 +114,9 @@ gimp_display_shell_items_init (GimpDisplayShell *shell)
+@@ -110,6 +122,9 @@ gimp_display_shell_items_init (GimpDisplayShell *shell)
    gimp_display_shell_add_unrotated_item (shell, shell->cursor);
    g_object_unref (shell->cursor);
  
@@ -6282,10 +6362,10 @@ index 0000000..873d920
 +                                      gpointer                  data);
 diff --git a/app/tools/chopgimp-pgridtools.c b/app/tools/chopgimp-pgridtools.c
 new file mode 100644
-index 0000000..9fc856c
+index 0000000..3f16fba
 --- /dev/null
 +++ b/app/tools/chopgimp-pgridtools.c
-@@ -0,0 +1,1782 @@
+@@ -0,0 +1,1788 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -6364,6 +6444,7 @@ index 0000000..9fc856c
 +#include "display/gimpcanvaspath.h"
 +#include "display/gimpdisplay.h"
 +#include "display/gimpdisplayshell.h"
++#include "display/gimpdisplayshell-appearance.h"
 +#include "display/gimpdisplayshell-transform.h"
 +#include "display/chopgimp-canvasartboards.h"
 +
@@ -7538,6 +7619,11 @@ index 0000000..9fc856c
 +
 +  chopgimp_pgrid_get (image, &g);
 +  st->valid = TRUE;
++
++  /*  4.5.0: « Activer le magnétisme » off  */
++  if (GIMP_TOOL (st)->display &&
++      ! gimp_display_shell_get_snap_enabled (gimp_display_get_shell (GIMP_TOOL (st)->display)))
++    g.snap = FALSE;
 +
 +  switch (st->mode)
 +    {

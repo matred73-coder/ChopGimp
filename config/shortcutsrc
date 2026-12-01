@@ -308,6 +308,8 @@
 (action "layers-vobjects-transform-each" "<Primary><Alt>d")
 # Transition : créer
 (action "layers-vobjects-blend-make" "<Primary><Shift><Alt>b")
+# Mode de dessin suivant
+(action "layers-vobjects-draw-mode-cycle" "<Shift>d")
 
 # ── Sélection ───────────────────────────────────────────────────
 # Tout sélectionner
@@ -345,7 +347,7 @@
 # Grille
 (action "view-show-grid" "<Primary>apostrophe")
 # Magnétisme
-(action "view-snap-to-guides" "<Primary><Shift>semicolon")
+(action "view-snap-enabled" "<Primary><Shift>semicolon")
 # Extras (afficher la sélection)
 (action "view-show-selection" "<Primary>h")
 # Mode plein écran
@@ -364,6 +366,8 @@
 (action "view-color-management-softproof" "<Primary>y")
 # Couleurs non imprimables
 (action "view-softproof-gamut-check" "<Primary><Shift>y")
+# Vue tracés (Illustrator)
+(action "view-outline" "<Primary><Shift><Alt>y")
 
 # ── Fenêtre ─────────────────────────────────────────────────────
 # Rechercher (commandes, filtres, menus)
@@ -380,6 +384,26 @@
 (action "dialogs-transform" "<Shift>F8")
 # Historique
 (action "dialogs-undo-history" "<Alt>F9")
+
+# ── Animation ───────────────────────────────────────────────────
+# Lecture / pause
+(action "layers-anim-play" "<Shift>Return")
+# Image précédente
+(action "layers-anim-prev-frame" "comma")
+# Image suivante
+(action "layers-anim-next-frame" "period")
+# Image clé précédente
+(action "layers-anim-prev-key" "<Alt>comma")
+# Image clé suivante
+(action "layers-anim-next-key" "<Alt>period")
+# Nouvelle image
+(action "layers-anim-new-key" "<Alt>n")
+# Dupliquer l'image
+(action "layers-anim-dup-key" "<Shift><Alt>n")
+# Pelure d'oignon
+(action "layers-anim-onion" "<Alt>o")
+# Feuilleter
+(action "layers-anim-flip" "<Shift><Alt>f")
 
 # ── Raccourcis GIMP libérés (touche reprise par un raccourci Photoshop) ──
 # était : 0

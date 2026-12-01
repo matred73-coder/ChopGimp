@@ -205,6 +205,9 @@ PS_MAP = [
     # 3.29.1 : Transition > Créer (Ctrl+Alt+B dans Illustrator, pris par le
     # pinceau MyPaint : avec Maj en plus)
     ("Vecteur", "layers-vobjects-blend-make", [P + S + A + "b"], "Transition : créer"),
+    # 4.5.0 (lot 4) : Maj+D = mode de dessin suivant (Illustrator ; GIMP
+    # l'avait pour Densité, qui est sur O)
+    ("Vecteur", "layers-vobjects-draw-mode-cycle", [S + "d"], "Mode de dessin suivant"),
 
     # ── Sélection ──────────────────────────────────────────────────────
     ("Sélection", "select-all",            [P + "a"],        "Tout sélectionner"),
@@ -228,7 +231,9 @@ PS_MAP = [
     # Intervertir la sélection : avec Alt en plus)
     ("Affichage", "view-perspective-grid-show", [P + S + A + "i"], "Grille de perspective"),
     ("Affichage", "view-show-grid",        [P + "apostrophe"], "Grille"),
-    ("Affichage", "view-snap-to-guides",   [P + S + "semicolon"], "Magnétisme"),
+    # 4.5.0 : Ctrl+Maj+; = interrupteur général (Photoshop : Affichage >
+    # Magnétisme) ; « Magnétisme des repères » reste dans le sous-menu
+    ("Affichage", "view-snap-enabled",     [P + S + "semicolon"], "Magnétisme"),
     ("Affichage", "view-show-selection",   [P + "h"],        "Extras (afficher la sélection)"),
     ("Affichage", "view-fullscreen",       ["f", "F11"],     "Mode plein écran"),
     ("Affichage", "windows-hide-docks",    ["Tab"],          "Masquer les panneaux"),
@@ -242,6 +247,9 @@ PS_MAP = [
     # ── Fenêtre ────────────────────────────────────────────────────────
     ("Affichage", "view-color-management-softproof", [P + "y"], "Épreuve écran (couleurs d'impression)"),
     ("Affichage", "view-softproof-gamut-check", [P + S + "y"], "Couleurs non imprimables"),
+    # 4.5.0 (lot 3) : Vue tracés (Illustrator : Ctrl+Y = épreuve écran ici,
+    # Ctrl+Alt+Y = Pathfinder soustraire) → Ctrl+Alt+Maj+Y
+    ("Affichage", "view-outline",          [P + S + A + "y"], "Vue tracés (Illustrator)"),
     ("Fenêtre", "dialogs-action-search",   [P + "f", "slash"], "Rechercher (commandes, filtres, menus)"),
     ("Fenêtre", "dialogs-brushes",         ["F5"],           "Pinceaux"),
     ("Fenêtre", "dialogs-colors",          ["F6"],           "Couleur"),
@@ -249,6 +257,16 @@ PS_MAP = [
     ("Fenêtre", "dialogs-cursor",         ["F8"],           "Infos"),
     ("Fenêtre", "dialogs-transform",      [S + "F8"],       "Transformation (Illustrator)"),
     ("Fenêtre", "dialogs-undo-history",    [A + "F9"],       "Historique"),
+    # 4.4.0 : animation (panneau Animation, Calque > Animation)
+    ("Animation", "layers-anim-play",       [S + "Return"],   "Lecture / pause"),
+    ("Animation", "layers-anim-prev-frame", ["comma"],        "Image précédente"),
+    ("Animation", "layers-anim-next-frame", ["period"],       "Image suivante"),
+    ("Animation", "layers-anim-prev-key",   [A + "comma"],    "Image clé précédente"),
+    ("Animation", "layers-anim-next-key",   [A + "period"],   "Image clé suivante"),
+    ("Animation", "layers-anim-new-key",    [A + "n"],        "Nouvelle image"),
+    ("Animation", "layers-anim-dup-key",    [S + A + "n"],    "Dupliquer l'image"),
+    ("Animation", "layers-anim-onion",      [A + "o"],        "Pelure d'oignon"),
+    ("Animation", "layers-anim-flip",       [S + A + "f"],    "Feuilleter"),
 ]
 
 
@@ -268,7 +286,7 @@ def main():
 
     # 1. actions valides
     for _, act, _, _ in PS_MAP:
-        if act not in defaults and not act.startswith(("photogimp-", "chopgimp-", "tools-opacity-ps-", "tools-hand", "tools-rotate-view", "tools-shape", "tools-spot-heal", "windows-hide-right-docks", "windows-canvas-mode", "tools-mix-toggle", "tools-shape-builder", "tools-direct-select", "tools-width", "tools-envelope", "tools-live-paint-", "layers-vobjects-", "tools-curvature", "tools-vpencil", "tools-vsmooth", "tools-vscissors", "tools-vknife", "tools-vjoin", "dialogs-transform", "tools-vmesh", "tools-vblend", "tools-vblob", "tools-artboard", "view-perspective-")):
+        if act not in defaults and not act.startswith(("photogimp-", "chopgimp-", "tools-opacity-ps-", "tools-hand", "tools-rotate-view", "tools-shape", "tools-spot-heal", "windows-hide-right-docks", "windows-canvas-mode", "tools-mix-toggle", "tools-shape-builder", "tools-direct-select", "tools-width", "tools-envelope", "tools-live-paint-", "layers-vobjects-", "tools-curvature", "tools-vpencil", "tools-vsmooth", "tools-vscissors", "tools-vknife", "tools-vjoin", "dialogs-transform", "tools-vmesh", "tools-vblend", "tools-vblob", "tools-artboard", "view-perspective-", "view-outline", "view-snap-enabled", "layers-anim-", "dialogs-animation")):
             errors.append("action inconnue de GIMP 3.2.8 : %s" % act)
 
     # 2. aucune touche attribuée deux fois dans PS_MAP

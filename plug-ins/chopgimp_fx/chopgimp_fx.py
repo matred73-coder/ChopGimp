@@ -12,7 +12,11 @@ ChopGimp — effets façon Photoshop / Illustrator pour les formes et les calque
   Calque > Style de calque > Style de calque… (fenêtre unique)   (h)
   Calque > Effets de tracé > Modifier l'effet… / Supprimer l'effet
 
-Les effets restent modifiables (« effets dynamiques ») : la forme d'origine,
+4.5.0 : les effets de tracé (a, f, g) sont des effets vivants des OBJETS
+sélectionnés (tous les objets du calque sans sélection), modifiables dans le
+panneau Aspect (chopgimp-vobjects-command « lpe-add:… », « arrows:… »,
+« stroke-align:… ») : le calque n'est plus reconstruit.
+Avant 4.5.0, les effets restaient modifiables ainsi : la forme d'origine,
 l'effet et ses réglages sont mémorisés dans le calque résultat (parasite
 « chopgimp-fx ») ; « Modifier l'effet… » régénère le résultat avec de nouveaux
 réglages, « Supprimer l'effet » rend la forme d'origine.
@@ -31,7 +35,8 @@ from gi.repository import Gimp, GimpUi, GLib, GObject, Gtk
 from chopgimp_common import (ok, fail, srgb as gegl_color, copy_vector_style,
                              get_parasite_json as parasite_get, set_parasite_json,
                              remove_layer_and_paths, dialog_box, vbox, spin_scale,
-                             color_button, color_button_rgb, labeled, frame, check_frame)
+                             color_button, color_button_rgb, labeled, frame, check_frame,
+                             vobjects_command, vobjects_query)
 
 AUTHOR = "ChopGimp"
 YEAR = "2026"
@@ -836,8 +841,63 @@ def load_args(name, cfg, stored):
             cfg.set_property(key, from_rgba(v) if kind == "color" else v)
 
 
+# 4.5.0 : un seul système d'effets. Les effets de tracé deviennent des effets
+# vivants des OBJETS sélectionnés (tous les objets du calque sans sélection),
+# modifiables dans le panneau Aspect : le calque n'est plus reconstruit. Les
+# fichiers faits avant (parasite « chopgimp-fx ») restent modifiables :
+# « Modifier l'effet… » rend la forme d'origine avec l'effet vivant.
+def live_fx_command(name, layer, A):
+    """La commande d'objets de l'effet @name, ou None."""
+    def num(v):
+        return "%g" % v
+    if name == "chopgimp-fx-zigzag":
+        return "lpe-add:type=zigzag;size=%s;ridges=%d;smooth=%d" % (num(A("size")), A("ridges"),
+                                                                    1 if A("smooth") else 0)
+    if name == "chopgimp-fx-roughen":
+        return "lpe-add:type=roughen;size=%s;detail=%s;seed=%d" % (num(A("size")), num(A("detail")),
+                                                                   A("seed"))
+    if name == "chopgimp-fx-wave":
+        return "lpe-add:type=wave;size=%s;wavelength=%s" % (num(A("amplitude")), num(A("wavelength")))
+    if name == "chopgimp-fx-pucker":
+        return "lpe-add:type=pucker;amount=%s" % num(A("amount"))
+    if name == "chopgimp-fx-twist":
+        return "lpe-add:type=twist;angle=%s" % num(A("angle"))
+    if name == "chopgimp-fx-width":
+        w, prof = A("width"), int(A("profile"))
+        pts = ",".join("%g:%g" % (t / 10.0, max(0.5, w * width_at(prof, t / 10.0))) for t in range(11))
+        return "lpe-add:type=powerstroke;width=%s;widths=%s" % (num(w), pts)
+    if name == "chopgimp-fx-arrows":
+        return "arrows:%s:%s:%s" % ("triangle" if A("at-start") else "none",
+                                    "triangle" if A("at-end") else "none", num(A("size") / 4.0))
+    if name in ("chopgimp-fx-stroke-inside", "chopgimp-fx-stroke-outside"):
+        chosen = STROKE_DIALOG.get(layer.get_id())
+        cmd = "stroke-align:" + ("outside" if name == "chopgimp-fx-stroke-outside" else "inside")
+        return cmd + (":%g" % chosen[0] if chosen else "")
+    return None
+
+
+def apply_live_fx(image, layer, name, A):
+    """L'effet vivant sur les objets de @layer ; @layer, ou None si les objets
+    vectoriels sont indisponibles (CHOPGIMP_NO_VOBJECTS=1)."""
+    cmd = live_fx_command(name, layer, A)
+    if cmd is None or vobjects_query(image, layer, "lpe-count") is None:
+        return None
+    if not vobjects_command(image, layer, cmd):
+        return "Rien à modifier : sélectionnez des objets non verrouillés du calque vectoriel."
+    chosen = STROKE_DIALOG.get(layer.get_id())
+    if chosen and name in ("chopgimp-fx-stroke-inside", "chopgimp-fx-stroke-outside"):
+        r, g, b, _a = chosen[1].get_rgba_with_space(None)
+        vobjects_command(image, layer, "stroke-color:%02x%02x%02x" % (round(r * 255), round(g * 255),
+                                                                       round(b * 255)))
+    return layer
+
+
 def apply_vector_fx(image, layer, name, A):
-    """Applique un effet de tracé et mémorise forme d'origine + réglages dans le résultat."""
+    """Applique un effet de tracé : effet vivant des objets (4.5.0) ; sans
+    objets vectoriels, l'ancien effet qui reconstruit le calque."""
+    live = apply_live_fx(image, layer, name, A)
+    if live is not None:
+        return live
     src = capture_source(layer)
     res = None
     if name == "chopgimp-fx-zigzag":
@@ -1052,10 +1112,16 @@ class ChopGimpFx(Gimp.PlugIn):
             vlayers = selected_vector_layers(layers)
             if not vlayers:
                 return fail(procedure, "Sélectionnez une forme (calque vectoriel).")
-            for layer in vlayers:
-                res = apply_vector_fx(image, layer, name, A)
-                if isinstance(res, str):
-                    return fail(procedure, res)
+            try:
+                for layer in vlayers:
+                    res = apply_vector_fx(image, layer, name, A)
+                    if isinstance(res, str):
+                        return fail(procedure, res)
+            finally:
+                # les commandes d'objets sélectionnent chaque calque tour à tour
+                alive = [l for l in vlayers if l.is_valid()]
+                if alive and len(vlayers) > 1:
+                    image.set_selected_layers(alive)
         finally:
             image.undo_group_end()
             Gimp.displays_flush()

@@ -325,6 +325,48 @@ if not vanilla:
             "zipfile.ZipFile('eci_offset_2009.zip').read('ECI_Offset_2009/ISOcoated_v2_eci.icc'))\"",
             "install -Dm644 ISOcoated_v2_eci.icc ${FLATPAK_DEST}/share/gimp/3.0/color/ISOcoated_v2_eci.icc"],
     })
+    # 4.4.0 : polices de lettrage BD libres (SIL OFL) : Comic Neue (dialogues)
+    # et Bangers (onomatopées, titres) — Google Fonts, version figée
+    FONTS_BD = "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/"
+    m["modules"].append({
+        "name": "chopgimp-fonts-bd",
+        "buildsystem": "simple",
+        "sources": [
+                    {"type": "file", "url": FONTS_BD + "bangers/Bangers-Regular.ttf",
+                     "sha256": "4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824",
+                     "dest-filename": "bangers-Bangers-Regular.ttf"},
+                    {"type": "file", "url": FONTS_BD + "bangers/OFL.txt",
+                     "sha256": "630dd5a307c0657b094d324e069b390edf90182fe5003639e06c02a0e5769af7",
+                     "dest-filename": "bangers-OFL.txt"},
+                    {"type": "file", "url": FONTS_BD + "comicneue/ComicNeue-Regular.ttf",
+                     "sha256": "a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360",
+                     "dest-filename": "comicneue-ComicNeue-Regular.ttf"},
+                    {"type": "file", "url": FONTS_BD + "comicneue/ComicNeue-Bold.ttf",
+                     "sha256": "3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e",
+                     "dest-filename": "comicneue-ComicNeue-Bold.ttf"},
+                    {"type": "file", "url": FONTS_BD + "comicneue/ComicNeue-Italic.ttf",
+                     "sha256": "e06bfd1552f5c9464c5665733ffd69239b0593885dbb9e059688a5900f78cf98",
+                     "dest-filename": "comicneue-ComicNeue-Italic.ttf"}],
+        "build-commands": [
+            "install -Dm644 -t ${FLATPAK_DEST}/share/fonts/chopgimp-bd *.ttf",
+            "install -Dm644 bangers-OFL.txt ${FLATPAK_DEST}/share/licenses/chopgimp-fonts-bd/OFL.txt",
+            "fc-cache -f ${FLATPAK_DEST}/share/fonts || true"],
+    })
+    # 4.5.0 : brosses libres (l'essentiel de GIMP Paint Studio, CC-BY-SA 3.0, et
+    # du kit Chaos & Evolutions de David Revoy, CC-BY 3.0), rangées par usage
+    m["modules"].append({
+        "name": "chopgimp-brushes",
+        "buildsystem": "simple",
+        "sources": [
+            {"type": "git", "url": "https://github.com/draekko-rand/gps-gimp-paint-studio.git",
+             "commit": "712a238f1198d01f46b1771b0d7b880adc9522cb", "dest": "gps"},
+            {"type": "archive",
+             "url": "https://www.davidrevoy.com/data/documents/chaos-and-evolutions-brush-kit.tar.gz",
+             "sha256": "6aa86df0b5fadfc2cbbd0328ece4db0ad8c607a4e413f464085ef6a2542d3bf5",
+             "dest": "revoy", "strip-components": 1},
+            {"type": "file", "path": "../tools/install_brush_packs.py"}],
+        "build-commands": ["python3 install_brush_packs.py gps revoy ${FLATPAK_DEST}"],
+    })
     # Données ChopGimp, installées après GIMP (voir tools/install_data.sh)
     m["modules"].append({
         "name": "photogimp-data",

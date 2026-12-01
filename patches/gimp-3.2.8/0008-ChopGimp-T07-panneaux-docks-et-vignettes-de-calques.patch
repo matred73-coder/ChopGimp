@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 08/23] ChopGimp T07: panneaux, docks et vignettes de calques
+Subject: [PATCH 08/24] ChopGimp T07: panneaux, docks et vignettes de calques
 
 Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0116, 0117, 0174.
 ---
@@ -22,7 +22,7 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  app/widgets/gimpdockbook.h              |   5 +
  app/widgets/gimpdrawabletreeview.c      |  44 ++
  app/widgets/gimpeditor.c                |  55 ++
- app/widgets/gimplayertreeview.c         | 338 ++++++++++-
+ app/widgets/gimplayertreeview.c         | 760 ++++++++++++++++++++++-
  app/widgets/gimppanedbox.c              | 765 +++++++++++++++++++++++-
  app/widgets/gimppanedbox.h              |   1 +
  app/widgets/gimpsessioninfo-book.c      |   1 +
@@ -35,7 +35,7 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  libgimpwidgets/gimpcolorselect.c        | 129 +++-
  menus/dockable-menu.ui.in.in            |   2 +
  menus/image-menu.ui.in.in               |   5 +
- 30 files changed, 3912 insertions(+), 53 deletions(-)
+ 30 files changed, 4334 insertions(+), 53 deletions(-)
  create mode 100644 app/widgets/chopgimp-fx-strip.c
  create mode 100644 app/widgets/chopgimp-fx-strip.h
  create mode 100644 app/widgets/chopgimp-panels.h
@@ -2796,37 +2796,45 @@ index d5be393..866a55b 100644
  gimp_editor_ensure_button_box (GimpEditor     *editor,
                                 GtkReliefStyle *button_relief)
 diff --git a/app/widgets/gimplayertreeview.c b/app/widgets/gimplayertreeview.c
-index 2af1d7f..d51c1a0 100644
+index 2af1d7f..b7d70e0 100644
 --- a/app/widgets/gimplayertreeview.c
 +++ b/app/widgets/gimplayertreeview.c
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,8 @@
  #include "core/gimptreehandler.h"
  
  #include "path/gimpvectorlayer.h"
 +#include "path/chopgimp-vobject.h"
++#include "path/chopgimp-vobject-ops.h"
  
  #include "text/gimptextlayer.h"
  
-@@ -69,8 +70,13 @@
+@@ -69,7 +71,13 @@
  #include "gimptoggleaction.h"
  #include "gimpuimanager.h"
  #include "gimpviewrenderer.h"
 +#include "gimpviewrendererdrawable.h"
  #include "gimpwidgets-utils.h"
- 
++#include "gimpcontainertreeview-dnd.h"
++
 +#include "chopgimp-objects-strip.h"
 +#include "chopgimp-panels.h"
 +#include "chopgimp-value-field.h"
-+
+ 
  #include "gimp-intl.h"
  
- 
-@@ -93,12 +99,16 @@ struct _GimpLayerTreeViewPrivate
+@@ -93,12 +101,23 @@ struct _GimpLayerTreeViewPrivate
    GimpTreeHandler *opacity_changed_handler;
    GimpTreeHandler *mask_changed_handler;
    GimpTreeHandler *alpha_changed_handler;
 +
 +  GtkWidget       *objects_strip;   /* ChopGimp 3.27.2 (lot V3) */
++
++  /*  ChopGimp 4.5.0: Illustrator's « selection square »  */
++  GtkTreeViewColumn *square_column;
++  GimpVectorLayer   *square_layer;   /* weak: the active one, watched     */
++  GimpVectorLayer   *square_press;   /* weak: pressed on its square       */
++  gdouble            square_x;
++  gdouble            square_y;
  };
  
  
@@ -2838,7 +2846,7 @@ index 2af1d7f..d51c1a0 100644
  static void       gimp_layer_tree_view_finalize                   (GObject                    *object);
  
  static void       gimp_layer_tree_view_set_container              (GimpContainerView          *view,
-@@ -106,6 +116,9 @@ static void       gimp_layer_tree_view_set_container              (GimpContainer
+@@ -106,6 +125,9 @@ static void       gimp_layer_tree_view_set_container              (GimpContainer
  static void       gimp_layer_tree_view_set_context                (GimpContainerView          *view,
                                                                     GimpContext                *context);
  static void       gimp_layer_tree_view_set_view_size              (GimpContainerView          *view);
@@ -2848,7 +2856,7 @@ index 2af1d7f..d51c1a0 100644
  static gboolean   gimp_layer_tree_view_set_selected               (GimpContainerView          *view,
                                                                     GList                      *items);
  
-@@ -282,10 +295,54 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
+@@ -282,10 +304,54 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
    /*  Paint mode menu  */
  
    view->priv->layer_mode_box = gimp_layer_mode_box_new (GIMP_LAYER_MODE_CONTEXT_LAYER);
@@ -2907,7 +2915,7 @@ index 2af1d7f..d51c1a0 100644
  
    g_signal_connect (view->priv->layer_mode_box, "notify::layer-mode",
                      G_CALLBACK (gimp_layer_tree_view_layer_mode_box_callback),
-@@ -295,14 +352,18 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
+@@ -295,14 +361,18 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
  
    /*  Opacity scale  */
  
@@ -2934,7 +2942,7 @@ index 2af1d7f..d51c1a0 100644
  
    g_signal_connect (view->priv->opacity_adjustment, "value-changed",
                      G_CALLBACK (gimp_layer_tree_view_opacity_scale_changed),
-@@ -321,6 +382,105 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
+@@ -321,6 +391,496 @@ gimp_layer_tree_view_init (GimpLayerTreeView *view)
    pango_attr_list_insert (view->priv->bold_attrs, attr);
  }
  
@@ -3037,10 +3045,401 @@ index 2af1d7f..d51c1a0 100644
 +                NULL);
 +}
 +
++/*  ─── ChopGimp 4.5.0: objects onto a layer row (Illustrator) ─────────── */
++
++#define SQUARE_SIZE 8
++
++/*  the layer of the row at (x, y) (widget coordinates), or NULL  */
++static GimpViewable *
++vobj_row_viewable (GimpContainerTreeView *tree_view,
++                   gint                   x,
++                   gint                   y,
++                   GtkTreePath          **ret_path)
++{
++  GtkTreePath  *path = NULL;
++  GimpViewable *viewable = NULL;
++  gint          bx, by;
++
++  gtk_tree_view_convert_widget_to_bin_window_coords (tree_view->view, x, y, &bx, &by);
++
++  if (gtk_tree_view_get_path_at_pos (tree_view->view, bx, by, &path, NULL, NULL, NULL))
++    {
++      GtkTreeIter       iter;
++      GimpViewRenderer *renderer;
++
++      gtk_tree_model_get_iter (tree_view->model, &iter, path);
++      renderer = gimp_container_tree_store_get_renderer (GIMP_CONTAINER_TREE_STORE (tree_view->model),
++                                                         &iter);
++      if (renderer)
++        {
++          viewable = renderer->viewable;
++          g_object_unref (renderer);
++        }
++    }
++
++  if (ret_path)
++    *ret_path = path;
++  else if (path)
++    gtk_tree_path_free (path);
++
++  return viewable;
++}
++
++static gboolean
++vobj_drag_is_ours (GtkWidget      *widget,
++                   GdkDragContext *context)
++{
++  return (gtk_drag_dest_find_target (widget, context, NULL) ==
++          gdk_atom_intern_static_string (CHOPGIMP_VOBJECTS_DND_TARGET) &&
++          chopgimp_vobjects_drag_get_layer () != NULL);
++}
++
++static gboolean
++vobj_drag_motion (GtkWidget         *widget,
++                  GdkDragContext    *context,
++                  gint               x,
++                  gint               y,
++                  guint              time,
++                  GimpLayerTreeView *view)
++{
++  GimpContainerTreeView *tree_view = GIMP_CONTAINER_TREE_VIEW (view);
++  GtkTreePath           *path      = NULL;
++  GimpViewable          *viewable;
++
++  if (! vobj_drag_is_ours (widget, context))
++    return FALSE;
++
++  viewable = vobj_row_viewable (tree_view, x, y, &path);
++
++  /*  onto a row: into that layer (a message on the drop when it can't);
++   *  under the rows: a new layer
++   */
++  if (path && viewable != (GimpViewable *) chopgimp_vobjects_drag_get_layer ())
++    gtk_tree_view_set_drag_dest_row (tree_view->view, path,
++                                     GTK_TREE_VIEW_DROP_INTO_OR_AFTER);
++  else
++    gtk_tree_view_set_drag_dest_row (tree_view->view, NULL, 0);
++
++  gdk_drag_status (context,
++                   (path && viewable == (GimpViewable *) chopgimp_vobjects_drag_get_layer ()) ?
++                   0 : GDK_ACTION_MOVE,
++                   time);
++
++  if (path)
++    gtk_tree_path_free (path);
++
++  return TRUE;
++}
++
++static gboolean
++vobj_drag_drop (GtkWidget         *widget,
++                GdkDragContext    *context,
++                gint               x,
++                gint               y,
++                guint              time,
++                GimpLayerTreeView *view)
++{
++  if (! vobj_drag_is_ours (widget, context))
++    return FALSE;
++
++  gtk_drag_get_data (widget, context,
++                     gdk_atom_intern_static_string (CHOPGIMP_VOBJECTS_DND_TARGET),
++                     time);
++
++  return TRUE;
++}
++
++static void
++vobj_drag_data_received (GtkWidget         *widget,
++                         GdkDragContext    *context,
++                         gint               x,
++                         gint               y,
++                         GtkSelectionData  *data,
++                         guint              info,
++                         guint              time,
++                         GimpLayerTreeView *view)
++{
++  GimpViewable *viewable;
++  gboolean      done;
++
++  if (info != CHOPGIMP_VOBJECTS_DND_INFO)
++    return;
++
++  g_signal_stop_emission_by_name (widget, "drag-data-received");
++
++  gtk_tree_view_set_drag_dest_row (GIMP_CONTAINER_TREE_VIEW (view)->view, NULL, 0);
++
++  viewable = vobj_row_viewable (GIMP_CONTAINER_TREE_VIEW (view), x, y, NULL);
++  done     = chopgimp_vobjects_drag_drop (gimp_item_tree_view_get_image (GIMP_ITEM_TREE_VIEW (view)),
++                                          GIMP_IS_LAYER (viewable) ? GIMP_LAYER (viewable) : NULL,
++                                          G_OBJECT (widget));
++
++  /*  a row which is not a layer (a mask…): as a non-vector layer  */
++  if (viewable && ! GIMP_IS_LAYER (viewable))
++    done = FALSE;
++
++  gtk_drag_finish (context, done, FALSE, time);
++}
++
++static void
++vobj_drag_data_get (GtkWidget         *widget,
++                    GdkDragContext    *context,
++                    GtkSelectionData  *data,
++                    guint              info,
++                    guint              time,
++                    GimpLayerTreeView *view)
++{
++  if (info == CHOPGIMP_VOBJECTS_DND_INFO)
++    gtk_selection_data_set (data, gtk_selection_data_get_target (data), 8,
++                            (const guchar *) "vobjects", 8);
++  /*  4.5.0 (lot 4) G1: onto the canvas of another document  */
++  else if (info == CHOPGIMP_VOBJECT_XML_INFO)
++    {
++      gchar *xml = chopgimp_vobjects_drag_xml ();
++
++      if (xml)
++        gtk_selection_data_set (data, gtk_selection_data_get_target (data), 8,
++                                (const guchar *) xml, strlen (xml));
++      g_free (xml);
++    }
++}
++
++static void
++vobj_square_func (GtkTreeViewColumn *column,
++                  GtkCellRenderer   *cell,
++                  GtkTreeModel      *model,
++                  GtkTreeIter       *iter,
++                  gpointer           data)
++{
++  GimpViewRenderer *renderer;
++  GdkPixbuf        *pixbuf = NULL;
++
++  renderer = gimp_container_tree_store_get_renderer (GIMP_CONTAINER_TREE_STORE (model), iter);
++
++  if (renderer && GIMP_IS_VECTOR_LAYER (renderer->viewable) &&
++      chopgimp_vlayer_peek_n_selected (GIMP_VECTOR_LAYER (renderer->viewable)) > 0)
++    {
++      GeglColor *color = gegl_color_new ("#3d8ee6");
++      guchar     rgb[4];
++
++      /*  in the color of the layer's tag, as Illustrator's layer color  */
++      gimp_get_color_tag_color (gimp_item_get_merged_color_tag (GIMP_ITEM (renderer->viewable)),
++                                color, FALSE);
++      gegl_color_get_pixel (color, babl_format ("R'G'B'A u8"), rgb);
++      g_object_unref (color);
++
++      pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, SQUARE_SIZE, SQUARE_SIZE);
++      gdk_pixbuf_fill (pixbuf, ((guint32) rgb[0] << 24) | ((guint32) rgb[1] << 16) |
++                               ((guint32) rgb[2] << 8) | 0xff);
++    }
++
++  g_object_set (cell, "pixbuf", pixbuf, NULL);
++
++  if (pixbuf)
++    g_object_unref (pixbuf);
++  if (renderer)
++    g_object_unref (renderer);
++}
++
++static void
++vobj_square_set_press (GimpLayerTreeView *view,
++                       GimpVectorLayer   *layer)
++{
++  if (view->priv->square_press)
++    g_object_remove_weak_pointer (G_OBJECT (view->priv->square_press),
++                                  (gpointer *) &view->priv->square_press);
++
++  view->priv->square_press = layer;
++
++  if (layer)
++    g_object_add_weak_pointer (G_OBJECT (layer),
++                               (gpointer *) &view->priv->square_press);
++}
++
++/*  a press on the square of a layer with selected objects, then a drag:
++ *  the objects go where it is dropped (vobj_drag_data_received)
++ */
++static gboolean
++vobj_square_event (GtkWidget         *widget,
++                   GdkEvent          *event,
++                   GimpLayerTreeView *view)
++{
++  GimpContainerTreeView *tree_view = GIMP_CONTAINER_TREE_VIEW (view);
++
++  if (event->type == GDK_BUTTON_PRESS && event->button.button == 1 &&
++      event->button.window == gtk_tree_view_get_bin_window (tree_view->view))
++    {
++      GtkTreePath       *path   = NULL;
++      GtkTreeViewColumn *column = NULL;
++
++      vobj_square_set_press (view, NULL);
++
++      if (gtk_tree_view_get_path_at_pos (tree_view->view,
++                                         event->button.x, event->button.y,
++                                         &path, &column, NULL, NULL))
++        {
++          GtkTreeIter       iter;
++          GimpViewRenderer *renderer = NULL;
++
++          if (column == view->priv->square_column &&
++              gtk_tree_model_get_iter (tree_view->model, &iter, path))
++            renderer = gimp_container_tree_store_get_renderer (GIMP_CONTAINER_TREE_STORE (tree_view->model),
++                                                               &iter);
++          gtk_tree_path_free (path);
++
++          if (renderer && GIMP_IS_VECTOR_LAYER (renderer->viewable) &&
++              chopgimp_vlayer_peek_n_selected (GIMP_VECTOR_LAYER (renderer->viewable)) > 0)
++            {
++              vobj_square_set_press (view, GIMP_VECTOR_LAYER (renderer->viewable));
++              view->priv->square_x = event->button.x;
++              view->priv->square_y = event->button.y;
++            }
++
++          if (renderer)
++            g_object_unref (renderer);
++
++          /*  the tree view would start a drag of the layer  */
++          if (view->priv->square_press)
++            return TRUE;
++        }
++    }
++  else if (event->type == GDK_MOTION_NOTIFY && view->priv->square_press &&
++           (event->motion.state & GDK_BUTTON1_MASK))
++    {
++      if (gtk_drag_check_threshold (widget,
++                                    view->priv->square_x, view->priv->square_y,
++                                    event->motion.x, event->motion.y))
++        {
++          GtkTargetEntry  entry[] = { { (gchar *) CHOPGIMP_VOBJECTS_DND_TARGET,
++                                        GTK_TARGET_SAME_APP, CHOPGIMP_VOBJECTS_DND_INFO },
++                                      { (gchar *) CHOPGIMP_VOBJECT_XML_TARGET,
++                                        GTK_TARGET_SAME_APP, CHOPGIMP_VOBJECT_XML_INFO } };
++          GtkTargetList  *targets = gtk_target_list_new (entry, G_N_ELEMENTS (entry));
++          GdkDragContext *context;
++
++          chopgimp_vobjects_drag_set (view->priv->square_press, NULL, 0);
++          vobj_square_set_press (view, NULL);
++
++          context = gtk_drag_begin_with_coordinates (widget, targets,
++                                                     GDK_ACTION_MOVE | GDK_ACTION_COPY,
++                                                     1, event,
++                                                     view->priv->square_x,
++                                                     view->priv->square_y);
++          if (context)
++            gtk_drag_set_icon_name (context, GIMP_ICON_LAYER_VECTOR_LAYER, 0, 0);
++
++          gtk_target_list_unref (targets);
++        }
++
++      return TRUE;
++    }
++  else if (event->type == GDK_BUTTON_RELEASE && view->priv->square_press)
++    {
++      /*  a click on the square: that layer becomes the active one  */
++      GimpImage *image = gimp_item_get_image (GIMP_ITEM (view->priv->square_press));
++      GList     *list  = g_list_prepend (NULL, view->priv->square_press);
++
++      gimp_image_set_selected_layers (image, list);
++      gimp_image_flush (image);
++      g_list_free (list);
++
++      vobj_square_set_press (view, NULL);
++
++      return TRUE;
++    }
++
++  return FALSE;
++}
++
++static void
++vobj_square_redraw (GimpVectorLayer   *layer,
++                    GimpLayerTreeView *view)
++{
++  gtk_widget_queue_draw (GTK_WIDGET (GIMP_CONTAINER_TREE_VIEW (view)->view));
++}
++
++/*  the square follows the selection of the active vector layer  */
++static void
++vobj_square_watch (GimpLayerTreeView *view,
++                   GimpLayer         *layer)
++{
++  GimpVectorLayer *vlayer = GIMP_IS_VECTOR_LAYER (layer) ? GIMP_VECTOR_LAYER (layer) : NULL;
++
++  if (! view->priv->square_column || vlayer == view->priv->square_layer)
++    return;
++
++  if (view->priv->square_layer)
++    {
++      g_signal_handlers_disconnect_by_func (view->priv->square_layer,
++                                            vobj_square_redraw, view);
++      g_object_remove_weak_pointer (G_OBJECT (view->priv->square_layer),
++                                    (gpointer *) &view->priv->square_layer);
++    }
++
++  view->priv->square_layer = vlayer;
++
++  if (vlayer)
++    {
++      g_object_add_weak_pointer (G_OBJECT (vlayer),
++                                 (gpointer *) &view->priv->square_layer);
++      g_signal_connect (vlayer, "object-selection-changed",
++                        G_CALLBACK (vobj_square_redraw), view);
++    }
++}
++
++static void
++vobj_setup (GimpLayerTreeView *layer_view)
++{
++  GimpContainerTreeView *tree_view = GIMP_CONTAINER_TREE_VIEW (layer_view);
++  GtkWidget             *widget    = GTK_WIDGET (tree_view->view);
++  GtkCellRenderer       *cell;
++
++  gtk_target_list_add (gtk_drag_dest_get_target_list (widget),
++                       gdk_atom_intern_static_string (CHOPGIMP_VOBJECTS_DND_TARGET),
++                       GTK_TARGET_SAME_APP, CHOPGIMP_VOBJECTS_DND_INFO);
++
++  /*  ours first: GIMP's handlers would refuse the drop  */
++  g_signal_handlers_disconnect_by_func (widget, gimp_container_tree_view_drag_motion, tree_view);
++  g_signal_handlers_disconnect_by_func (widget, gimp_container_tree_view_drag_drop, tree_view);
++  g_signal_handlers_disconnect_by_func (widget, gimp_container_tree_view_drag_data_received, tree_view);
++
++  g_signal_connect (widget, "drag-motion",
++                    G_CALLBACK (vobj_drag_motion), layer_view);
++  g_signal_connect (widget, "drag-drop",
++                    G_CALLBACK (vobj_drag_drop), layer_view);
++  g_signal_connect (widget, "drag-data-received",
++                    G_CALLBACK (vobj_drag_data_received), layer_view);
++  g_signal_connect (widget, "drag-data-get",
++                    G_CALLBACK (vobj_drag_data_get), layer_view);
++
++  g_signal_connect (widget, "drag-motion",
++                    G_CALLBACK (gimp_container_tree_view_drag_motion), tree_view);
++  g_signal_connect (widget, "drag-drop",
++                    G_CALLBACK (gimp_container_tree_view_drag_drop), tree_view);
++  g_signal_connect (widget, "drag-data-received",
++                    G_CALLBACK (gimp_container_tree_view_drag_data_received), tree_view);
++
++  /*  the square, on the right of the rows  */
++  layer_view->priv->square_column = gtk_tree_view_column_new ();
++  cell = gtk_cell_renderer_pixbuf_new ();
++  g_object_set (cell, "xpad", 3, NULL);
++  gtk_tree_view_column_pack_start (layer_view->priv->square_column, cell, FALSE);
++  gtk_tree_view_column_set_cell_data_func (layer_view->priv->square_column, cell,
++                                           vobj_square_func, layer_view, NULL);
++  gtk_tree_view_column_set_sizing (layer_view->priv->square_column,
++                                   GTK_TREE_VIEW_COLUMN_FIXED);
++  gtk_tree_view_column_set_fixed_width (layer_view->priv->square_column,
++                                        SQUARE_SIZE + 8);
++  gtk_tree_view_append_column (tree_view->view, layer_view->priv->square_column);
++
++  g_signal_connect (widget, "event",
++                    G_CALLBACK (vobj_square_event), layer_view);
++}
++
  static void
  gimp_layer_tree_view_constructed (GObject *object)
  {
-@@ -349,6 +509,20 @@ gimp_layer_tree_view_constructed (GObject *object)
+@@ -349,6 +909,20 @@ gimp_layer_tree_view_constructed (GObject *object)
    g_signal_connect (tree_view->renderer_cell, "clicked",
                      G_CALLBACK (gimp_layer_tree_view_layer_clicked),
                      layer_view);
@@ -3061,7 +3460,7 @@ index 2af1d7f..d51c1a0 100644
    g_signal_connect (layer_view->priv->mask_cell, "clicked",
                      G_CALLBACK (gimp_layer_tree_view_mask_clicked),
                      layer_view);
-@@ -410,6 +584,65 @@ gimp_layer_tree_view_constructed (GObject *object)
+@@ -410,6 +984,65 @@ gimp_layer_tree_view_constructed (GObject *object)
    gtk_box_reorder_child (gimp_editor_get_button_box (GIMP_EDITOR (layer_view)),
                           button, 7);
  
@@ -3127,7 +3526,7 @@ index 2af1d7f..d51c1a0 100644
    button = gimp_editor_add_action_button (GIMP_EDITOR (layer_view), "layers",
                                            "layers-mask-delete", NULL);
    layer_view->priv->delete_mask_button = button;
-@@ -431,6 +664,24 @@ gimp_layer_tree_view_constructed (GObject *object)
+@@ -431,6 +1064,27 @@ gimp_layer_tree_view_constructed (GObject *object)
                                  _("Set Item Exclusive Alpha Channel lock"),
                                  _("Lock alpha channel"),
                                  GIMP_HELP_LAYER_LOCK_ALPHA);
@@ -3142,6 +3541,9 @@ index 2af1d7f..d51c1a0 100644
 +                                 (gpointer) &layer_view->priv->objects_strip);
 +      gtk_box_pack_start (GTK_BOX (layer_view), layer_view->priv->objects_strip,
 +                          FALSE, FALSE, 0);
++
++      /*  4.5.0: objects dropped on a layer row, the selection square  */
++      vobj_setup (layer_view);
 +    }
 +
 +  /*  ChopGimp 4.0.2: the list never shrinks under its header  */
@@ -3152,7 +3554,18 @@ index 2af1d7f..d51c1a0 100644
  }
  
  static void
-@@ -450,6 +701,10 @@ gimp_layer_tree_view_finalize (GObject *object)
+@@ -438,6 +1092,10 @@ gimp_layer_tree_view_finalize (GObject *object)
+ {
+   GimpLayerTreeView *layer_view = GIMP_LAYER_TREE_VIEW (object);
+ 
++  /*  ChopGimp 4.5.0  */
++  vobj_square_watch (layer_view, NULL);
++  vobj_square_set_press (layer_view, NULL);
++
+   if (layer_view->priv->italic_attrs)
+     {
+       pango_attr_list_unref (layer_view->priv->italic_attrs);
+@@ -450,6 +1108,10 @@ gimp_layer_tree_view_finalize (GObject *object)
        layer_view->priv->bold_attrs = NULL;
      }
  
@@ -3163,18 +3576,20 @@ index 2af1d7f..d51c1a0 100644
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
  
-@@ -465,6 +720,10 @@ gimp_layer_tree_view_set_container (GimpContainerView *view,
+@@ -465,6 +1127,12 @@ gimp_layer_tree_view_set_container (GimpContainerView *view,
  
    old_container = gimp_container_view_get_container (view);
  
 +  if (layer_view->priv->objects_strip)
 +    chopgimp_objects_strip_set_layer (CHOPGIMP_OBJECTS_STRIP (layer_view->priv->objects_strip),
 +                                      NULL);
++  vobj_square_watch (layer_view, NULL);
++  vobj_square_set_press (layer_view, NULL);
 +
    if (old_container)
      {
        gimp_tree_handler_disconnect (layer_view->priv->mode_changed_handler);
-@@ -608,6 +867,55 @@ gimp_layer_tree_view_set_view_size (GimpContainerView *view)
+@@ -608,6 +1276,55 @@ gimp_layer_tree_view_set_view_size (GimpContainerView *view)
      }
  
    parent_view_iface->set_view_size (view);
@@ -3230,15 +3645,28 @@ index 2af1d7f..d51c1a0 100644
  }
  
  static gboolean
-@@ -619,6 +927,12 @@ gimp_layer_tree_view_set_selected (GimpContainerView *view,
+@@ -619,6 +1336,25 @@ gimp_layer_tree_view_set_selected (GimpContainerView *view,
  
    success = parent_view_iface->set_selected (view, items);
  
 +  /*  ChopGimp 3.27.2: the objects of the one selected vector layer  */
 +  if (success && layer_view->priv->objects_strip)
-+    chopgimp_objects_strip_set_layer (CHOPGIMP_OBJECTS_STRIP (layer_view->priv->objects_strip),
-+                                      (items && ! items->next &&
-+                                       GIMP_IS_LAYER (items->data)) ? items->data : NULL);
++    {
++      GimpLayer *shown = (items && ! items->next && GIMP_IS_LAYER (items->data)) ?
++                         items->data : NULL;
++
++      /*  4.5.0 (lot 4): objects of several vector layers selected: the
++       *  objects of the primary one (the panels' layer)
++       */
++      if (! shown && items && items->next && GIMP_IS_LAYER (items->data))
++        shown = (GimpLayer *) chopgimp_vobjects_get_target_layer (gimp_item_get_image (items->data));
++
++      chopgimp_objects_strip_set_layer (CHOPGIMP_OBJECTS_STRIP (layer_view->priv->objects_strip),
++                                        shown);
++      vobj_square_watch (layer_view,
++                         (items && ! items->next && GIMP_IS_LAYER (items->data)) ?
++                         items->data : NULL);
++    }
 +
    if (items && success)
      {

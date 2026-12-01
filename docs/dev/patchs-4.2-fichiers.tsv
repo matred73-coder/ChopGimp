@@ -1,5 +1,7 @@
 fichier	thème
 app/about.h	T01
+app/actions/animation-commands.c	T23
+app/actions/animation-commands.h	T23
 app/actions/dialogs-actions.c	T09
 app/actions/dockable-actions.c	T07
 app/actions/dockable-commands.c	T07
@@ -44,6 +46,10 @@ app/config/gimpguiconfig.c	T21
 app/config/gimprc-blurbs.h	T13
 app/core/chopgimp-alpha-bounds.c	T11
 app/core/chopgimp-alpha-bounds.h	T11
+app/core/chopgimp-animation-rig.c	T23
+app/core/chopgimp-animation-rig.h	T23
+app/core/chopgimp-animation.c	T23
+app/core/chopgimp-animation.h	T23
 app/core/chopgimp-artboards.c	T18
 app/core/chopgimp-artboards.h	T18
 app/core/chopgimp-behind-effects.c	T10
@@ -128,8 +134,14 @@ app/display/chopgimp-canvasartboards.c	T18
 app/display/chopgimp-canvasartboards.h	T18
 app/display/chopgimp-canvashighlight.c	T09
 app/display/chopgimp-canvashighlight.h	T09
+app/display/chopgimp-canvasonion.c	T23
+app/display/chopgimp-canvasonion.h	T23
+app/display/chopgimp-canvasrig.c	T23
+app/display/chopgimp-canvasrig.h	T23
 app/display/chopgimp-canvastrace.c	T14
 app/display/chopgimp-canvastrace.h	T14
+app/display/chopgimp-outline-view.c	T13
+app/display/chopgimp-outline-view.h	T13
 app/display/chopgimp-popup-palette.c	T06
 app/display/chopgimp-popup-palette.h	T06
 app/display/chopgimp-statusbar-info.c	T22
@@ -138,6 +150,7 @@ app/display/chopgimp-vobjectbar.c	T13
 app/display/chopgimp-vobjectbar.h	T13
 app/display/gimpcanvasboundary.c	T11
 app/display/gimpcanvasitem.c	T15
+app/display/gimpcanvaspassepartout.c	T13
 app/display/gimpcanvaspath.c	T16
 app/display/gimpcanvaspath.h	T16
 app/display/gimpdisplayshell-appearance.c	T13
@@ -193,6 +206,8 @@ app/menus/filters-menu.c	T22
 app/menus/menus.c	T01
 app/meson.build	T12
 app/operations/chopgimp-layer-styles.h	T11
+app/operations/chopgimp-operationbones.c	T23
+app/operations/chopgimp-operationbones.h	T23
 app/operations/gimp-operations.c	T10
 app/operations/gimpoperationbehindknockout.c	T10
 app/operations/gimpoperationbehindknockout.h	T10
@@ -230,6 +245,8 @@ app/path/chopgimp-vcolors.c	T13
 app/path/chopgimp-vcolors.h	T13
 app/path/chopgimp-vdistort.c	T15
 app/path/chopgimp-vdistort.h	T15
+app/path/chopgimp-vfx.c	T13
+app/path/chopgimp-vfx.h	T13
 app/path/chopgimp-vlivepaint.c	T15
 app/path/chopgimp-vlivepaint.h	T15
 app/path/chopgimp-vmaterial.c	T15
@@ -242,6 +259,8 @@ app/path/chopgimp-vrecolor.c	T13
 app/path/chopgimp-vrecolor.h	T13
 app/path/chopgimp-vrepeat.c	T17
 app/path/chopgimp-vrepeat.h	T17
+app/path/chopgimp-vrfx.c	T13
+app/path/chopgimp-vrfx.h	T13
 app/path/chopgimp-vsymbols.c	T15
 app/path/chopgimp-vsymbols.h	T15
 app/path/chopgimp-vtransform.c	T15
@@ -333,6 +352,8 @@ app/text/gimptextlayer.c	T09
 app/text/gimptextlayer.h	T09
 app/text/gimptextlayout.c	T09
 app/text/meson.build	T09
+app/tools/chopgimp-animtool.c	T23
+app/tools/chopgimp-animtool.h	T23
 app/tools/chopgimp-artboardtool.c	T18
 app/tools/chopgimp-artboardtool.h	T18
 app/tools/chopgimp-blobtool.c	T17
@@ -413,10 +434,14 @@ app/tools/meson.build	T15
 app/tools/tool_manager.c	T21
 app/widgets/chopgimp-appearance-editor.c	T13
 app/widgets/chopgimp-appearance-editor.h	T13
+app/widgets/chopgimp-effect-dialog.c	T13
+app/widgets/chopgimp-effect-dialog.h	T13
 app/widgets/chopgimp-fx-strip.c	T07
 app/widgets/chopgimp-fx-strip.h	T07
 app/widgets/chopgimp-global-colors-editor.c	T13
 app/widgets/chopgimp-global-colors-editor.h	T13
+app/widgets/chopgimp-graphic-styles-editor.c	T13
+app/widgets/chopgimp-graphic-styles-editor.h	T13
 app/widgets/chopgimp-harmony-editor.c	T13
 app/widgets/chopgimp-harmony-editor.h	T13
 app/widgets/chopgimp-objects-strip.c	T13
@@ -428,6 +453,8 @@ app/widgets/chopgimp-spell.c	T09
 app/widgets/chopgimp-spell.h	T09
 app/widgets/chopgimp-symbols-editor.c	T15
 app/widgets/chopgimp-symbols-editor.h	T15
+app/widgets/chopgimp-timeline.c	T23
+app/widgets/chopgimp-timeline.h	T23
 app/widgets/chopgimp-transform-editor.c	T15
 app/widgets/chopgimp-transform-editor.h	T15
 app/widgets/chopgimp-value-field.c	T04

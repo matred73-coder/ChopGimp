@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 09/23] =?UTF-8?q?ChopGimp=20T08:=20apparence=20:=20curseur?=
+Subject: [PATCH 09/24] =?UTF-8?q?ChopGimp=20T08:=20apparence=20:=20curseur?=
  =?UTF-8?q?s,=20th=C3=A8mes,=20onglets,=20espaces=20de=20travail?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -9,8 +9,8 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
 ---
- app/actions/windows-actions.c    |  247 +++++++
- app/actions/windows-commands.c   |  432 ++++++++++++
+ app/actions/windows-actions.c    |  256 +++++++
+ app/actions/windows-commands.c   |  434 ++++++++++++
  app/actions/windows-commands.h   |   34 +
  app/dialogs/preferences-dialog.c |  143 ++++
  app/gui/themes.c                 |  157 +++++
@@ -19,10 +19,10 @@ Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
  app/widgets/gimpprefsbox.h       |    2 +
  libgimpwidgets/gimppropwidgets.c |   34 +
  libgimpwidgets/gimpspinscale.c   | 1104 +++++++++++++++++++++++++++++-
- 10 files changed, 2394 insertions(+), 26 deletions(-)
+ 10 files changed, 2405 insertions(+), 26 deletions(-)
 
 diff --git a/app/actions/windows-actions.c b/app/actions/windows-actions.c
-index 88d6220..018cec1 100644
+index 88d6220..4396607 100644
 --- a/app/actions/windows-actions.c
 +++ b/app/actions/windows-actions.c
 @@ -38,6 +38,7 @@
@@ -84,7 +84,7 @@ index 88d6220..018cec1 100644
    { "windows-show-tabs", NULL,
      NC_("windows-action", "_Show Tabs"), NULL, { NULL },
      NC_("windows-action", "When enabled, the image tabs bar is shown."),
-@@ -171,6 +209,160 @@ static const GimpRadioActionEntry windows_tabs_position_actions[] =
+@@ -171,6 +209,169 @@ static const GimpRadioActionEntry windows_tabs_position_actions[] =
      GIMP_POSITION_RIGHT, GIMP_HELP_WINDOWS_TABS_POSITION },
  };
  
@@ -240,12 +240,21 @@ index 88d6220..018cec1 100644
 +    NC_("windows-action", "Mon espace de tra_vail"), NULL, { NULL },
 +    NC_("windows-action", "La disposition enregistrée avec « Enregistrer l'espace de travail »"),
 +    5, FALSE, NULL },
++  /*  4.4.0  */
++  { "windows-workspace-animation", NULL,
++    NC_("windows-action", "_Animation"), NULL, { NULL },
++    NC_("windows-action", "Ligne de temps, calques, couleurs et pinceaux"),
++    6, FALSE, NULL },
++  { "windows-workspace-bd", NULL,
++    NC_("windows-action", "_BD"), NULL, { NULL },
++    NC_("windows-action", "Planches, encrage, lettrage, calques"),
++    7, FALSE, NULL },
 +};
 +
  void
  windows_actions_setup (GimpActionGroup *group)
  {
-@@ -180,6 +372,32 @@ windows_actions_setup (GimpActionGroup *group)
+@@ -180,6 +381,32 @@ windows_actions_setup (GimpActionGroup *group)
                                   windows_actions,
                                   G_N_ELEMENTS (windows_actions));
  
@@ -278,7 +287,7 @@ index 88d6220..018cec1 100644
    gimp_action_group_add_toggle_actions (group, "windows-action",
                                          windows_toggle_actions,
                                          G_N_ELEMENTS (windows_toggle_actions));
-@@ -261,6 +479,8 @@ windows_actions_update (GimpActionGroup *group,
+@@ -261,6 +488,8 @@ windows_actions_update (GimpActionGroup *group,
  
    SET_ACTIVE ("windows-use-single-window-mode", config->single_window_mode);
    SET_ACTIVE ("windows-hide-docks", config->hide_docks);
@@ -287,7 +296,7 @@ index 88d6220..018cec1 100644
    SET_ACTIVE ("windows-show-tabs", config->show_tabs);
  
    switch (config->tabs_position)
-@@ -288,6 +508,33 @@ windows_actions_update (GimpActionGroup *group,
+@@ -288,6 +517,33 @@ windows_actions_update (GimpActionGroup *group,
    gimp_action_group_set_action_sensitive (group, "windows-show-tabs", config->single_window_mode,
                                            _("Single-window mode disabled"));
  
@@ -322,7 +331,7 @@ index 88d6220..018cec1 100644
  }
  
 diff --git a/app/actions/windows-commands.c b/app/actions/windows-commands.c
-index 9bd6798..7857f56 100644
+index 9bd6798..a2c9aa0 100644
 --- a/app/actions/windows-commands.c
 +++ b/app/actions/windows-commands.c
 @@ -22,11 +22,14 @@
@@ -360,7 +369,7 @@ index 9bd6798..7857f56 100644
  
  #include "dialogs/dialogs.h"
  
-@@ -66,6 +77,280 @@ windows_hide_docks_cmd_callback (GimpAction *action,
+@@ -66,6 +77,282 @@ windows_hide_docks_cmd_callback (GimpAction *action,
                    NULL);
  }
  
@@ -416,8 +425,10 @@ index 9bd6798..7857f56 100644
 +                                GVariant   *value,
 +                                gpointer    data)
 +{
++  /*  5 is « Mon espace de travail »  */
 +  static const gchar *names[] = { "essentiel", "photographie", "peinture",
-+                                  "typographie", "illustration" };
++                                  "typographie", "illustration", NULL,
++                                  "animation", "bd" };
 +  Gimp  *gimp;
 +  GList *windows;
 +  GFile *file;
@@ -426,7 +437,7 @@ index 9bd6798..7857f56 100644
 +
 +  w = g_variant_get_int32 (value);
 +
-+  if (w >= 0 && w < (gint) G_N_ELEMENTS (names))
++  if (w >= 0 && w < (gint) G_N_ELEMENTS (names) && names[w])
 +    {
 +      gchar *name = g_strdup_printf ("%s.sessionrc", names[w]);
 +
@@ -441,7 +452,7 @@ index 9bd6798..7857f56 100644
 +  if (! g_file_query_exists (file, NULL))
 +    {
 +      gimp_message_literal (gimp, NULL, GIMP_MESSAGE_WARNING,
-+                            w < (gint) G_N_ELEMENTS (names) ?
++                            w != 5 ?
 +                            _("Espace de travail introuvable.") :
 +                            _("Aucun espace de travail enregistré : utilisez d'abord "
 +                              "« Enregistrer l'espace de travail »."));
@@ -641,7 +652,7 @@ index 9bd6798..7857f56 100644
  void
  windows_use_single_window_mode_cmd_callback (GimpAction *action,
                                               GVariant   *value,
-@@ -232,3 +517,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
+@@ -232,3 +519,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
  
    g_object_unref (info);
  }

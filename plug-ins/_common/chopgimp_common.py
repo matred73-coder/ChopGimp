@@ -73,6 +73,26 @@ def pdb_call(name, **kw):
     return res
 
 
+# ─── objets vectoriels (4.5.0) ──────────────────────────────────────────
+# Les commandes d'objets agissent sur le calque vectoriel sélectionné seul :
+# @layer devient le calque sélectionné (l'appelant remet la sélection).
+
+def vobjects_command(image, layer, cmd):
+    """chopgimp-vobjects-command sur @layer ; vrai si quelque chose a changé."""
+    if layer is not None:
+        image.set_selected_layers([layer])
+    res = pdb_call("chopgimp-vobjects-command", image=image, command=cmd)
+    return bool(res is not None and res.index(1))
+
+
+def vobjects_query(image, layer, query):
+    """chopgimp-vobjects-query sur @layer ; None si indisponible."""
+    if layer is not None:
+        image.set_selected_layers([layer])
+    res = pdb_call("chopgimp-vobjects-query", image=image, query=query)
+    return None if res is None else res.index(1)
+
+
 # ─── calques ────────────────────────────────────────────────────────────
 
 def walk_layers(layers):

@@ -8,8 +8,12 @@ Calque > Nouveau calque de croquis       crayonné bleu non imprimable (masqué
                                          tout montrer / cacher
 Calque > Aplats sous l'encrage…          une couleur par zone fermée du dessin,
                                          sur un calque sous l'encrage
-BD > Cases…                              planche découpée en cases (gouttières)
-BD > Bulle                               bulle vectorielle + queue + texte centré
+BD > Nouvelle planche…                   formats d'album, fond perdu, cases, calques
+BD > Cases…                              bandes de cases (« 3,2,3 »), gouttière
+BD > Bulle…                              parole, pensée, cri, chuchotement, narration
+BD > Onomatopée…                         grand texte contourné
+BD > Exporter les planches…              PDF, CBZ, PNG / JPEG, webtoon
+                                         (4.4.0 : module bd.py)
 BD > Trame…                              demi-teintes non destructives
 BD > Lignes de vitesse… / concentriques…  traits vectoriels
 Calque > Effets de tracé > Gomme vectorielle   retire la sélection d'une forme
@@ -34,21 +38,28 @@ gi.require_version("Gegl", "0.4")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gimp, GimpUi, Gegl, GLib, GdkPixbuf, Gtk
 
+import bd
 from chopgimp_common import (ok, fail, srgb as color, walk_layers, pdb_call,
                              copy_vector_style, remove_layer_and_paths, dialog_box, spin_scale)
 
-BD = "<Image>/Filters/BD"
+BD = None   # 4.4.0 : menu BD de premier niveau (tools/build_menus.py)
 PROCS = {
     # None : placé par tools/build_menus.py (Calque, Vecteur), pas de chemin ici
     "chopgimp-sketch-layer": ("Nouveau calque de croquis", None),
     # 3.32.0 : None = placé dans la barre de menus par tools/build_menus.py
     "chopgimp-sketch-toggle": ("Croquis : afficher / masquer", None),
     "chopgimp-flats": ("Aplats sous l'encrage…", None),
-    "chopgimp-comic-panels": ("Cases…", BD),
-    "chopgimp-comic-balloon": ("Bulle", BD),
-    "chopgimp-screentone": ("Trame (demi-teintes)…", BD),
-    "chopgimp-speed-lines": ("Lignes de vitesse…", BD),
-    "chopgimp-focus-lines": ("Lignes concentriques…", BD),
+    # 4.4.0 : mode BD (bd.py)
+    "chopgimp-bd-new-page": ("Nouvelle planche…", None),
+    "chopgimp-comic-panels": ("Cases…", None),
+    "chopgimp-comic-balloon": ("Bulle…", None),
+    "chopgimp-bd-onomatopoeia": ("Onomatopée…", None),
+    "chopgimp-bd-export": ("Exporter les planches…", None),
+    "chopgimp-bd-reading-order": ("Ordre de lecture des bulles…", None),
+    "chopgimp-bd-pages": ("Chemin de fer…", None),
+    "chopgimp-screentone": ("Trame (demi-teintes)…", None),
+    "chopgimp-speed-lines": ("Lignes de vitesse…", None),
+    "chopgimp-focus-lines": ("Lignes concentriques…", None),
     "chopgimp-vector-eraser": ("Gomme vectorielle (retirer la sélection)", None),
     "chopgimp-perspective-guides": ("Guides de perspective…", None),
     "chopgimp-harmonies": ("Harmonies de couleurs…", "<Image>/Image/Réglages/Info"),
@@ -429,21 +440,47 @@ def vector_eraser(image, layers):
 
 # ─── perspective ────────────────────────────────────────────────────────
 
-def perspective_guides(image, o):
-    w, h = image.get_width(), image.get_height()
+def _clip(p0, p1, x0, y0, x1, y1):
+    """Le segment p0-p1 coupé au rectangle (Liang-Barsky) ou None."""
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, p0[0] - x0), (dx, x1 - p0[0]), (-dy, p0[1] - y0), (dy, y1 - p0[1])):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        r = q / p
+        if p < 0:
+            if r > t1:
+                return None
+            t0 = max(t0, r)
+        else:
+            if r < t0:
+                return None
+            t1 = min(t1, r)
+    return [(p0[0] + t0 * dx, p0[1] + t0 * dy), (p0[0] + t1 * dx, p0[1] + t1 * dy)]
+
+
+def perspective_guides(image, o, area=None):
+    """Guides de perspective sur toute l'image, ou dans area (x, y, l, h) :
+    une case de BD (4.4.0)."""
+    ax, ay, w, h = area if area else (0, 0, image.get_width(), image.get_height())
     n = int(o["points"])
-    horizon = h * o["horizon"] / 100.0
-    vps = {1: [(w / 2, horizon)],
-           2: [(-w * 0.2, horizon), (w * 1.2, horizon)],
-           3: [(-w * 0.2, horizon), (w * 1.2, horizon), (w / 2, h * 2.2)]}[n]
-    strokes = [[(0, horizon), (w, horizon)]]
-    R = math.hypot(w, h) * 2
+    horizon = ay + h * o["horizon"] / 100.0
+    vps = {1: [(ax + w / 2, horizon)],
+           2: [(ax - w * 0.2, horizon), (ax + w * 1.2, horizon)],
+           3: [(ax - w * 0.2, horizon), (ax + w * 1.2, horizon), (ax + w / 2, ay + h * 2.2)]}[n]
+    strokes = [[(ax, horizon), (ax + w, horizon)]]
+    R = math.hypot(w, h) * 3
     for vx, vy in vps:
         for i in range(int(o["lines"])):
             a = 2 * math.pi * i / o["lines"]
-            strokes.append([(vx, vy), (vx + R * math.cos(a), vy + R * math.sin(a))])
-    vl = vector_from_points(image, "⟂ Perspective (%d point%s)" % (n, "s" if n > 1 else ""), strokes,
-                            stroke=color(0.2, 0.6, 1.0), width=1.0, closed=False)
+            seg = _clip((vx, vy), (vx + R * math.cos(a), vy + R * math.sin(a)), ax, ay, ax + w, ay + h)
+            if seg and math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) > 1:
+                strokes.append(seg)
+    vl = vector_from_points(image, "⟂ Perspective (%d point%s)%s" % (n, "s" if n > 1 else "",
+                                                                    " — case" if area else ""),
+                            strokes, stroke=color(0.2, 0.6, 1.0), width=1.0, closed=False)
     insert_top(image, vl)
     vl.refresh()
     vl.set_opacity(50)
@@ -613,9 +650,13 @@ class ChopGimpAtelier(Gimp.PlugIn):
             p.add_menu_path(menu)
         p.set_documentation(label.rstrip("…"), label.rstrip("…"), name)
         p.set_attribution("ChopGimp", "ChopGimp", "2026")
-        p.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.DRAWABLE |
-                               Gimp.ProcedureSensitivityMask.DRAWABLES |
-                               Gimp.ProcedureSensitivityMask.NO_DRAWABLES)
+        if name == "chopgimp-bd-new-page":
+            p.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.ALWAYS |
+                                   Gimp.ProcedureSensitivityMask.NO_IMAGE)
+        else:
+            p.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.DRAWABLE |
+                                   Gimp.ProcedureSensitivityMask.DRAWABLES |
+                                   Gimp.ProcedureSensitivityMask.NO_DRAWABLES)
         return p
 
     def run(self, procedure, run_mode, image, drawables, config, data):
@@ -627,6 +668,58 @@ class ChopGimpAtelier(Gimp.PlugIn):
         def ask(title, rows):
             return spin_dialog(title, rows) if inter else defaults(rows)
 
+        # 4.4.0 : mode BD
+        if name == "chopgimp-bd-new-page":
+            if inter:
+                args = bd.new_page_dialog()
+                if args is None:
+                    return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            else:
+                args = ("fb", 1, 300, "3,3,3,3", 4, True, 12800)
+            if args[0] == "cover":
+                msg = bd.new_cover(*args[1:], sketch_layer=sketch_layer)
+            else:
+                msg = bd.new_page(*args, sketch_layer=sketch_layer)
+            return fail(procedure, msg) if msg else ok(procedure)
+        if name == "chopgimp-bd-pages":
+            msg = bd.pages_dialog(image) if inter else "Fenêtre interactive."
+            if msg == "cancel":
+                return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            return fail(procedure, msg) if msg else ok(procedure)
+        if name == "chopgimp-bd-reading-order":
+            image.undo_group_start()
+            try:
+                msg = bd.reading_order_dialog(image) if inter else bd.reading_order(image)
+            finally:
+                image.undo_group_end()
+            Gimp.displays_flush()
+            if msg == "cancel":
+                return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            if msg and inter:
+                Gimp.message(msg)
+            return ok(procedure)
+        if name == "chopgimp-bd-export":
+            msg = bd.export_dialog(image) if inter else "Fenêtre interactive."
+            if msg == "cancel":
+                return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            return fail(procedure, msg) if msg else ok(procedure)
+        if name in ("chopgimp-comic-panels", "chopgimp-comic-balloon", "chopgimp-bd-onomatopoeia"):
+            image.undo_group_start()
+            try:
+                if name == "chopgimp-comic-panels":
+                    msg = bd.panels_dialog(image) if inter else bd.comic_panels(image, "2,2,2", 48, 7)
+                elif name == "chopgimp-comic-balloon":
+                    msg = bd.balloon_dialog(image) if inter else \
+                        bd.balloon(image, "parole", "bg", "Texte", bd.image_dpi(image))
+                else:
+                    msg = bd.onomatopoeia_dialog(image) if inter else \
+                        bd.onomatopoeia(image, "BOUM !", 18, color(0.91, 0.25, 0.11), color(0, 0, 0), 0.8)
+            finally:
+                image.undo_group_end()
+            Gimp.displays_flush()
+            if msg == "cancel":
+                return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            return fail(procedure, msg) if msg else ok(procedure)
         if name == "chopgimp-references":
             if inter:
                 references()
@@ -684,7 +777,7 @@ class ChopGimpAtelier(Gimp.PlugIn):
                 elif name == "chopgimp-vector-eraser":
                     msg = vector_eraser(image, layers)
                 elif name == "chopgimp-perspective-guides":
-                    msg = perspective_guides(image, opts)
+                    msg = perspective_guides(image, opts, bd.case_area(image))
             finally:
                 image.undo_group_end()
         Gimp.displays_flush()
