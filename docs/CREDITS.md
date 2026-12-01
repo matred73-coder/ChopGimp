@@ -25,4 +25,10 @@ ChopGimp est un logiciel libre (GPL-3.0-ou-ultérieure) fondé sur :
   chacun sous sa propre licence.
 - **mimalloc** (Microsoft ; MIT) — allocateur mémoire.
 
+- **GIMP Paint Studio 2.0** (Ramon Miranda et contributeurs ; CC-BY-SA 3.0) et
+  **Chaos & Evolutions brush kit** (David Revoy / Blender Foundation ; CC-BY 3.0) —
+  57 brosses copiées sans modification dans `share/gimp/3.0/brushes/ChopGimp-*`,
+  crédits dans `share/licenses/chopgimp-brushes/CREDITS.txt`
+  (`tools/install_brush_packs.py`).
+
 Icônes, thème, outils et plug-ins ChopGimp : originaux, GPL-3.0-ou-ultérieure.
