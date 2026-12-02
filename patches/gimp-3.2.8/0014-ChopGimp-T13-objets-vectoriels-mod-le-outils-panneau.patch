@@ -6835,7 +6835,7 @@ index 0000000..9303be5
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vfx.c b/app/path/chopgimp-vfx.c
 new file mode 100644
-index 0000000..a181285
+index 0000000..51e96ca
 --- /dev/null
 +++ b/app/path/chopgimp-vfx.c
 @@ -0,0 +1,2210 @@
@@ -6886,107 +6886,107 @@ index 0000000..a181285
 +
 +/*  ─── definitions ───────────────────────────────────────────────────── */
 +
-+#define NUM(k, l, lo, hi, d, dg)  { k, l, CHOPGIMP_VFX_NUMBER,  lo, hi, d, dg, NULL }
-+#define BOOL(k, l, d)             { k, l, CHOPGIMP_VFX_BOOLEAN, 0, 1, d, 0, NULL }
-+#define COLOR(k, l, d)            { k, l, CHOPGIMP_VFX_COLOR,   0, 0, 0, 0, d }
-+#define TEXT(k, l, d)             { k, l, CHOPGIMP_VFX_TEXT,    0, 0, 0, 0, d }
-+#define END                       { NULL, }
++#define VFX_NUM(k, l, lo, hi, d, dg)  { k, l, CHOPGIMP_VFX_NUMBER,  lo, hi, d, dg, NULL }
++#define VFX_BOOL(k, l, d)             { k, l, CHOPGIMP_VFX_BOOLEAN, 0, 1, d, 0, NULL }
++#define VFX_COLOR(k, l, d)            { k, l, CHOPGIMP_VFX_COLOR,   0, 0, 0, 0, d }
++#define VFX_TEXT(k, l, d)             { k, l, CHOPGIMP_VFX_TEXT,    0, 0, 0, 0, d }
++#define VFX_END                       { NULL, }
 +
 +static const ChopGimpVFxParam p_zigzag[] =
 +{
-+  NUM  ("size",   N_("Amplitude"),        0, 500, 8, 1),
-+  NUM  ("ridges", N_("Nombre de dents"),  2, 400, 24, 0),
-+  BOOL ("smooth", N_("Vagues arrondies"), 0),
-+  END
++  VFX_NUM  ("size",   N_("Amplitude"),        0, 500, 8, 1),
++  VFX_NUM  ("ridges", N_("Nombre de dents"),  2, 400, 24, 0),
++  VFX_BOOL ("smooth", N_("Vagues arrondies"), 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_roughen[] =
 +{
-+  NUM ("size",   N_("Amplitude"), 0, 200, 4, 1),
-+  NUM ("detail", N_("Détail"),    1, 100, 20, 0),
-+  NUM ("seed",   N_("Variante"),  0, 99999, 1, 0),
-+  END
++  VFX_NUM ("size",   N_("Amplitude"), 0, 200, 4, 1),
++  VFX_NUM ("detail", N_("Détail"),    1, 100, 20, 0),
++  VFX_NUM ("seed",   N_("Variante"),  0, 99999, 1, 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_wave[] =
 +{
-+  NUM ("size",       N_("Amplitude"),       0, 500, 10, 1),
-+  NUM ("wavelength", N_("Longueur d'onde"), 4, 2000, 60, 0),
-+  END
++  VFX_NUM ("size",       N_("Amplitude"),       0, 500, 10, 1),
++  VFX_NUM ("wavelength", N_("Longueur d'onde"), 4, 2000, 60, 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_pucker[] =
 +{
-+  NUM ("amount", N_("Contracter (−) / dilater (+) %"), -100, 100, 40, 0),
-+  END
++  VFX_NUM ("amount", N_("Contracter (−) / dilater (+) %"), -100, 100, 40, 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_twist[] =
 +{
-+  NUM ("angle", N_("Angle (°)"), -720, 720, 90, 0),
-+  END
++  VFX_NUM ("angle", N_("Angle (°)"), -720, 720, 90, 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_bend[] =
 +{
-+  NUM ("angle", N_("Angle de l'arc (°)"), -360, 360, 60, 0),
-+  END
++  VFX_NUM ("angle", N_("Angle de l'arc (°)"), -360, 360, 60, 0),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_taper[] =
 +{
-+  NUM ("width", N_("Épaisseur"),            0.5, 500, 12, 1),
-+  NUM ("start", N_("Effilé au début (0-1)"), 0, 1, 0.2, 2),
-+  NUM ("end",   N_("Effilé à la fin (0-1)"), 0, 1, 0.2, 2),
-+  END
++  VFX_NUM ("width", N_("Épaisseur"),            0.5, 500, 12, 1),
++  VFX_NUM ("start", N_("Effilé au début (0-1)"), 0, 1, 0.2, 2),
++  VFX_NUM ("end",   N_("Effilé à la fin (0-1)"), 0, 1, 0.2, 2),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_powerstroke[] =
 +{
-+  NUM  ("width",  N_("Épaisseur"), 0.5, 500, 12, 1),
-+  TEXT ("widths", N_("Profil (position:épaisseur, …)"), "0:2,0.5:24,1:2"),
-+  END
++  VFX_NUM  ("width",  N_("Épaisseur"), 0.5, 500, 12, 1),
++  VFX_TEXT ("widths", N_("Profil (position:épaisseur, …)"), "0:2,0.5:24,1:2"),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_offset[] =
 +{
-+  NUM ("distance", N_("Distance (px, − vers l'intérieur)"), -500, 500, 6, 1),
-+  END
++  VFX_NUM ("distance", N_("Distance (px, − vers l'intérieur)"), -500, 500, 6, 1),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_round[] =
 +{
-+  NUM ("radius", N_("Rayon"), 0, 1000, 12, 1),
-+  END
++  VFX_NUM ("radius", N_("Rayon"), 0, 1000, 12, 1),
++  VFX_END
 +};
 +
 +static const ChopGimpVFxParam p_shadow[] =
 +{
-+  COLOR ("color",   N_("Couleur"), "#000000"),
-+  NUM   ("opacity", N_("Opacité (%)"),      0, 100, 75, 0),
-+  NUM   ("dx",      N_("Décalage X (px)"), -500, 500, 7, 1),
-+  NUM   ("dy",      N_("Décalage Y (px)"), -500, 500, 7, 1),
-+  NUM   ("blur",    N_("Flou (px)"),        0, 200, 5, 1),
-+  END
++  VFX_COLOR ("color",   N_("Couleur"), "#000000"),
++  VFX_NUM   ("opacity", N_("Opacité (%)"),      0, 100, 75, 0),
++  VFX_NUM   ("dx",      N_("Décalage X (px)"), -500, 500, 7, 1),
++  VFX_NUM   ("dy",      N_("Décalage Y (px)"), -500, 500, 7, 1),
++  VFX_NUM   ("blur",    N_("Flou (px)"),        0, 200, 5, 1),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_outer_glow[] =
 +{
-+  COLOR ("color",   N_("Couleur"), "#ffd200"),
-+  NUM   ("opacity", N_("Opacité (%)"), 0, 100, 75, 0),
-+  NUM   ("size",    N_("Taille (px)"), 0, 200, 10, 1),
-+  END
++  VFX_COLOR ("color",   N_("Couleur"), "#ffd200"),
++  VFX_NUM   ("opacity", N_("Opacité (%)"), 0, 100, 75, 0),
++  VFX_NUM   ("size",    N_("Taille (px)"), 0, 200, 10, 1),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_inner_glow[] =
 +{
-+  COLOR ("color",   N_("Couleur"), "#ffffff"),
-+  NUM   ("opacity", N_("Opacité (%)"), 0, 100, 75, 0),
-+  NUM   ("size",    N_("Taille (px)"), 0, 200, 10, 1),
-+  END
++  VFX_COLOR ("color",   N_("Couleur"), "#ffffff"),
++  VFX_NUM   ("opacity", N_("Opacité (%)"), 0, 100, 75, 0),
++  VFX_NUM   ("size",    N_("Taille (px)"), 0, 200, 10, 1),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_blur[] =
 +{
-+  NUM ("radius", N_("Rayon (px)"), 0, 200, 4, 1),
-+  END
++  VFX_NUM ("radius", N_("Rayon (px)"), 0, 200, 4, 1),
++  VFX_END
 +};
 +static const ChopGimpVFxParam p_bevel[] =
 +{
-+  NUM ("size",      N_("Taille (px)"),             1, 100, 8, 1),
-+  NUM ("angle",     N_("Angle de la lumière (°)"), -180, 360, 135, 0),
-+  NUM ("depth",     N_("Profondeur (%)"),          1, 1000, 100, 0),
-+  NUM ("highlight", N_("Opacité des reflets (%)"), 0, 100, 75, 0),
-+  NUM ("shade",     N_("Opacité des ombres (%)"),  0, 100, 75, 0),
-+  END
++  VFX_NUM ("size",      N_("Taille (px)"),             1, 100, 8, 1),
++  VFX_NUM ("angle",     N_("Angle de la lumière (°)"), -180, 360, 135, 0),
++  VFX_NUM ("depth",     N_("Profondeur (%)"),          1, 1000, 100, 0),
++  VFX_NUM ("highlight", N_("Opacité des reflets (%)"), 0, 100, 75, 0),
++  VFX_NUM ("shade",     N_("Opacité des ombres (%)"),  0, 100, 75, 0),
++  VFX_END
 +};
 +
 +static const ChopGimpVFxDef defs[] =

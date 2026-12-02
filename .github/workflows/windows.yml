@@ -184,9 +184,17 @@ jobs:
           .\build\windows\2_build-gimp-msys2.ps1
           if (-not $?) {
             # guide, étape 7 : win_bison en parallèle perd parfois imap_cern_parse.c
+            # 4.5.1 : le script change de dossier ; sans ce retour, la relance
+            # ne le trouvait plus (« not recognized », v4.5.0)
+            Set-Location "$env:ROOT\gimp"
             Write-Host 'Nouvel essai (fichier bison perdu ?)'
             .\build\windows\2_build-gimp-msys2.ps1
             if (-not $?) {
+              Set-Location "$env:ROOT\gimp"
+              # 4.5.1 : la sortie du compilateur n'arrive pas dans steps.log
+              # (programme natif) : ninja refait les cibles en échec, sortie
+              # gardée pour les annotations
+              cmd /c "ninja -C _build-clang64 -k 0 > $env:RUNNER_TEMP\build.log 2>&1"
               # Le script garde la sortie standard de « ninja install » dans un fichier et
               # perd la sortie d'erreur (Traceback des scripts d'installation) : on refait
               # l'installation, sortie d'erreur comprise, pour les annotations.
@@ -304,6 +312,7 @@ jobs:
           $pattern = '(?i)(\berror\b|\(ERROR\)|FAILED|Traceback|Exception|not found|No such file|cannot find|undefined reference)'
           $noise   = 'Failed to guess install tag|-Werror|error_|_error|errors\.c|Wno-error'
           $logs = @(
+            @{ f = "$env:RUNNER_TEMP\build.log";       tail = 40 },
             @{ f = "$env:RUNNER_TEMP\install.log";     tail = 40 },
             @{ f = "$env:RUNNER_TEMP\steps.log";       tail = 25 },
             @{ f = "$env:RUNNER_TEMP\meson-setup.log"; tail = 15 },

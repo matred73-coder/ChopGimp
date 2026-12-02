@@ -5,10 +5,13 @@ Gestes, raccourcis, menus, barre d'options, styles de calque, objets vectoriels,
 vectorisation, CMJN, import et export PSD, PDF, AI et SVG : tout en français, sous
 Linux et Windows.
 
-> **Version actuelle : 4.5.0** — vectoriel façon Illustrator (objets d'un calque à
-> l'autre, sélection sur plusieurs calques, effets par objet, styles graphiques,
-> isolation…), interrupteur général du magnétisme, barre d'options stable, 57 brosses
-> libres. Journal détaillé : [`docs/SUIVI.md`](docs/SUIVI.md).
+> **Version actuelle : 4.5.1** — Pinceau MyPaint repensé : menu « Peinture »
+> (Couvrante, Huile, Acrylique, Gouache, Aquarelle, Estompe) avec le trait de chaque
+> choix, un curseur « Mélange » de « couvre » à « étale », et « Réglages ▾ » avec
+> l'aperçu du trait en direct ; chaque brosse retient ses réglages ; liste « Brosse »
+> par catégories pour le Pinceau classique. Sur la 4.5.0 : vectoriel
+> > façon Illustrator, interrupteur général du magnétisme, barre d'options stable,
+> 57 brosses libres. Journal détaillé : [`docs/SUIVI.md`](docs/SUIVI.md).
 
 Ce n'est pas un thème ni un pack de raccourcis : le code de GIMP est modifié par une
 série de patchs, complétée par des greffons, des thèmes et des données propres à
@@ -165,14 +168,22 @@ Les paquets sont produits par GitHub Actions à chaque étiquette `v*`
   Grammalecte).
 
 ### Peinture et dessin
-- **Classique | Mélange** (touche ²) : **Pinceau mélangeur** façon Photoshop
-  (Mélange, Peinture, Fluidité, Pression ; types Huile, Acrylique, Gouache, Aquarelle).
+- **Classique | Mélange** (touche ²) : **Pinceau mélangeur** façon Photoshop, en mots
+  de peintre. Dans la barre : **Peinture ▾** (Couvrante, Huile, Acrylique, Gouache,
+  Aquarelle, Estompe — chaque choix montre son trait avec la brosse actuelle) et un
+  curseur **Mélange** de « couvre » à « étale ». **Réglages ▾** : Mélange (couvre ↔
+  étale), Charge (se vide ↔ ne se vide pas, mesurée à l'écran), Épaisseur (diluée ↔
+  épaisse), au-dessus d'un **aperçu du trait en direct** sur deux couleurs déjà
+  peintes. **Chaque brosse MyPaint retient ses réglages** ; une brosse jamais réglée
+  part de valeurs tirées d'elle-même (une estompe étale, une aquarelle est diluée).
 - Stabilisateur, courbe de pression, palette contextuelle (Maj+clic droit), boutons
   du stylet façon Photoshop ; souris et stylet partagent l'outil (la gomme Wacom garde
   le sien).
 - Texture de papier, QuickShape, préréglages Huile, Gouache, Aquarelle, Fusain,
   Pastel ; brosses MyPaint rangées en 10 catégories ; panneau **Harmonies** (roue
   chromatique, nuances, enregistrement en palette).
+- **Liste « Brosse » par catégories** pour le Pinceau classique aussi : les brosses
+  ChopGimp en tête, puis celles de GIMP et les vôtres.
 - **57 brosses libres** en 8 catégories (huile, couteau et estompe, crayon et
   esquisse, aérographe et nuages, textures, nature, poussière, étincelles) et
   11 préréglages « Libre — … », tirés de GIMP Paint Studio et du kit de David Revoy.
@@ -292,7 +303,7 @@ sont sans effet). Le cache des effets reste réglable dans `chopgimprc`
 | `CHOPGIMP_NO_CONTEXT_MENU` | Clic droit sur l'image : tout le menu, et non un menu selon le contexte |
 | `CHOPGIMP_NO_CANVAS_FULLSCREEN` | Mode Toile sans passer en plein écran |
 | `CHOPGIMP_NO_BRUSH_MENU` | Barre d'options : choix de la brosse de GIMP au lieu de la liste « Brosse » |
-| `CHOPGIMP_NO_MYBRUSH_CATEGORIES` | Brosses MyPaint non rangées par catégorie |
+| `CHOPGIMP_NO_MYBRUSH_CATEGORIES` | Liste « Brosse » (MyPaint et classique) sans catégories |
 | `CHOPGIMP_NO_FONT_PICKER` | Choix de police de GIMP au lieu du sélecteur de polices |
 | `CHOPGIMP_NO_FONT_WATCH` | Polices installées détectées seulement au redémarrage |
 | `CHOPGIMP_NO_PANEL_FOCUS_RETURN` | Après un clic dans le panneau Calques, le clavier reste dans le panneau |
@@ -308,6 +319,7 @@ sont sans effet). Le cache des effets reste réglable dans `chopgimprc`
 | `CHOPGIMP_NO_TEXT_FRAME_PICK` | Outil Déplacement : un texte n'est pris que sur ses pixels |
 | `CHOPGIMP_NO_DROP_EMPTY_MOVE` | Un simple clic de l'outil Déplacement crée une étape d'annulation |
 | `CHOPGIMP_NO_MIXER` | Pinceau mélangeur : la peinture ne s'épuise pas au fil du trait |
+| `CHOPGIMP_NO_BRUSH_MIX` | Brosses MyPaint : Mélange, Charge et Épaisseur restent les mêmes d'une brosse à l'autre (sans mémoire par brosse) |
 | `CHOPGIMP_NO_THREADED_RENDER` | Pas de rendu en arrière-plan |
 | `CHOPGIMP_RENDER_THREAD_MIN_US`, `CHOPGIMP_THREADABLE_RECHECK_MS` | Réglages fins du rendu en arrière-plan (µs, ms) |
 | `CHOPGIMP_NO_LASSO_STEPS` | Lasso magnétique : un grand saut de souris ne suit plus le bord par étapes |
@@ -390,7 +402,7 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.5 | Vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
+| 4.5 | 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).

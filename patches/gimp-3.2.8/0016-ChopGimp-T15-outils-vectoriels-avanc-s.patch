@@ -42,7 +42,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/tools/chopgimp-vpentools.h               |   25 +
  app/tools/chopgimp-widthtool.c               |  914 +++++
  app/tools/chopgimp-widthtool.h               |   20 +
- app/tools/gimp-tools.c                       |   78 +-
+ app/tools/gimp-tools.c                       |   92 +-
  app/tools/gimpcoloroptions.c                 |   28 +-
  app/tools/gimpcoloroptions.h                 |    1 +
  app/tools/gimpcolorpickertool.c              |   50 +
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19178 insertions(+), 11 deletions(-)
+ 48 files changed, 19192 insertions(+), 11 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -17803,7 +17803,7 @@ index 0000000..6336f74
 +void   gimp_width_tool_register (GimpToolRegisterCallback  callback,
 +                                gpointer                  data);
 diff --git a/app/tools/gimp-tools.c b/app/tools/gimp-tools.c
-index 7179c09..19478f6 100644
+index 7179c09..5204244 100644
 --- a/app/tools/gimp-tools.c
 +++ b/app/tools/gimp-tools.c
 @@ -17,6 +17,8 @@
@@ -17823,7 +17823,17 @@ index 7179c09..19478f6 100644
  
  #include "core/gimp.h"
  #include "core/gimp-contexts.h"
-@@ -70,6 +73,20 @@
+@@ -37,6 +40,9 @@
+ #include "core/gimptoolinfo.h"
+ #include "core/gimptooloptions.h"
+ 
++#include "paint/paint-types.h"
++#include "paint/gimpmybrushoptions.h"
++
+ #include "gimp-tool-options-manager.h"
+ #include "gimp-tools.h"
+ #include "gimptooloptions-gui.h"
+@@ -70,6 +76,20 @@
  #include "gimpoperationtool.h"
  #include "gimppathtool.h"
  #include "gimpmagnifytool.h"
@@ -17844,7 +17854,7 @@ index 7179c09..19478f6 100644
  #include "gimpmeasuretool.h"
  #include "gimpmovetool.h"
  #include "gimpmybrushtool.h"
-@@ -140,17 +157,40 @@ gimp_tools_init (Gimp *gimp)
+@@ -140,17 +160,40 @@ gimp_tools_init (Gimp *gimp)
      gimp_fuzzy_select_tool_register,
      gimp_by_color_select_tool_register,
      gimp_iscissors_tool_register,
@@ -17885,7 +17895,7 @@ index 7179c09..19478f6 100644
      gimp_measure_tool_register,
  
      /*  transform tools  */
-@@ -158,6 +198,8 @@ gimp_tools_init (Gimp *gimp)
+@@ -158,6 +201,8 @@ gimp_tools_init (Gimp *gimp)
      gimp_move_tool_register,
      gimp_align_tool_register,
      gimp_crop_tool_register,
@@ -17894,7 +17904,7 @@ index 7179c09..19478f6 100644
      gimp_unified_transform_tool_register,
      gimp_rotate_tool_register,
      gimp_scale_tool_register,
-@@ -218,6 +260,7 @@ gimp_tools_init (Gimp *gimp)
+@@ -218,6 +263,7 @@ gimp_tools_init (Gimp *gimp)
    gimp_tool_options_manager_init (gimp);
  
    tool_manager_init (gimp);
@@ -17902,7 +17912,32 @@ index 7179c09..19478f6 100644
  
    toolbox_groups_binding = g_object_bind_property (
      gimp->config,            "toolbox-groups",
-@@ -578,6 +621,9 @@ gimp_tools_deserialize (Gimp          *gimp,
+@@ -256,6 +302,9 @@ gimp_tools_restore (Gimp *gimp)
+   GList      *list;
+   GError     *error = NULL;
+ 
++  /*  ChopGimp 4.5.1: toolrc is not what a MyPaint brush remembers  */
++  gimp_mybrush_options_hold_mix (NULL, TRUE);
++
+   g_return_if_fail (GIMP_IS_GIMP (gimp));
+ 
+   /* restore tool order */
+@@ -330,6 +379,14 @@ gimp_tools_restore (Gimp *gimp)
+       gimp_tools_set_tool_options_gui_func (tool_info->tool_options,
+                                             options_gui_func);
+     }
++
++  {
++    GimpToolInfo *info = gimp_get_tool_info (gimp, "gimp-mypaint-brush-tool");
++
++    gimp_mybrush_options_hold_mix (info && GIMP_IS_MYBRUSH_OPTIONS (info->tool_options) ?
++                                   GIMP_MYBRUSH_OPTIONS (info->tool_options) : NULL,
++                                   FALSE);
++  }
+ }
+ 
+ void
+@@ -578,6 +635,9 @@ gimp_tools_deserialize (Gimp          *gimp,
    return result;
  }
  
@@ -17912,7 +17947,7 @@ index 7179c09..19478f6 100644
  void
  gimp_tools_reset (Gimp          *gimp,
                    GimpContainer *container,
-@@ -589,6 +635,26 @@ gimp_tools_reset (Gimp          *gimp,
+@@ -589,6 +649,26 @@ gimp_tools_reset (Gimp          *gimp,
    g_return_if_fail (GIMP_IS_GIMP (gimp));
    g_return_if_fail (GIMP_IS_CONTAINER (container));
  
@@ -17939,7 +17974,7 @@ index 7179c09..19478f6 100644
    if (user_toolrc)
      files = g_list_prepend (files, gimp_directory_file       ("toolrc", NULL));
    files = g_list_prepend (files, gimp_sysconf_directory_file ("toolrc", NULL));
-@@ -618,7 +684,11 @@ gimp_tools_reset (Gimp          *gimp,
+@@ -618,7 +698,11 @@ gimp_tools_reset (Gimp          *gimp,
          }
        else
          {
@@ -17952,7 +17987,7 @@ index 7179c09..19478f6 100644
              {
                gimp_message_literal (gimp, NULL,
                                      GIMP_MESSAGE_WARNING, error->message);
-@@ -752,9 +822,11 @@ gimp_tools_register (GType                   tool_type,
+@@ -752,9 +836,11 @@ gimp_tools_register (GType                   tool_type,
      tool_info->hidden = TRUE;
  
    /* hack to not require experimental tools to be present in toolrc */

@@ -10,7 +10,7 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
 ---
  app/actions/animation-commands.c         |  174 ++
  app/actions/animation-commands.h         |   52 +
- app/core/chopgimp-animation-rig.c        | 2152 ++++++++++++++
+ app/core/chopgimp-animation-rig.c        | 2155 ++++++++++++++
  app/core/chopgimp-animation-rig.h        |  218 ++
  app/core/chopgimp-animation.c            | 2193 ++++++++++++++
  app/core/chopgimp-animation.h            |  301 ++
@@ -24,7 +24,7 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/tools/chopgimp-animtool.h            |   14 +
  app/widgets/chopgimp-timeline.c          | 3429 ++++++++++++++++++++++
  app/widgets/chopgimp-timeline.h          |   26 +
- 16 files changed, 11411 insertions(+)
+ 16 files changed, 11414 insertions(+)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-rig.c
@@ -282,10 +282,10 @@ index 0000000..b5adcd7
 +                               gpointer    data);
 diff --git a/app/core/chopgimp-animation-rig.c b/app/core/chopgimp-animation-rig.c
 new file mode 100644
-index 0000000..c772b9c
+index 0000000..36d6c4d
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.c
-@@ -0,0 +1,2152 @@
+@@ -0,0 +1,2155 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -314,14 +314,17 @@ index 0000000..c772b9c
 +#include <stdlib.h>
 +#include <string.h>
 +
++#include <gdk-pixbuf/gdk-pixbuf.h>
++#include <gegl.h>
++
++/*  after GLib: G_OS_WIN32 comes from glibconfig.h (tested before it, it
++ *  was never set and TerminateProcess stayed undeclared on Windows)
++ */
 +#ifdef G_OS_WIN32
 +#include <windows.h>
 +#else
 +#include <signal.h>
 +#endif
-+
-+#include <gdk-pixbuf/gdk-pixbuf.h>
-+#include <gegl.h>
 +
 +#include "libgimpbase/gimpbase.h"
 +
@@ -6465,7 +6468,7 @@ index 0000000..496e234
 +void   chopgimp_canvas_rig_add (GimpDisplayShell *shell);
 diff --git a/app/operations/chopgimp-operationbones.c b/app/operations/chopgimp-operationbones.c
 new file mode 100644
-index 0000000..189c7f4
+index 0000000..4df0fff
 --- /dev/null
 +++ b/app/operations/chopgimp-operationbones.c
 @@ -0,0 +1,416 @@
@@ -6627,7 +6630,7 @@ index 0000000..189c7f4
 +             gdouble    y,
 +             gdouble   *w)
 +{
-+  gint    near   = 0;
++  gint    nearest = 0;
 +  gdouble best   = G_MAXDOUBLE;
 +
 +  for (gint k = 0; k < r->nseg; k++)
@@ -6641,17 +6644,17 @@ index 0000000..189c7f4
 +      if (d < best)
 +        {
 +          best = d;
-+          near = k;
++          nearest = k;
 +        }
 +    }
-+  w[near] = 1.0;
++  w[nearest] = 1.0;
 +
-+  /*  the joint between near-1 and near, or near and near+1: the nearest  */
++  /*  the joint between nearest-1 and nearest, or nearest and nearest+1  */
 +  {
 +    gint    joint = -1;
 +    gdouble dj    = G_MAXDOUBLE;
 +
-+    for (gint k = MAX (1, near); k <= MIN (r->nseg - 1, near + 1); k++)
++    for (gint k = MAX (1, nearest); k <= MIN (r->nseg - 1, nearest + 1); k++)
 +      {
 +        gdouble d = hypot (x - r->j[2 * k], y - r->j[2 * k + 1]);
 +
@@ -6677,7 +6680,7 @@ index 0000000..189c7f4
 +              {
 +                gdouble s = smoothstep (-rad, rad, t);
 +
-+                w[near]      = 0.0;
++                w[nearest]      = 0.0;
 +                w[joint]     = s;
 +                w[joint - 1] = 1.0 - s;
 +              }

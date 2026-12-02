@@ -13,38 +13,39 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/core/gimpmybrush-private.h       |   2 +
  app/core/gimpmybrush.c               |  19 +
  app/core/gimpmybrush.h               |   2 +
- app/display/chopgimp-popup-palette.c | 224 ++++++++++++
+ app/display/chopgimp-popup-palette.c | 224 +++++++++
  app/display/chopgimp-popup-palette.h |   6 +
  app/display/gimpmodifiersmanager.c   |   7 +
  app/paint/gimpbrushcore.h            |  10 +
- app/paint/gimpmybrushcore.c          | 329 +++++++++++++++---
- app/paint/gimpmybrushoptions.c       | 157 ++++++++-
- app/paint/gimpmybrushoptions.h       |  12 +
- app/paint/gimpmybrushsurface.c       |  68 +++-
+ app/paint/gimpmybrushcore.c          | 696 +++++++++++++++++++++++++--
+ app/paint/gimpmybrushcore.h          |  16 +
+ app/paint/gimpmybrushoptions.c       | 478 +++++++++++++++++-
+ app/paint/gimpmybrushoptions.h       |  22 +
+ app/paint/gimpmybrushsurface.c       |  68 ++-
  app/paint/gimpmybrushsurface.h       |  10 +
  app/paint/gimppaintcore.c            |  37 ++
  app/paint/gimppaintcore.h            |   6 +
- app/paint/gimppaintoptions.c         | 118 ++++++-
+ app/paint/gimppaintoptions.c         | 118 ++++-
  app/paint/gimppaintoptions.h         |  16 +
- app/paint/gimpsmudge.c               |  39 ++-
+ app/paint/gimpsmudge.c               |  39 +-
  app/paint/gimpsmudgeoptions.c        |  18 +-
  app/paint/gimpsmudgeoptions.h        |   3 +
- app/tools/chopgimp-spothealtool.c    | 498 +++++++++++++++++++++++++++
- app/tools/chopgimp-spothealtool.h    |  21 ++
- app/tools/chopgimp-viewtools.c       | 253 ++++++++++++++
- app/tools/chopgimp-viewtools.h       |  39 +++
- app/tools/gimpiscissorsoptions.c     |  71 +++-
+ app/tools/chopgimp-spothealtool.c    | 498 +++++++++++++++++++
+ app/tools/chopgimp-spothealtool.h    |  21 +
+ app/tools/chopgimp-viewtools.c       | 253 ++++++++++
+ app/tools/chopgimp-viewtools.h       |  39 ++
+ app/tools/gimpiscissorsoptions.c     |  71 ++-
  app/tools/gimpiscissorsoptions.h     |   6 +
- app/tools/gimpiscissorstool.c        | 471 ++++++++++++++++++++++++-
- app/tools/gimpiscissorstool.h        |  25 ++
- app/tools/gimppaintselectoptions.c   |  89 +++++
+ app/tools/gimpiscissorstool.c        | 471 +++++++++++++++++-
+ app/tools/gimpiscissorstool.h        |  25 +
+ app/tools/gimppaintselectoptions.c   |  89 ++++
  app/tools/gimppaintselectoptions.h   |   5 +
- app/tools/gimppaintselecttool.c      | 101 +++++-
+ app/tools/gimppaintselecttool.c      | 101 +++-
  app/tools/gimppaintselecttool.h      |   5 +
- app/tools/gimppainttool.c            | 288 +++++++++++++++-
+ app/tools/gimppainttool.c            | 288 ++++++++++-
  app/tools/gimppainttool.h            |   8 +
  app/tools/gimpsmudgetool.c           |   4 +
- 35 files changed, 2897 insertions(+), 79 deletions(-)
+ 36 files changed, 3611 insertions(+), 79 deletions(-)
  create mode 100644 app/display/chopgimp-popup-palette.c
  create mode 100644 app/display/chopgimp-popup-palette.h
  create mode 100644 app/tools/chopgimp-spothealtool.c
@@ -413,10 +414,18 @@ index 3b008a1..6e3dfde 100644
  
  struct _GimpBrushCoreClass
 diff --git a/app/paint/gimpmybrushcore.c b/app/paint/gimpmybrushcore.c
-index 42b458d..83aa146 100644
+index 42b458d..b5eb9b0 100644
 --- a/app/paint/gimpmybrushcore.c
 +++ b/app/paint/gimpmybrushcore.c
-@@ -36,6 +36,7 @@
+@@ -24,6 +24,7 @@
+ #include <gegl.h>
+ 
+ #include <mypaint-brush.h>
++#include <mypaint-fixed-tiled-surface.h>
+ 
+ #include "libgimpmath/gimpmath.h"
+ #include "libgimpcolor/gimpcolor.h"
+@@ -36,6 +37,7 @@
  #include "core/gimp-palettes.h"
  #include "core/gimpdrawable.h"
  #include "core/gimperror.h"
@@ -424,7 +433,7 @@ index 42b458d..83aa146 100644
  #include "core/gimpmybrush.h"
  #include "core/gimppickable.h"
  #include "core/gimpsymmetry.h"
-@@ -54,12 +55,22 @@ struct _GimpMybrushCorePrivate
+@@ -54,12 +56,25 @@ struct _GimpMybrushCorePrivate
    GList              *brushes;
    gboolean            synthetic;
    gint64              last_time;
@@ -441,13 +450,16 @@ index 42b458d..83aa146 100644
  
  static void      gimp_mybrush_core_finalize       (GObject           *object);
 +static gdouble   gimp_mybrush_core_opaque         (GimpMybrushOptions *options);
++static void      gimp_mybrush_core_deplete        (MyPaintBrush       *brush,
++                                                   GimpMybrushOptions *options,
++                                                   gdouble             dist);
 +static void      gimp_mybrush_core_set_mix        (MyPaintBrush       *brush,
 +                                                   GimpMybrushOptions *options,
 +                                                   gdouble             mix);
  
  static gboolean  gimp_mybrush_core_start          (GimpPaintCore     *paint_core,
                                                     GList             *drawables,
-@@ -138,6 +149,10 @@ gimp_mybrush_core_finalize (GObject *object)
+@@ -138,6 +153,10 @@ gimp_mybrush_core_finalize (GObject *object)
        core->private->brushes = NULL;
      }
  
@@ -458,7 +470,7 @@ index 42b458d..83aa146 100644
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
  
-@@ -224,10 +239,41 @@ gimp_mybrush_core_paint (GimpPaintCore    *paint_core,
+@@ -224,10 +243,41 @@ gimp_mybrush_core_paint (GimpPaintCore    *paint_core,
                                    -offset_x, -offset_y,
                                    GIMP_MYBRUSH_OPTIONS (paint_options));
  
@@ -502,7 +514,7 @@ index 42b458d..83aa146 100644
        break;
  
      case GIMP_PAINT_STATE_MOTION:
-@@ -241,8 +287,22 @@ gimp_mybrush_core_paint (GimpPaintCore    *paint_core,
+@@ -241,8 +291,22 @@ gimp_mybrush_core_paint (GimpPaintCore    *paint_core,
        mypaint_surface_unref ((MyPaintSurface *) mybrush->private->surface);
        mybrush->private->surface = NULL;
  
@@ -527,7 +539,7 @@ index 42b458d..83aa146 100644
        mybrush->private->brushes = NULL;
        break;
      }
-@@ -281,6 +341,39 @@ gimp_mybrush_core_motion (GimpPaintCore    *paint_core,
+@@ -281,6 +345,28 @@ gimp_mybrush_core_motion (GimpPaintCore    *paint_core,
    if (g_list_length (mybrush->private->brushes) != n_strokes)
      gimp_mybrush_core_create_brushes (mybrush, drawable, paint_options, sym);
  
@@ -537,28 +549,17 @@ index 42b458d..83aa146 100644
 +  {
 +    GimpMybrushOptions *options = GIMP_MYBRUSH_OPTIONS (paint_options);
 +
++    /*  4.5.1: the distance on the screen, not in the image: the paint
++     *  runs out the same way whatever the zoom and the size of the image
++     */
 +    if (mybrush->private->last_time >= 0)
 +      mybrush->private->stroke_dist +=
 +        hypot (paint_core->cur_coords.x - paint_core->last_coords.x,
-+               paint_core->cur_coords.y - paint_core->last_coords.y);
++               paint_core->cur_coords.y - paint_core->last_coords.y) *
++        (view_zoom > 0.0f ? view_zoom : 1.0);
 +
-+    /*  « Peinture »: 0 = a short stroke (≈ 40 px), 100 % = never runs dry;
-+     *  as the paint runs out, less is put down and the brush smears more
-+     */
-+    if (options->load < 0.999 && ! g_getenv ("CHOPGIMP_NO_MIXER"))
-+      {
-+        gdouble length = 40.0 + options->load * options->load * 2400.0;   /*  px  */
-+        gdouble left   = exp (- mybrush->private->stroke_dist / length);
-+
-+        for (iter = mybrush->private->brushes; iter; iter = g_list_next (iter))
-+          {
-+            mypaint_brush_set_base_value (iter->data, MYPAINT_BRUSH_SETTING_OPAQUE,
-+                                          gimp_mybrush_core_opaque (options) *
-+                                          (0.2 + 0.8 * left));
-+            gimp_mybrush_core_set_mix (iter->data, options,
-+                                       1.0 - (1.0 - options->mix) * left);
-+          }
-+      }
++    for (iter = mybrush->private->brushes; iter; iter = g_list_next (iter))
++      gimp_mybrush_core_deplete (iter->data, options, mybrush->private->stroke_dist);
 +
 +    if (options->sample_merged)
 +      gimp_mypaint_surface_set_sample_offset (mybrush->private->surface, off_x, off_y);
@@ -567,22 +568,221 @@ index 42b458d..83aa146 100644
    mypaint_surface_begin_atomic ((MyPaintSurface *) mybrush->private->surface);
  
    if (mybrush->private->last_time < 0)
-@@ -397,6 +490,167 @@ gimp_mybrush_core_motion (GimpPaintCore    *paint_core,
+@@ -397,6 +483,370 @@ gimp_mybrush_core_motion (GimpPaintCore    *paint_core,
      }
  }
  
 +/*  ChopGimp 4.2.18: the paint put down: the brush's own opacity, made
 + *  lighter by « Fluidité » (diluted paint covers less)
 + */
++/*  ChopGimp 4.5.1: « Charge » (Peinture): the paint runs out along the
++ *  stroke, @dist screen pixels so far. The distance after which a third
++ *  of the paint is left grows ×1.63 every 10 %: 10 % ≈ 115 px,
++ *  30 % ≈ 300, 50 % ≈ 800, 70 % ≈ 2 100, 90 % ≈ 5 600 (about four screen
++ *  widths); 100 % never runs dry. An empty brush still puts down a
++ *  quarter of its own color and smears the rest, at full opacity
++ */
++static void
++gimp_mybrush_core_deplete (MyPaintBrush       *brush,
++                           GimpMybrushOptions *options,
++                           gdouble             dist)
++{
++  gdouble length, left, paint;
++
++  if (options->load >= 0.999 || g_getenv ("CHOPGIMP_NO_MIXER"))
++    return;
++
++  length = 70.0 * pow (1.05, options->load * 100.0);   /*  px  */
++  left   = exp (- dist / length);
++  paint  = 0.25 + 0.75 * left;
++
++  /*  4.5.1: running dry mixes more, it does not turn transparent (the
++   *  opacity stays): the color changes, not the coverage
++   */
++  gimp_mybrush_core_set_mix (brush, options,
++                             1.0 - (1.0 - options->mix) * paint);
++}
++
 +static gdouble
 +gimp_mybrush_core_opaque (GimpMybrushOptions *options)
 +{
 +  gdouble opaque = options->opaque * gimp_context_get_opacity (GIMP_CONTEXT (options));
 +
++  /*  4.5.1: « Épaisseur » (1 - fluidity) felt at each step: 100 % ×1.1,
++   *  75 % ×0.70, 50 % ×0.40, 25 % ×0.19, 0 % ×0.06
++   */
 +  if (! g_getenv ("CHOPGIMP_NO_MIXER"))
-+    opaque *= 1.15 - 0.8 * options->fluidity;
++    opaque *= 0.06 + 1.04 * pow (1.0 - options->fluidity, 1.6);
 +
 +  return CLAMP (opaque, 0.0, 2.0);
++}
++
++/*  ChopGimp 4.5.1: how a brush mixes, measured. A short stroke of the
++ *  brush (black on white, libmypaint's fixed surface): with a smudge of
++ *  0.8 per dab, the white left in the middle of the stroke is 0.8^N, N
++ *  being the dabs a point gets (with their overlap, shape, opacity). The
++ *  brush's shape decides it too much to guess it from its settings
++ *  (« 100% Opaque » and « Oil 01 paint » both ≈ 7; « Round » ≈ 1.2).
++ *  Measured once per brush (≈ 1 ms), kept on the brush
++ */
++static gdouble
++calib_lightness (const gchar *json,
++                 gdouble      smudge)
++{
++  static const MyPaintBrushSetting ids[] = { MYPAINT_BRUSH_SETTING_SMUDGE,
++                                             MYPAINT_BRUSH_SETTING_SMUDGE_LENGTH,
++                                             MYPAINT_BRUSH_SETTING_SMUDGE_RADIUS_LOG };
++  const gint                W = 128, H = 64;
++  MyPaintFixedTiledSurface *fixed   = mypaint_fixed_tiled_surface_new (W, H);
++  MyPaintTiledSurface      *tiled   = (MyPaintTiledSurface *) fixed;
++  MyPaintSurface           *surface = mypaint_fixed_tiled_surface_interface (fixed);
++  MyPaintBrush             *brush   = mypaint_brush_new ();
++  MyPaintRectangle          roi;
++  gdouble                   sum = 0.0;
++  gint                      n   = 0;
++
++  for (gint tx = 0; tx < 2; tx++)
++    {
++      MyPaintTileRequest req;
++
++      mypaint_tile_request_init (&req, 0, tx, 0, FALSE);
++      mypaint_tiled_surface_tile_request_start (tiled, &req);
++      if (req.buffer)
++        for (gint k = 0; k < MYPAINT_TILE_SIZE * MYPAINT_TILE_SIZE * 4; k++)
++          req.buffer[k] = 1 << 15;
++      mypaint_tiled_surface_tile_request_end (tiled, &req);
++    }
++
++  mypaint_brush_from_defaults (brush);
++  if (json)
++    mypaint_brush_from_string (brush, json);
++
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_COLOR_S, 0.0);
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_COLOR_V, 0.0);
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC, log (9.0));
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_PAINT_MODE, 0.0);
++
++  for (guint k = 0; k < G_N_ELEMENTS (ids); k++)
++    for (gint in = 0; in < MYPAINT_BRUSH_INPUTS_COUNT; in++)
++      mypaint_brush_set_mapping_n (brush, ids[k], in, 0);
++
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_SMUDGE, smudge);
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_SMUDGE_LENGTH,
++                                1.0 - 0.9 * smudge);
++
++  mypaint_brush_new_stroke (brush);
++  mypaint_surface_begin_atomic (surface);
++
++  for (gint i = 0; i <= 120; i++)
++    mypaint_brush_stroke_to (brush, surface, 8.0 + 112.0 * i / 120.0, 32.0,
++                             i ? 0.8 : 0.0, 0.0, 0.0, i ? 0.006 : 1.0);
++
++  mypaint_surface_end_atomic (surface, &roi);
++
++  for (gint tx = 0; tx < 2; tx++)
++    {
++      MyPaintTileRequest req;
++
++      mypaint_tile_request_init (&req, 0, tx, 0, TRUE);
++      mypaint_tiled_surface_tile_request_start (tiled, &req);
++
++      if (req.buffer)
++        for (gint x = 0; x < MYPAINT_TILE_SIZE; x++)
++          {
++            gint px = tx * MYPAINT_TILE_SIZE + x;
++
++            if (px < 40 || px > 100)
++              continue;
++
++            for (gint y = 30; y < 35; y++)
++              {
++                sum += req.buffer[(y * MYPAINT_TILE_SIZE + x) * 4 + 1] / 32768.0;
++                n++;
++              }
++          }
++
++      mypaint_tiled_surface_tile_request_end (tiled, &req);
++    }
++
++  mypaint_brush_unref (brush);
++  mypaint_surface_unref (surface);
++
++  return n ? sum / n : 1.0;
++}
++
++/*  the dabs over a point, with a margin (×1.5: measured on « 100% Opaque »
++ *  and « Oil 01 paint », 50 % then looks half and half)
++ */
++static gdouble
++gimp_mybrush_core_brush_dabs (GimpMybrush *mybrush)
++{
++  gdouble *cached;
++
++  if (! mybrush)
++    return 7.0;
++
++  cached = g_object_get_data (G_OBJECT (mybrush), "chopgimp-mix-dabs");
++
++  if (! cached)
++    {
++      const gchar *json = gimp_mybrush_get_brush_json (mybrush);
++      gdouble      l0   = calib_lightness (json, 0.0);
++      gdouble      l    = calib_lightness (json, 0.8);
++      gdouble      r    = (l0 < 0.98) ? (l - l0) / (1.0 - l0) : 0.0;
++      gdouble      dabs = 7.0;
++
++      if (r > 0.001 && r < 0.999)
++        dabs = log (r) / log (0.8);
++
++      cached  = g_new (gdouble, 1);
++      *cached = CLAMP (1.5 * dabs, 1.0, 40.0);
++      g_object_set_data_full (G_OBJECT (mybrush), "chopgimp-mix-dabs", cached, g_free);
++    }
++
++  return *cached;
++}
++
++/*  the smudge of a dab for « Mélange » @mix (see gimp_mybrush_core_set_mix)  */
++static gdouble
++gimp_mybrush_core_dab_smudge (GimpMybrushOptions *options,
++                              gdouble             mix)
++{
++  if (mix <= 0.0)
++    return 0.0;
++
++  return pow (MIN (mix, 1.0),
++              1.0 / gimp_mybrush_core_brush_dabs (gimp_context_get_mybrush (GIMP_CONTEXT (options))));
++}
++
++gdouble
++gimp_mybrush_core_mix_from_smudge (GimpMybrush *mybrush,
++                                   gdouble      smudge)
++{
++  g_return_val_if_fail (GIMP_IS_MYBRUSH (mybrush), smudge);
++
++  return pow (CLAMP (smudge, 0.0, 1.0), gimp_mybrush_core_brush_dabs (mybrush));
++}
++
++/*  ChopGimp 4.5.1: « Traîne »: how much of the color it picked up the
++ *  brush keeps from one dab to the next (libmypaint's smudge length).
++ *  0 %: it takes the color under it again at once, the paint stays where
++ *  it is; 50 % ≈ 1.6 brush radius; 100 % ≈ 6 radii, it drags the paint
++ *  along like a finger in fresh paint. Per dab, from the brush's dabs per
++ *  radius, so that the same Traîne drags as far with every brush.
++ *  Before: 1 - 0.9 × smudge, so the more it mixed, the less it dragged
++ */
++static gdouble
++gimp_mybrush_core_smudge_length (MyPaintBrush       *brush,
++                                 GimpMybrushOptions *options)
++{
++  gdouble drag  = CLAMP (1.0 - options->wetness, 0.0, 1.0);
++  gdouble reach = 0.15 + 6.0 * drag * drag;    /*  brush radii  */
++  gdouble dpr   = mypaint_brush_get_base_value (brush, MYPAINT_BRUSH_SETTING_DABS_PER_ACTUAL_RADIUS) +
++                  mypaint_brush_get_base_value (brush, MYPAINT_BRUSH_SETTING_DABS_PER_BASIC_RADIUS);
++
++  dpr = CLAMP (dpr, 1.0, 20.0);
++
++  return CLAMP (exp (-1.0 / (reach * dpr)), 0.0, 0.995);
 +}
 +
 +/*  ChopGimp 4.2.18: « Mélange » and « Pression »: only the painter's
@@ -605,15 +805,19 @@ index 42b458d..83aa146 100644
 +
 +  mix = CLAMP (mix, 0.0, 1.0);
 +
-+  /*  MyPaint's smudge shows little below 0.5: the low half of the slider
-+   *  already mixes clearly (35 % → 0.58)
++  /*  4.5.1: « Mélange » is what is left of the color under the stroke
++   *  once it has passed (50 %: half the brush's, half the canvas's).
++   *  MyPaint's smudge works per dab, and a point gets many dabs: the
++   *  brush's color adds up as 1 - smudge^N. So the smudge of a dab is
++   *  mix^(1/N), N measured on the brush (gimp_mybrush_core_brush_dabs).
++   *  Before, a smudge of « mix » itself covered up to 70 % and mixed
++   *  only at the very end
 +   */
-+  mix = 1.0 - (1.0 - mix) * (1.0 - mix);
++  mix = gimp_mybrush_core_dab_smudge (options, mix);
 +
 +  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_SMUDGE, mix);
-+  /*  the more it mixes, the sooner it picks up the color under it  */
 +  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_SMUDGE_LENGTH,
-+                                1.0 - 0.9 * mix);
++                                gimp_mybrush_core_smudge_length (brush, options));
 +  /*  diluted paint blends over a wider area  */
 +  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_SMUDGE_RADIUS_LOG,
 +                                0.4 * options->fluidity);
@@ -675,7 +879,7 @@ index 42b458d..83aa146 100644
 +  mypaint_brush_set_base_value (brush,
 +                                MYPAINT_BRUSH_SETTING_ERASER,
 +                                (options->eraser &&
-+                                 gimp_drawable_has_alpha (drawable)) ?
++                                 (! drawable || gimp_drawable_has_alpha (drawable))) ?
 +                                1.0f : 0.0f);
 +
 +  /*  ChopGimp 4.2.18: the two stylus buttons of the bar: the size and the
@@ -735,7 +939,7 @@ index 42b458d..83aa146 100644
  static void
  gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
                                    GimpDrawable     *drawable,
-@@ -409,6 +663,7 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
+@@ -409,6 +859,7 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
    gfloat              hsv[3];
    gint                n_strokes;
    gint                i;
@@ -743,7 +947,7 @@ index 42b458d..83aa146 100644
  
    if (mybrush->private->brushes)
      {
-@@ -426,6 +681,30 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
+@@ -426,6 +877,30 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
  
    n_strokes = gimp_symmetry_get_size (sym);
  
@@ -774,7 +978,7 @@ index 42b458d..83aa146 100644
    for (i = 0; i < n_strokes; i++)
      {
        MyPaintBrush *brush = mypaint_brush_new_with_buckets (64);
-@@ -436,47 +715,7 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
+@@ -436,47 +911,7 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
        if (brush_data)
          mypaint_brush_from_string (brush, brush_data);
  
@@ -823,11 +1027,239 @@ index 42b458d..83aa146 100644
  
        mypaint_brush_new_stroke (brush);
  
+@@ -486,3 +921,174 @@ gimp_mybrush_core_create_brushes (GimpMybrushCore  *mybrush,
+ 
+   mybrush->private->brushes = g_list_reverse (mybrush->private->brushes);
+ }
++
++
++/*  ─── ChopGimp 4.5.1: preview of a stroke ─────────────────────────────
++ *
++ *  libmypaint's own fixed surface: the same brush, settings and paint
++ *  running out (« Charge ») as on the canvas. The preview stands for a
++ *  stroke about 1 200 screen pixels long, so that « Charge » shows.
++ */
++
++#define PREVIEW_STROKE_PX 1200.0
++
++static void
++preview_fill (MyPaintTiledSurface *tiled,
++              gint                 width,
++              gint                 height,
++              const gdouble       *left,
++              const gdouble       *right)
++{
++  gint tw = (width  + MYPAINT_TILE_SIZE - 1) / MYPAINT_TILE_SIZE;
++  gint th = (height + MYPAINT_TILE_SIZE - 1) / MYPAINT_TILE_SIZE;
++
++  for (gint ty = 0; ty < th; ty++)
++    for (gint tx = 0; tx < tw; tx++)
++      {
++        MyPaintTileRequest req;
++
++        mypaint_tile_request_init (&req, 0, tx, ty, FALSE);
++        mypaint_tiled_surface_tile_request_start (tiled, &req);
++
++        if (req.buffer)
++          for (gint y = 0; y < MYPAINT_TILE_SIZE; y++)
++            for (gint x = 0; x < MYPAINT_TILE_SIZE; x++)
++              {
++                gint           px = tx * MYPAINT_TILE_SIZE + x;
++                const gdouble *c  = (px < width / 2) ? left : right;
++                guint16       *p  = req.buffer + (y * MYPAINT_TILE_SIZE + x) * 4;
++
++                p[0] = (guint16) (c[0] * (1 << 15));
++                p[1] = (guint16) (c[1] * (1 << 15));
++                p[2] = (guint16) (c[2] * (1 << 15));
++                p[3] = 1 << 15;
++              }
++
++        mypaint_tiled_surface_tile_request_end (tiled, &req);
++      }
++}
++
++cairo_surface_t *
++gimp_mybrush_core_preview (GimpMybrush        *mybrush,
++                           GimpMybrushOptions *options,
++                           GeglColor          *color,
++                           gint                width,
++                           gint                height)
++{
++  static const gdouble      left[3]  = { 0.93, 0.86, 0.68 };   /*  ivory  */
++  static const gdouble      right[3] = { 0.22, 0.36, 0.62 };   /*  blue   */
++  MyPaintFixedTiledSurface *fixed;
++  MyPaintTiledSurface      *tiled;
++  MyPaintSurface           *surface;
++  MyPaintBrush             *brush;
++  cairo_surface_t          *out;
++  const gchar              *json;
++  gfloat                    hsv[3];
++  gint                      n_steps = 160;
++  gdouble                   dist    = 0.0;
++  gdouble                   last_x  = 0.0, last_y = 0.0;
++  guchar                   *data;
++  gint                      stride;
++
++  g_return_val_if_fail (GIMP_IS_MYBRUSH (mybrush), NULL);
++  g_return_val_if_fail (GIMP_IS_MYBRUSH_OPTIONS (options), NULL);
++  g_return_val_if_fail (width > 0 && height > 0, NULL);
++
++  fixed   = mypaint_fixed_tiled_surface_new (width, height);
++  tiled   = (MyPaintTiledSurface *) fixed;
++  surface = mypaint_fixed_tiled_surface_interface (fixed);
++
++  preview_fill (tiled, width, height, left, right);
++
++  brush = mypaint_brush_new_with_buckets (64);
++  mypaint_brush_from_defaults (brush);
++
++  json = gimp_mybrush_get_brush_json (mybrush);
++  if (json)
++    mypaint_brush_from_string (brush, json);
++
++  gegl_color_get_pixel (color, babl_format ("HSV float"), hsv);
++  gimp_mybrush_core_apply_settings (brush, NULL, options, hsv);
++
++  /*  the brush's own size, but kept visible in the strip  */
++  mypaint_brush_set_base_value (brush, MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,
++                                MIN (options->radius, log (height * 0.22)));
++
++  mypaint_brush_new_stroke (brush);
++  mypaint_surface_begin_atomic (surface);
++
++  for (gint i = 0; i <= n_steps; i++)
++    {
++      gdouble t        = (gdouble) i / n_steps;
++      gdouble x        = width * (0.06 + 0.88 * t);
++      gdouble y        = height * (0.5 + 0.24 * sin (t * G_PI * 3.0));
++      gdouble pressure = (i == 0) ? 0.0 : 0.55 + 0.4 * sin (t * G_PI);
++
++      if (i > 0)
++        dist += hypot (x - last_x, y - last_y) * PREVIEW_STROKE_PX / width;
++
++      last_x = x;
++      last_y = y;
++
++      gimp_mybrush_core_deplete (brush, options, dist);
++
++      mypaint_brush_stroke_to (brush, surface, x, y, pressure, 0.0, 0.0,
++                               (i == 0) ? 1.0 : 0.008);
++    }
++
++  {
++    MyPaintRectangle roi;
++
++    mypaint_surface_end_atomic (surface, &roi);
++  }
++
++  /*  15-bit premultiplied RGBA → cairo ARGB32  */
++  out    = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, width, height);
++  data   = cairo_image_surface_get_data (out);
++  stride = cairo_image_surface_get_stride (out);
++
++  cairo_surface_flush (out);
++
++  for (gint ty = 0; ty * MYPAINT_TILE_SIZE < height; ty++)
++    for (gint tx = 0; tx * MYPAINT_TILE_SIZE < width; tx++)
++      {
++        MyPaintTileRequest req;
++
++        mypaint_tile_request_init (&req, 0, tx, ty, TRUE);
++        mypaint_tiled_surface_tile_request_start (tiled, &req);
++
++        if (req.buffer)
++          for (gint y = 0; y < MYPAINT_TILE_SIZE; y++)
++            {
++              gint py = ty * MYPAINT_TILE_SIZE + y;
++
++              if (py >= height)
++                break;
++
++              for (gint x = 0; x < MYPAINT_TILE_SIZE; x++)
++                {
++                  gint           px = tx * MYPAINT_TILE_SIZE + x;
++                  const guint16 *p  = req.buffer + (y * MYPAINT_TILE_SIZE + x) * 4;
++                  guint32       *d;
++
++                  if (px >= width)
++                    break;
++
++                  d  = (guint32 *) (data + py * stride + px * 4);
++                  *d = ((guint32) MIN (255, (p[3] * 255 + (1 << 14)) >> 15) << 24) |
++                       ((guint32) MIN (255, (p[0] * 255 + (1 << 14)) >> 15) << 16) |
++                       ((guint32) MIN (255, (p[1] * 255 + (1 << 14)) >> 15) << 8)  |
++                        (guint32) MIN (255, (p[2] * 255 + (1 << 14)) >> 15);
++                }
++            }
++
++        mypaint_tiled_surface_tile_request_end (tiled, &req);
++      }
++
++  cairo_surface_mark_dirty (out);
++
++  mypaint_brush_unref (brush);
++  mypaint_surface_unref (surface);
++
++  return out;
++}
+diff --git a/app/paint/gimpmybrushcore.h b/app/paint/gimpmybrushcore.h
+index 50b5ced..033cace 100644
+--- a/app/paint/gimpmybrushcore.h
++++ b/app/paint/gimpmybrushcore.h
+@@ -18,6 +18,8 @@
+ #ifndef  __GIMP_MYBRUSH_CORE_H__
+ #define  __GIMP_MYBRUSH_CORE_H__
+ 
++#include <cairo.h>
++
+ 
+ #include "gimppaintcore.h"
+ 
+@@ -51,5 +53,19 @@ void    gimp_mybrush_core_register (Gimp                      *gimp,
+ 
+ GType   gimp_mybrush_core_get_type (void);
+ 
++/*  ChopGimp 4.5.1: a sample stroke of @brush with @options in @color,
++ *  over two background colors (left / right half), @width × @height:
++ *  what the painter's settings do, before painting. CAIRO_FORMAT_ARGB32
++ */
++/*  « Mélange » giving a brush's own (per dab) smudge  */
++gdouble           gimp_mybrush_core_mix_from_smudge (GimpMybrush *brush,
++                                                     gdouble      smudge);
++
++cairo_surface_t * gimp_mybrush_core_preview (GimpMybrush        *brush,
++                                             GimpMybrushOptions *options,
++                                             GeglColor          *color,
++                                             gint                width,
++                                             gint                height);
++
+ 
+ #endif  /*  __GIMP_MYBRUSH_CORE_H__  */
 diff --git a/app/paint/gimpmybrushoptions.c b/app/paint/gimpmybrushoptions.c
-index 6b565f9..fcd9653 100644
+index 6b565f9..2088815 100644
 --- a/app/paint/gimpmybrushoptions.c
 +++ b/app/paint/gimpmybrushoptions.c
-@@ -48,7 +48,17 @@ enum
+@@ -17,6 +17,9 @@
+ 
+ #include "config.h"
+ 
++#include <math.h>
++#include <string.h>
++
+ #include <gdk-pixbuf/gdk-pixbuf.h>
+ #include <gegl.h>
+ 
+@@ -29,7 +32,9 @@
+ #include "core/gimpdrawable.h"
+ #include "core/gimpmybrush.h"
+ #include "core/gimppaintinfo.h"
++#include "core/gimptoolinfo.h"
+ 
++#include "gimpmybrushcore.h"
+ #include "gimpmybrushoptions.h"
+ 
+ #include "gimp-intl.h"
+@@ -48,7 +53,20 @@ enum
    PROP_POSTERIZE,
    PROP_POSTERIZE_NUM,
    PROP_ERASER,
@@ -842,11 +1274,22 @@ index 6b565f9..fcd9653 100644
 +  PROP_FLUIDITY,
 +  PROP_PRESSURE_MIX,
 +  PROP_PRESSURE_SIZE,
-+  PROP_PRESSURE_OPACITY
++  PROP_PRESSURE_OPACITY,
++  /*  4.5.1: the same settings, so that 100 % covers (not saved)  */
++  PROP_THICKNESS,
++  PROP_DRAG
  };
  
  
-@@ -161,6 +171,86 @@ gimp_mybrush_options_class_init (GimpMybrushOptionsClass *klass)
+@@ -67,6 +85,7 @@ static void    gimp_mybrush_options_mybrush_changed (GimpContext  *context,
+                                                      GimpMybrush  *brush);
+ 
+ static void    gimp_mybrush_options_reset           (GimpConfig   *config);
++static void    mix_remember                         (GimpMybrushOptions *options);
+ 
+ 
+ G_DEFINE_TYPE_WITH_CODE (GimpMybrushOptions, gimp_mybrush_options,
+@@ -161,6 +180,115 @@ gimp_mybrush_options_class_init (GimpMybrushOptionsClass *klass)
                              _("Never decrease alpha of existing pixels"),
                              FALSE,
                              GIMP_PARAM_STATIC_STRINGS);
@@ -857,7 +1300,7 @@ index 6b565f9..fcd9653 100644
 +                           _("Mélange"),
 +                           _("Part de la couleur déjà peinte dans le trait : 0 = la "
 +                             "couleur couvre, 1 = on étale seulement"),
-+                           0.0, 1.0, 0.35,
++                           0.0, 1.0, 0.0,
 +                           GIMP_PARAM_STATIC_STRINGS);
 +
 +  GIMP_CONFIG_PROP_DOUBLE (object_class, PROP_WETNESS,
@@ -906,7 +1349,7 @@ index 6b565f9..fcd9653 100644
 +                           _("Fluidité"),
 +                           _("0 = peinture épaisse et couvrante ; 100 % = diluée, "
 +                             "transparente, qui se fond doucement"),
-+                           0.0, 1.0, 0.3,
++                           0.0, 1.0, 0.0,
 +                           GIMP_PARAM_STATIC_STRINGS);
 +
 +  GIMP_CONFIG_PROP_BOOLEAN (object_class, PROP_PRESSURE_MIX,
@@ -930,21 +1373,54 @@ index 6b565f9..fcd9653 100644
 +                            _("La pression du stylet fait varier l'opacité du trait"),
 +                            TRUE,
 +                            GIMP_PARAM_STATIC_STRINGS);
++
++  /*  ChopGimp 4.5.1: « Épaisseur » (Réglages ▾ of the bar): « fluidity »
++   *  upside down — 100 % is the paint as thick as the brush makes it.
++   *  Not saved itself
++   */
++  g_object_class_install_property (object_class, PROP_THICKNESS,
++                                   g_param_spec_double ("thickness",
++                                                        _("Épaisseur"),
++                                                        _("100 % : peinture épaisse, à "
++                                                          "l'opacité de la brosse ; en baissant, "
++                                                          "diluée, transparente, qui se fond "
++                                                          "doucement"),
++                                                        0.0, 1.0, 1.0,
++                                                        G_PARAM_READWRITE |
++                                                        G_PARAM_STATIC_STRINGS));
++
++  /*  ChopGimp 4.5.1: « Traîne »: « wetness » upside down — how far the
++   *  brush drags the paint it picks up along the stroke. Not saved itself
++   */
++  g_object_class_install_property (object_class, PROP_DRAG,
++                                   g_param_spec_double ("drag",
++                                                        _("Traîne"),
++                                                        _("Combien la brosse entraîne la "
++                                                          "peinture déjà posée le long du "
++                                                          "trait, comme un doigt dans la "
++                                                          "peinture fraîche"),
++                                                        0.0, 1.0, 0.5,
++                                                        G_PARAM_READWRITE |
++                                                        G_PARAM_STATIC_STRINGS));
  }
  
  static void
-@@ -221,6 +311,37 @@ gimp_mybrush_options_set_property (GObject      *object,
+@@ -221,6 +349,55 @@ gimp_mybrush_options_set_property (GObject      *object,
        options->no_erasing = g_value_get_boolean (value);
        break;
  
 +    case PROP_MIX:
 +      options->mix = g_value_get_double (value);
++      mix_remember (options);
 +      break;
 +    case PROP_WETNESS:
 +      options->wetness = g_value_get_double (value);
++      mix_remember (options);
++      g_object_notify (object, "drag");
 +      break;
 +    case PROP_LOAD:
 +      options->load = g_value_get_double (value);
++      mix_remember (options);
 +      break;
 +    case PROP_CLEAN_AFTER:
 +      options->clean_after = g_value_get_boolean (value);
@@ -957,6 +1433,8 @@ index 6b565f9..fcd9653 100644
 +      break;
 +    case PROP_FLUIDITY:
 +      options->fluidity = g_value_get_double (value);
++      mix_remember (options);
++      g_object_notify (object, "thickness");
 +      break;
 +    case PROP_PRESSURE_MIX:
 +      options->pressure_mix = g_value_get_boolean (value);
@@ -968,10 +1446,22 @@ index 6b565f9..fcd9653 100644
 +      options->pressure_opacity = g_value_get_boolean (value);
 +      break;
 +
++    case PROP_THICKNESS:
++      options->fluidity = 1.0 - g_value_get_double (value);
++      mix_remember (options);
++      g_object_notify (object, "fluidity");
++      break;
++
++    case PROP_DRAG:
++      options->wetness = 1.0 - g_value_get_double (value);
++      mix_remember (options);
++      g_object_notify (object, "wetness");
++      break;
++
      default:
        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
        break;
-@@ -271,6 +392,37 @@ gimp_mybrush_options_get_property (GObject    *object,
+@@ -271,12 +448,304 @@ gimp_mybrush_options_get_property (GObject    *object,
        g_value_set_boolean (value, options->no_erasing);
        break;
  
@@ -1006,21 +1496,292 @@ index 6b565f9..fcd9653 100644
 +      g_value_set_boolean (value, options->pressure_opacity);
 +      break;
 +
++    case PROP_THICKNESS:
++      g_value_set_double (value, 1.0 - options->fluidity);
++      break;
++
++    case PROP_DRAG:
++      g_value_set_double (value, 1.0 - options->wetness);
++      break;
++
      default:
        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
        break;
-@@ -293,6 +445,9 @@ gimp_mybrush_options_mybrush_changed (GimpContext *context,
-                   "posterize",    gimp_mybrush_get_posterize (brush),
-                   "posterizenum", gimp_mybrush_get_posterize_num (brush),
-                   "eraser",       gimp_mybrush_get_is_eraser (brush),
-+                  /*  ChopGimp 4.2.18: Mélange, Peinture, Fluidité are the
-+                   *  painter's: a change of brush keeps them
-+                   */
-                   NULL);
+     }
  }
  
++/*  ─── ChopGimp 4.5.1: each MyPaint brush keeps its mixing ────────────
++ *
++ *  Mélange, Peinture and Fluidité belong to the brush, as Photoshop's
++ *  brushes keep theirs: changed on a brush, they come back with it
++ *  (<gimpdir>/chopgimp-mybrush-mix.ini); a brush never changed starts
++ *  with values made from its own settings (smudge, kind of brush).
++ */
++
++static GKeyFile *mix_keys     = NULL;
++static gboolean  mix_applying = FALSE;
++static guint     mix_save_id  = 0;
++static gboolean  mix_held     = FALSE;
++
++static GFile *
++mix_file (void)
++{
++  return gimp_directory_file ("chopgimp-mybrush-mix.ini", NULL);
++}
++
++static GKeyFile *
++mix_memory (void)
++{
++  if (! mix_keys)
++    {
++      GFile *file = mix_file ();
++      gchar *path = g_file_get_path (file);
++
++      mix_keys = g_key_file_new ();
++
++      if (path)
++        g_key_file_load_from_file (mix_keys, path, G_KEY_FILE_NONE, NULL);
++
++      g_free (path);
++      g_object_unref (file);
++    }
++
++  return mix_keys;
++}
++
++static gboolean
++mix_save (gpointer data)
++{
++  GFile *file = mix_file ();
++  gchar *path = g_file_get_path (file);
++
++  mix_save_id = 0;
++
++  if (path && mix_keys)
++    g_key_file_save_to_file (mix_keys, path, NULL);
++
++  g_free (path);
++  g_object_unref (file);
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++mix_save_later (void)
++{
++  if (mix_save_id)
++    g_source_remove (mix_save_id);
++
++  mix_save_id = g_timeout_add_seconds (1, mix_save, NULL);
++}
++
++/*  only the options of the tool remember (not presets nor copies)  */
++static gboolean
++mix_is_tool_options (GimpMybrushOptions *options)
++{
++  Gimp         *gimp = GIMP_CONTEXT (options)->gimp;
++  GimpToolInfo *info = gimp ? gimp_get_tool_info (gimp, "gimp-mypaint-brush-tool") : NULL;
++
++  return info && (gpointer) info->tool_options == (gpointer) options;
++}
++
++static gboolean
++mix_name_has (const gchar        *name,
++              const gchar *const *words)
++{
++  for (gint i = 0; words[i]; i++)
++    if (strstr (name, words[i]))
++      return TRUE;
++
++  return FALSE;
++}
++
++/*  the values a brush starts with, made from its settings  */
++static void
++mix_factory (GimpMybrush *brush,
++             gdouble     *mix,
++             gdouble     *load,
++             gdouble     *fluidity,
++             gdouble     *drag)
++{
++  static const gchar *const wet[]   = { "water", "aquarel", "wet", "wash", "ink wash", NULL };
++  static const gchar *const blend[] = { "blend", "smudge", "smear", "knife", "blur",
++                                        "estomp", "mix", NULL };
++  static const gchar *const thick[] = { "oil", "huile", "acryl", "paint", "bristle",
++                                        "impast", "gouache", NULL };
++  gchar   *name  = g_utf8_strdown (gimp_object_get_name (brush), -1);
++  gdouble  s     = CLAMP (gimp_mybrush_get_smudge (brush), 0.0, 1.0);
++
++  /*  the brush's own smudge, as « Mélange » (gimpmybrushcore.c)  */
++  *mix      = gimp_mybrush_core_mix_from_smudge (brush, s);
++  *load     = 1.0;
++  *fluidity = 0.0;   /*  4.5.1: Épaisseur 100 %: the brush's own opacity  */
++  *drag     = 0.5;   /*  4.5.1: Traîne: about 1.5 brush radius             */
++
++  /*  a brush that only smears (« … only water », « Smudge »): it puts
++   *  down no paint, whatever its name
++   */
++  if (s >= 0.9)
++    {
++      /*  mixing changes the color, not the coverage: full opacity  */
++      *drag     = 0.8;
++    }
++  else if (mix_name_has (name, wet))
++    {
++      *load     = 0.55;
++      *fluidity = 0.6;
++      *drag     = 0.6;
++      *mix      = MAX (*mix, 0.45);
++    }
++  else if (mix_name_has (name, blend))
++    {
++      *mix      = MAX (*mix, 0.75);
++      *drag     = 0.8;
++    }
++  else if (mix_name_has (name, thick))
++    {
++      *load     = 0.85;
++      *mix      = MAX (*mix, 0.3);
++    }
++
++  g_free (name);
++}
++
++static void
++mix_apply (GimpMybrushOptions *options,
++           gdouble             mix,
++           gdouble             load,
++           gdouble             fluidity,
++           gdouble             drag)
++{
++  mix_applying = TRUE;
++  g_object_set (options,
++                "mix",      mix,
++                "load",     load,
++                "fluidity", fluidity,
++                "drag",     drag,
++                NULL);
++  mix_applying = FALSE;
++}
++
++static void
++mix_remember (GimpMybrushOptions *options)
++{
++  GimpMybrush *brush;
++  GKeyFile    *keys;
++  const gchar *name;
++
++  if (mix_applying || mix_held || ! mix_is_tool_options (options))
++    return;
++
++  brush = gimp_context_get_mybrush (GIMP_CONTEXT (options));
++
++  if (! brush)
++    return;
++
++  keys = mix_memory ();
++  name = gimp_object_get_name (brush);
++
++  g_key_file_set_double (keys, name, "mix",      options->mix);
++  g_key_file_set_double (keys, name, "load",     options->load);
++  g_key_file_set_double (keys, name, "fluidity", options->fluidity);
++  g_key_file_set_double (keys, name, "wetness",  options->wetness);
++
++  mix_save_later ();
++}
++
++/*  the brush's remembered values, else its factory ones  */
++static void
++mix_restore (GimpMybrushOptions *options,
++             GimpMybrush        *brush)
++{
++  GKeyFile    *keys = mix_memory ();
++  const gchar *name = gimp_object_get_name (brush);
++  gdouble      mix, load, fluidity, drag;
++
++  mix_factory (brush, &mix, &load, &fluidity, &drag);
++
++  if (g_key_file_has_group (keys, name))
++    {
++      GError *e = NULL;
++      gdouble v;
++
++      v = g_key_file_get_double (keys, name, "mix", &e);
++      if (! e) mix = CLAMP (v, 0.0, 1.0);
++      g_clear_error (&e);
++
++      v = g_key_file_get_double (keys, name, "load", &e);
++      if (! e) load = CLAMP (v, 0.0, 1.0);
++      g_clear_error (&e);
++
++      v = g_key_file_get_double (keys, name, "fluidity", &e);
++      if (! e) fluidity = CLAMP (v, 0.0, 1.0);
++      g_clear_error (&e);
++
++      v = g_key_file_get_double (keys, name, "wetness", &e);
++      if (! e) drag = 1.0 - CLAMP (v, 0.0, 1.0);
++      g_clear_error (&e);
++    }
++
++  mix_apply (options, mix, load, fluidity, drag);
++}
++
++void
++gimp_mybrush_options_hold_mix (GimpMybrushOptions *options,
++                               gboolean            hold)
++{
++  GimpMybrush *brush;
++
++  mix_held = hold;
++
++  if (hold || ! options || g_getenv ("CHOPGIMP_NO_BRUSH_MIX"))
++    return;
++
++  brush = gimp_context_get_mybrush (GIMP_CONTEXT (options));
++
++  if (brush)
++    mix_restore (options, brush);
++}
++
++void
++gimp_mybrush_options_reset_mix (GimpMybrushOptions *options)
++{
++  GimpMybrush *brush;
++  gdouble      mix, load, fluidity, drag;
++
++  g_return_if_fail (GIMP_IS_MYBRUSH_OPTIONS (options));
++
++  brush = gimp_context_get_mybrush (GIMP_CONTEXT (options));
++
++  if (! brush)
++    return;
++
++  if (g_key_file_remove_group (mix_memory (), gimp_object_get_name (brush), NULL))
++    mix_save_later ();
++
++  mix_factory (brush, &mix, &load, &fluidity, &drag);
++  mix_apply (options, mix, load, fluidity, drag);
++}
++
+ static void
+ gimp_mybrush_options_mybrush_changed (GimpContext *context,
+                                       GimpMybrush *brush)
+@@ -294,6 +763,13 @@ gimp_mybrush_options_mybrush_changed (GimpContext *context,
+                   "posterizenum", gimp_mybrush_get_posterize_num (brush),
+                   "eraser",       gimp_mybrush_get_is_eraser (brush),
+                   NULL);
++
++  /*  ChopGimp 4.5.1: Mélange, Peinture, Fluidité belong to the brush
++   *  (CHOPGIMP_NO_BRUSH_MIX=1: the painter's, kept on a change of brush,
++   *  as in 4.2.18)
++   */
++  if (brush && ! g_getenv ("CHOPGIMP_NO_BRUSH_MIX"))
++    mix_restore (GIMP_MYBRUSH_OPTIONS (context), brush);
+ }
+ 
+ static void
 diff --git a/app/paint/gimpmybrushoptions.h b/app/paint/gimpmybrushoptions.h
-index e2806eb..1e3ed55 100644
+index e2806eb..8308afd 100644
 --- a/app/paint/gimpmybrushoptions.h
 +++ b/app/paint/gimpmybrushoptions.h
 @@ -48,6 +48,18 @@ struct _GimpMybrushOptions
@@ -1042,6 +1803,22 @@ index e2806eb..1e3ed55 100644
  };
  
  struct _GimpMybrushOptionsClass
+@@ -58,5 +70,15 @@ struct _GimpMybrushOptionsClass
+ 
+ GType   gimp_mybrush_options_get_type (void);
+ 
++/*  ChopGimp 4.5.1: the brush's own Mélange, Peinture, Fluidité (what it
++ *  remembered is forgotten)
++ */
++void    gimp_mybrush_options_reset_mix (GimpMybrushOptions *options);
++/*  while TRUE (reading toolrc at startup), nothing is remembered;
++ *  FALSE: @options (may be NULL) takes its brush's values again
++ */
++void    gimp_mybrush_options_hold_mix  (GimpMybrushOptions *options,
++                                        gboolean            hold);
++
+ 
+ #endif  /*  __GIMP_MYBRUSH_OPTIONS_H__  */
 diff --git a/app/paint/gimpmybrushsurface.c b/app/paint/gimpmybrushsurface.c
 index 9f5b293..b9f8e00 100644
 --- a/app/paint/gimpmybrushsurface.c

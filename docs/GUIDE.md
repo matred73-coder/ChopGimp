@@ -98,6 +98,29 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
   remplie de la couleur du contour, fusionnée avec les formes de même couleur qu'il
   touche.
 
+### Peindre (brosses)
+
+- **Où sont les brosses** : outil Pinceau (B), liste « Brosse » de la barre d'options,
+  rangée par catégories ; les 57 brosses libres de ChopGimp sont en tête (Peinture à
+  l'huile, Textures, Nature…). Les brosses MyPaint sont dans l'outil Pinceau MyPaint.
+- **Mode Mélange** (touche ²), Pinceau MyPaint :
+  - **Peinture ▾** : le genre de peinture (Couvrante, Huile, Acrylique, Gouache,
+    Aquarelle, Estompe) ; chaque choix montre son trait avec votre brosse.
+  - **Mélange** (dans la barre) : ce qui reste de la couleur déjà peinte après le
+    passage. 0 % : la couleur de la brosse couvre ; 50 % : moitié-moitié ; 100 % : on
+    étale seulement. Le même réglage donne le même mélange avec toutes les brosses.
+  - **Réglages ▾** : Mélange, **Traîne** (sur place ↔ entraîne : combien la brosse
+    entraîne la peinture déjà posée le long du trait, comme un doigt dans la peinture
+    fraîche), **Charge** (se vide ↔ ne se vide pas : peu chargée, la brosse se vide le
+    long du trait, mesuré à l'écran) et **Épaisseur** (diluée ↔ épaisse), avec
+    l'aperçu du trait qui change en direct.
+  - Le mélange change la couleur, pas la couverture : une brosse qui se vide ne
+    devient pas transparente. Seules Épaisseur (et le genre Aquarelle) rendent
+    transparent.
+  - Chaque brosse retient ses réglages ; « Rétablir les réglages de la brosse » revient
+    à ceux d'origine.
+  - Un aérographe pose la couleur par couches légères : il couvre en repassant.
+
 ### Répétitions et formes de pinceau
 
 - **Vecteur > Répétition** : radiale, en grille ou en miroir. La source reste
