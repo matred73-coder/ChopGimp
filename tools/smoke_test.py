@@ -6056,6 +6056,65 @@ try:
     except Exception:
         report(False, "4.6.0 (tour) Gestes du banc", traceback.format_exc().replace("\n", " | ")[:300])
 
+    # 4.6.0 — mouvement en translation pure sur grande image : déplacement
+    # au pixel entier (chemin rapide de GEGL, plus de rééchantillonnage de
+    # tout le calque à chaque image), pixels de l'export = ceux du canevas
+    try:
+        def acmd5(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        imt = Gimp.Image.new(64, 48, Gimp.ImageBaseType.RGB)
+        bgt = Gimp.Layer.new(imt, "Fond", 64, 48, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imt.insert_layer(bgt, None, 0)
+        Gimp.context_set_background(color(1, 1, 1))
+        bgt.fill(Gimp.FillType.BACKGROUND)
+        gt = Gimp.Item.get_by_id(int(acmd5(imt, "new")))
+        acmd5(imt, "settings:12:0:8:0")
+        ct = gt.get_children()[0]
+        Gimp.context_set_foreground(color(1, 0, 0))
+        imt.select_rectangle(Gimp.ChannelOps.REPLACE, 10, 10, 12, 12)
+        ct.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(imt)
+        acmd5(imt, "record-affine:0:1:0:0:1:0.5:0.25", gt)
+        acmd5(imt, "record-affine:8:1:0:0:1:17.3:9.6", gt)
+        acmd5(imt, "frame:3")
+
+        def frame_pixels(im):
+            Gimp.edit_copy_visible(im)          # la projection (le canevas)
+            dup = Gimp.edit_paste_as_new_image()
+            lay = dup.get_layers()[0]
+            px = layer_bytes(lay)[3]
+            if not lay.has_alpha():
+                px = b"".join(px[i:i + 3] + b"\xff" for i in range(0, len(px), 3))
+            dup.delete()
+            return px
+
+        cur = frame_pixels(imt)
+        rgb = set(cur[i:i + 3] for i in range(0, len(cur), 4))
+        sharp = rgb <= {b"\xff\x00\x00", b"\xff\xff\xff"} and len(rgb) == 2
+        tmpt = os.path.join(GLib.get_tmp_dir(), "chopgimp-smoke-snap")
+        os.makedirs(tmpt, exist_ok=True)
+        for f_ in os.listdir(tmpt):
+            os.remove(os.path.join(tmpt, f_))
+        run("chopgimp-anim-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=imt, format="png",
+            path=os.path.join(tmpt, "t.png"), whole=False, scale=100)
+        f3 = sorted(f_ for f_ in os.listdir(tmpt) if f_.startswith("t_"))
+        same = False
+        if len(f3) > 3:
+            ie = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(os.path.join(tmpt, f3[3])))
+            le = ie.get_layers()[0]
+            be = layer_bytes(le)[3]
+            if not le.has_alpha():
+                be = b"".join(be[i:i + 3] + b"\xff" for i in range(0, len(be), 3))
+            same = be == cur
+            ie.delete()
+        report(sharp and same, "4.6.0 Mouvement en translation : pixel entier, export identique",
+               "couleurs=%d export=%s images=%d" % (len(rgb), same, len(f3)))
+        imt.delete()
+    except Exception:
+        report(False, "4.6.0 Mouvement en translation", traceback.format_exc().replace("\n", " | ")[:300])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()
