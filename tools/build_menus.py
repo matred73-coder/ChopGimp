@@ -427,7 +427,10 @@ def vecteur_menu(indent):
 
 
 # ── 4.4.0 : menus Animation et BD (premier niveau, à part) ─────────
-MONTRER_ANIMATION_BD = False
+# 4.6.0 : drapeau séparé — menu Animation affiché (export et réglages ; on
+# anime dans la ligne de temps du bas), menu BD toujours masqué
+MONTRER_ANIMATION = True
+MONTRER_BD = False
 def top_menu(label, sections):
     l = ["    <submenu>", '      <attribute name="label" translatable="no">%s</attribute>' % label]
     for sec in sections:
@@ -435,7 +438,16 @@ def top_menu(label, sections):
     return l + ["    </submenu>"]
 
 
-animation_menu = top_menu("_Animation", [
+# 4.6.0 (E1, R1) : on anime dans la ligne de temps du bas (toutes ces actions
+# y sont, raccourcis inchangés) ; le menu ne garde que l'ouverture du panneau,
+# les réglages (pelure d'oignon, caméra) et l'import / export.
+# CHOPGIMP_NO_ANIM_MENU_SHORT=1 au moment de générer : menu complet 4.4.
+ANIMATION_MENU_COURT = not os.environ.get("CHOPGIMP_NO_ANIM_MENU_SHORT")
+animation_menu_court = top_menu("_Animation", [
+    ["dialogs-animation", "layers-anim-onion", "layers-anim-camera"],
+    ["chopgimp-anim-sound-import", "chopgimp-anim-import", "chopgimp-anim-export"]])
+
+animation_menu = animation_menu_court if ANIMATION_MENU_COURT else top_menu("_Animation", [
     ["layers-anim-new-layer", "layers-anim-sketch", "layers-anim-convert", "layers-anim-switch"],
     ["layers-anim-play", "layers-anim-flip", "layers-anim-prev-frame", "layers-anim-next-frame",
      "layers-anim-prev-key", "layers-anim-next-key", "layers-anim-first", "layers-anim-last"],
@@ -811,9 +823,10 @@ order = [
     objet,
     texte,
     # 4.4.0 : menus Animation et BD masqués à la demande de l'utilisateur
-    # (2026-12-01, « on verra une autre fois ») : MONTRER_ANIMATION_BD = True
-    # pour les remettre
-    *([animation_menu, bd_menu] if MONTRER_ANIMATION_BD else []),
+    # (2026-12-01, « on verra une autre fois ») ; 4.6.0 : Animation
+    # réaffiché (MONTRER_ANIMATION), BD toujours masqué (MONTRER_BD)
+    *([animation_menu] if MONTRER_ANIMATION else []),
+    *([bd_menu] if MONTRER_BD else []),
     selection,
     get["Filte_rs"],
     affichage,

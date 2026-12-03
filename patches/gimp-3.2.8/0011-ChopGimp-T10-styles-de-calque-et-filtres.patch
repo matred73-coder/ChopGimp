@@ -13,27 +13,27 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  app/core/chopgimp-style-clipboard.c          |  443 +++
  app/core/chopgimp-style-clipboard.h          |   62 +
  app/core/gimp.c                              |    8 +
- app/core/gimpfilterstack.h                   |   56 +-
+ app/core/gimpfilterstack.h                   |   65 +-
  app/core/gimplayer.c                         |   16 +
  app/display/gimptooldialog.c                 |   69 +-
  app/display/gimptoolgui.c                    |   95 +-
  app/display/gimptoolgui.h                    |    1 +
- app/operations/gimp-operations.c             |   12 +
+ app/operations/gimp-operations.c             |   16 +
  app/operations/gimpoperationbehindknockout.c |  157 ++
  app/operations/gimpoperationbehindknockout.h |   49 +
  app/operations/gimpoperationcontour.c        | 2598 ++++++++++++++++++
  app/operations/gimpoperationcontour.h        |  208 ++
- app/operations/meson.build                   |    5 +
+ app/operations/meson.build                   |    7 +
  app/tools/gimpfilteroptions.c                |   35 +-
  app/tools/gimpfilteroptions.h                |    1 +
- app/tools/gimpfiltertool.c                   |  330 ++-
+ app/tools/gimpfiltertool.c                   |  342 ++-
  app/tools/gimpfiltertool.h                   |    3 +
  libgimp/gimpenums.c.tail                     |    4 +
  libgimpbase/gimpbase.def                     |    2 +
  libgimpbase/gimpbaseenums.c                  |   78 +
  libgimpbase/gimpbaseenums.h                  |   60 +
  pdb/enums.pl                                 |   32 +
- 28 files changed, 5624 insertions(+), 80 deletions(-)
+ 28 files changed, 5651 insertions(+), 80 deletions(-)
  create mode 100644 app/core/chopgimp-behind-effects.c
  create mode 100644 app/core/chopgimp-behind-effects.h
  create mode 100644 app/core/chopgimp-style-clipboard.c
@@ -2148,10 +2148,10 @@ index bba1e86..5c5dd24 100644
  
    gimp_plug_in_manager_initialize (gimp->plug_in_manager, status_callback);
 diff --git a/app/core/gimpfilterstack.h b/app/core/gimpfilterstack.h
-index 64bb657..4d7769a 100644
+index 64bb657..1d96eb0 100644
 --- a/app/core/gimpfilterstack.h
 +++ b/app/core/gimpfilterstack.h
-@@ -32,11 +32,52 @@
+@@ -32,11 +32,58 @@
  
  typedef struct _GimpFilterStackClass GimpFilterStackClass;
  
@@ -2191,22 +2191,28 @@ index 64bb657..4d7769a 100644
  {
 -  GimpList  parent_instance;
 +  GimpList                          parent_instance;
-+
+ 
+-  GeglNode *graph;
 +  GeglNode                         *graph;
 +
 +  GimpFilterStackFuseFunc           fuse_func;
 +  gpointer                          fuse_data;
 +  GList                            *fused_nodes;
- 
--  GeglNode *graph;
++
 +  GimpFilterStackBehindFunc         behind_func;
 +  GimpFilterStackBehindChangedFunc  behind_changed_func;
 +  gpointer                          behind_data;
 +  GList                            *behind;   /*  GimpFilterStackBehind, bottom up  */
++
++  /*  ChopGimp 4.6.0: cache of the output of the filters below one filter
++   *  (gimp_filter_stack_set_cached_below())
++   */
++  GeglNode                         *below_cache;
++  GimpFilter                       *below_filter;  /*  not referenced  */
  };
  
  struct _GimpFilterStackClass
-@@ -49,3 +90,14 @@ GType           gimp_filter_stack_get_type  (void);
+@@ -49,3 +96,17 @@ GType           gimp_filter_stack_get_type  (void);
  GimpContainer * gimp_filter_stack_new       (GType            filter_type);
  
  GeglNode *      gimp_filter_stack_get_graph (GimpFilterStack *stack);
@@ -2221,6 +2227,9 @@ index 64bb657..4d7769a 100644
 +                                                   GimpFilterStackBehindChangedFunc  changed_func,
 +                                                   gpointer                          user_data);
 +GList *         gimp_filter_stack_get_behind      (GimpFilterStack                  *stack);
++
++void            gimp_filter_stack_set_cached_below (GimpFilterStack *stack,
++                                                    GimpFilter      *filter);
 diff --git a/app/core/gimplayer.c b/app/core/gimplayer.c
 index 5b08c1a..c17d2e3 100644
 --- a/app/core/gimplayer.c
@@ -2577,7 +2586,7 @@ index f528771..68545f8 100644
  gboolean      gimp_tool_gui_get_visible            (GimpToolGui      *gui);
  void          gimp_tool_gui_show                   (GimpToolGui      *gui);
 diff --git a/app/operations/gimp-operations.c b/app/operations/gimp-operations.c
-index 6a8c2a9..66e069b 100644
+index 6a8c2a9..89dabda 100644
 --- a/app/operations/gimp-operations.c
 +++ b/app/operations/gimp-operations.c
 @@ -35,6 +35,10 @@
@@ -2591,15 +2600,17 @@ index 6a8c2a9..66e069b 100644
  #include "gimpoperationequalize.h"
  #include "gimpoperationfillsource.h"
  #include "gimpoperationflood.h"
-@@ -43,6 +47,7 @@
+@@ -43,6 +47,9 @@
  #include "gimpoperationhistogramsink.h"
  #include "gimpoperationmaskcomponents.h"
  #include "gimpoperationoffset.h"
 +#include "chopgimp-operationbones.h"
++#include "chopgimp-operationmesh.h"
++#include "chopgimp-operationtextanim.h"
  #include "gimpoperationprofiletransform.h"
  #include "gimpoperationscalarmultiply.h"
  #include "gimpoperationsemiflatten.h"
-@@ -126,11 +131,17 @@ gimp_operations_init (Gimp *gimp)
+@@ -126,11 +133,17 @@ gimp_operations_init (Gimp *gimp)
  
    gimp_layer_modes_init ();
  
@@ -2617,11 +2628,13 @@ index 6a8c2a9..66e069b 100644
    g_type_class_ref (GIMP_TYPE_OPERATION_EQUALIZE);
    g_type_class_ref (GIMP_TYPE_OPERATION_FILL_SOURCE);
    g_type_class_ref (GIMP_TYPE_OPERATION_FLOOD);
-@@ -142,6 +153,7 @@ gimp_operations_init (Gimp *gimp)
+@@ -142,6 +155,9 @@ gimp_operations_init (Gimp *gimp)
    g_type_class_ref (GIMP_TYPE_OPERATION_PROFILE_TRANSFORM);
    g_type_class_ref (GIMP_TYPE_OPERATION_SCALAR_MULTIPLY);
    g_type_class_ref (GIMP_TYPE_OPERATION_SEMI_FLATTEN);
 +  g_type_class_ref (CHOPGIMP_TYPE_OPERATION_BONES);   /*  ChopGimp 4.4.0  */
++  g_type_class_ref (CHOPGIMP_TYPE_OPERATION_MESH);    /*  ChopGimp 4.6.0  */
++  g_type_class_ref (CHOPGIMP_TYPE_OPERATION_TEXTANIM); /*  ChopGimp 4.6.0  */
    g_type_class_ref (GIMP_TYPE_OPERATION_SET_ALPHA);
    g_type_class_ref (GIMP_TYPE_OPERATION_SHRINK);
    g_type_class_ref (GIMP_TYPE_OPERATION_THRESHOLD_ALPHA);
@@ -5662,7 +5675,7 @@ index 0000000..6b9d26d
 +                                                    gint                  y,
 +                                                    gint                  width);
 diff --git a/app/operations/meson.build b/app/operations/meson.build
-index 7b6194d..ef711e1 100644
+index 7b6194d..896fb9f 100644
 --- a/app/operations/meson.build
 +++ b/app/operations/meson.build
 @@ -26,6 +26,7 @@ libappoperations_sources = [
@@ -5683,11 +5696,13 @@ index 7b6194d..ef711e1 100644
    'gimpoperationcurves.c',
    'gimpoperationdesaturate.c',
    'gimpoperationequalize.c',
-@@ -46,6 +50,7 @@ libappoperations_sources = [
+@@ -46,6 +50,9 @@ libappoperations_sources = [
    'gimpoperationlevels.c',
    'gimpoperationmaskcomponents.cc',
    'gimpoperationoffset.c',
 +  'chopgimp-operationbones.c',
++  'chopgimp-operationmesh.c',
++  'chopgimp-operationtextanim.c',
    'gimpoperationpointfilter.c',
    'gimpoperationposterize.c',
    'gimpoperationprofiletransform.c',
@@ -5773,7 +5788,7 @@ index be664ca..8d451ad 100644
    gboolean           merge_filter;
  };
 diff --git a/app/tools/gimpfiltertool.c b/app/tools/gimpfiltertool.c
-index 91d7da9..988c48d 100644
+index 91d7da9..4e5cdc5 100644
 --- a/app/tools/gimpfiltertool.c
 +++ b/app/tools/gimpfiltertool.c
 @@ -53,6 +53,7 @@
@@ -6185,7 +6200,16 @@ index 91d7da9..988c48d 100644
    gimp_filter_tool_disable_color_picking (filter_tool);
  
    if (tool->display)
-@@ -1243,9 +1408,18 @@ static void
+@@ -1186,6 +1351,8 @@ gimp_filter_tool_halt (GimpFilterTool *filter_tool)
+       g_signal_handlers_disconnect_by_func (filter_tool->filter,
+                                             gimp_filter_tool_flush,
+                                             filter_tool);
++      g_object_set_data (G_OBJECT (filter_tool->filter),
++                         "chopgimp-edited", NULL);
+       g_clear_object (&filter_tool->filter);
+       gimp_filter_tool_remove_guide (filter_tool);
+     }
+@@ -1243,9 +1410,18 @@ static void
  gimp_filter_tool_commit (GimpFilterTool *filter_tool,
                           gboolean        non_destructive)
  {
@@ -6206,7 +6230,16 @@ index 91d7da9..988c48d 100644
      gimp_tool_gui_hide (filter_tool->gui);
  
    /* Copy over filter info back to existing filter */
-@@ -1417,6 +1591,39 @@ gimp_filter_tool_commit (GimpFilterTool *filter_tool,
+@@ -1383,6 +1559,8 @@ gimp_filter_tool_commit (GimpFilterTool *filter_tool,
+ 
+       drawable = gimp_drawable_filter_get_drawable (filter_tool->filter);
+ 
++      g_object_set_data (G_OBJECT (filter_tool->filter),
++                         "chopgimp-edited", NULL);
+       g_clear_object (&filter_tool->filter);
+ 
+       gimp_tool_control_pop_preserve (tool->control);
+@@ -1417,6 +1595,39 @@ gimp_filter_tool_commit (GimpFilterTool *filter_tool,
      }
  
    filter_tool->existing_filter = NULL;
@@ -6246,7 +6279,7 @@ index 91d7da9..988c48d 100644
  }
  
  static void
-@@ -1553,6 +1760,13 @@ gimp_filter_tool_create_filter (GimpFilterTool *filter_tool)
+@@ -1553,6 +1764,19 @@ gimp_filter_tool_create_filter (GimpFilterTool *filter_tool)
                                                    filter_tool->operation,
                                                    gimp_tool_get_icon_name (tool));
  
@@ -6257,9 +6290,24 @@ index 91d7da9..988c48d 100644
 +    g_object_set_data (G_OBJECT (filter_tool->filter),
 +                       "chopgimp-place-style", GINT_TO_POINTER (TRUE));
 +
++  /*  ChopGimp 4.6.0 (plan 13.1): being edited, its changes are drafted
++   *  (gimp_drawable_filter_apply()); unset when the tool lets it go
++   */
++  g_object_set_data (G_OBJECT (filter_tool->filter),
++                     "chopgimp-edited", GINT_TO_POINTER (TRUE));
++
    gimp_filter_tool_update_filter (filter_tool);
  
    g_signal_connect (filter_tool->filter, "flush",
+@@ -2031,6 +2255,8 @@ gimp_filter_tool_get_operation (GimpFilterTool     *filter_tool,
+   if (filter_tool->filter)
+     {
+       gimp_drawable_filter_abort (filter_tool->filter);
++      g_object_set_data (G_OBJECT (filter_tool->filter),
++                         "chopgimp-edited", NULL);
+       g_clear_object (&filter_tool->filter);
+ 
+       gimp_filter_tool_remove_guide (filter_tool);
 diff --git a/app/tools/gimpfiltertool.h b/app/tools/gimpfiltertool.h
 index 4a40a08..79feb5e 100644
 --- a/app/tools/gimpfiltertool.h

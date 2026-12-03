@@ -9,8 +9,10 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  app/actions/tools-commands.c               |  198 ++
  app/display/chopgimp-statusbar-info.c      |  389 ++++
  app/display/chopgimp-statusbar-info.h      |   27 +
- app/display/gimpstatusbar.c                |  129 ++
- app/display/gimpstatusbar.h                |    4 +
+ app/display/chopgimp-statusbar-memory.c    |  471 +++++
+ app/display/chopgimp-statusbar-memory.h    |   24 +
+ app/display/gimpstatusbar.c                |  143 ++
+ app/display/gimpstatusbar.h                |    5 +
  app/menus/filters-menu.c                   |    8 +-
  app/operations/gimpoperationinnereffects.c |  562 +++++
  app/operations/gimpoperationinnereffects.h |   88 +
@@ -21,9 +23,11 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  po-python/fr.po                            |   17 +
  po-script-fu/fr.po                         |   32 +
  po/fr.po                                   | 2201 +++++++++++++++++++-
- 15 files changed, 3969 insertions(+), 33 deletions(-)
+ 17 files changed, 4479 insertions(+), 33 deletions(-)
  create mode 100644 app/display/chopgimp-statusbar-info.c
  create mode 100644 app/display/chopgimp-statusbar-info.h
+ create mode 100644 app/display/chopgimp-statusbar-memory.c
+ create mode 100644 app/display/chopgimp-statusbar-memory.h
  create mode 100644 app/operations/gimpoperationinnereffects.c
  create mode 100644 app/operations/gimpoperationinnereffects.h
 
@@ -712,11 +716,518 @@ index 0000000..52abbf0
 +void        chopgimp_statusbar_info_set_image (GtkWidget *info,
 +                                               GimpImage *image);
 +void        chopgimp_statusbar_info_update    (GtkWidget *info);
+diff --git a/app/display/chopgimp-statusbar-memory.c b/app/display/chopgimp-statusbar-memory.c
+new file mode 100644
+index 0000000..198bb26
+--- /dev/null
++++ b/app/display/chopgimp-statusbar-memory.c
+@@ -0,0 +1,471 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-statusbar-memory.c
++ * ChopGimp 4.6.0 (12.8) : indicateur mémoire de la barre d'état
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*  « Mém. 1,6 Go » in the status bar (the resident memory of ChopGimp,
++ *  orange when the system runs short); a click shows the detail by
++ *  cache, « Libérer » (12.6) and the precision proposal (12.11: an
++ *  analysis on demand, then GIMP's own conversion dialog: nothing is
++ *  converted without the user's consent).
++ *  CHOPGIMP_NO_MEMORY_INDICATOR=1: no indicator.
++ */
++
++#include "config.h"
++
++#include <gegl.h>
++#include <gtk/gtk.h>
++
++#include "libgimpbase/gimpbase.h"
++#include "libgimpwidgets/gimpwidgets.h"
++
++#include "display-types.h"
++
++#include "gegl/gimp-gegl.h"
++
++#include "core/gimp.h"
++#include "core/gimpimage.h"
++#include "core/chopgimp-memory.h"
++
++#include "menus/menus.h"
++
++#include "widgets/gimpuimanager.h"
++
++#include "gimpdisplay.h"
++#include "gimpdisplayshell.h"
++#include "chopgimp-statusbar-memory.h"
++
++#include "gimp-intl.h"
++
++
++#define UPDATE_INTERVAL  2   /*  seconds  */
++
++
++typedef struct
++{
++  GimpDisplayShell *shell;
++  Gimp             *gimp;
++  GtkWidget        *button;
++  GtkWidget        *label;
++  GtkWidget        *popover;
++  GtkWidget        *grid;
++  GtkWidget        *message;
++  GtkWidget        *precision_label;
++  GtkWidget        *analyse_button;
++  GtkWidget        *convert_button;
++  gint              convert_bits;
++  guint             timeout_id;
++} Memory;
++
++
++static gchar *
++memory_size (guint64 bytes)
++{
++  return g_format_size (bytes);
++}
++
++static void
++memory_update_label (Memory *m)
++{
++  ChopGimpMemoryStats  s;
++  gchar               *size;
++  gchar               *text;
++  gboolean             low;
++
++  chopgimp_memory_get_stats (m->gimp, &s);
++
++  size = memory_size (s.process ? s.process : s.tile_cache);
++  low  = s.system_total && s.system_avail < s.system_total / 8;
++
++  text = g_strdup_printf (low ? "<span foreground=\"#e07020\">Mém. %s</span>" :
++                                "Mém. %s", size);
++  gtk_label_set_markup (GTK_LABEL (m->label), text);
++
++  g_free (text);
++  g_free (size);
++}
++
++static gboolean
++memory_timeout (gpointer data)
++{
++  Memory *m = data;
++
++  if (gtk_widget_get_mapped (m->button))
++    memory_update_label (m);
++
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++memory_row (Memory      *m,
++            gint         row,
++            const gchar *name,
++            const gchar *value,
++            const gchar *tip)
++{
++  GtkWidget *a = gtk_label_new (name);
++  GtkWidget *b = gtk_label_new (value);
++
++  gtk_label_set_xalign (GTK_LABEL (a), 0.0);
++  gtk_label_set_xalign (GTK_LABEL (b), 1.0);
++  gtk_label_set_selectable (GTK_LABEL (b), FALSE);
++
++  if (tip)
++    {
++      gimp_help_set_help_data (a, tip, NULL);
++      gimp_help_set_help_data (b, tip, NULL);
++    }
++
++  gtk_grid_attach (GTK_GRID (m->grid), a, 0, row, 1, 1);
++  gtk_grid_attach (GTK_GRID (m->grid), b, 1, row, 1, 1);
++  gtk_widget_show (a);
++  gtk_widget_show (b);
++}
++
++static void
++memory_row_bytes (Memory      *m,
++                  gint         row,
++                  const gchar *name,
++                  guint64      bytes,
++                  const gchar *tip)
++{
++  gchar *v = memory_size (bytes);
++
++  memory_row (m, row, name, v, tip);
++  g_free (v);
++}
++
++static GimpImage *
++memory_image (Memory *m)
++{
++  return m->shell->display ? gimp_display_get_image (m->shell->display) : NULL;
++}
++
++static const gchar *
++memory_precision_name (GimpComponentType type)
++{
++  switch (type)
++    {
++    case GIMP_COMPONENT_TYPE_U8:     return "8 bits entiers";
++    case GIMP_COMPONENT_TYPE_U16:    return "16 bits entiers";
++    case GIMP_COMPONENT_TYPE_U32:    return "32 bits entiers";
++    case GIMP_COMPONENT_TYPE_HALF:   return "16 bits flottants";
++    case GIMP_COMPONENT_TYPE_FLOAT:  return "32 bits flottants";
++    case GIMP_COMPONENT_TYPE_DOUBLE: return "64 bits flottants";
++    default:                         return "?";
++    }
++}
++
++static void
++memory_refresh (Memory *m)
++{
++  ChopGimpMemoryStats  s;
++  GList               *children;
++  GimpImage           *image = memory_image (m);
++  gchar               *a, *b, *text;
++  gint                 row   = 0;
++
++  children = gtk_container_get_children (GTK_CONTAINER (m->grid));
++  g_list_free_full (children, (GDestroyNotify) gtk_widget_destroy);
++
++  chopgimp_memory_get_stats (m->gimp, &s);
++
++  if (s.process)
++    memory_row_bytes (m, row++, "ChopGimp (mémoire résidente)", s.process, NULL);
++
++  if (s.system_total)
++    {
++      a    = memory_size (s.system_avail);
++      b    = memory_size (s.system_total);
++      text = g_strdup_printf ("%s / %s", a, b);
++      memory_row (m, row++, "Système : disponible", text, NULL);
++      g_free (a); g_free (b); g_free (text);
++    }
++
++  a    = memory_size (s.tile_cache);
++  b    = memory_size (s.tile_cache_max);
++  text = g_strdup_printf ("%s / %s", a, b);
++  memory_row (m, row++, "Cache partagé (calques, effets, empilement)", text,
++              "Tuiles en mémoire de toutes les images : calques, rendus "
++              "d'effets, cache de l'empilement et affichage. Au-delà du "
++              "budget (Préférences › Système › Taille du cache des tuiles), "
++              "les moins utilisées partent, compressées, dans le fichier "
++              "d'échange.");
++  g_free (a); g_free (b); g_free (text);
++
++  a    = memory_size (s.swap);
++  b    = memory_size (s.swap_file);
++  text = g_strdup_printf ("%s (fichier %s)", a, b);
++  memory_row (m, row++, "Échange sur disque (compressé)", text,
++              gimp_gegl_chopgimp_swap_status ());
++  g_free (a); g_free (b); g_free (text);
++
++  text = g_strdup_printf (s.n_images > 1 ?
++                          "Calques, masques, canaux (%d images)" :
++                          "Calques, masques, canaux (%d image)", s.n_images);
++  memory_row_bytes (m, row++, text, s.images,
++                    "Taille des pixels des images ouvertes (estimation : "
++                    "une partie peut être dans le fichier d'échange ou "
++                    "partagée entre copies).");
++  g_free (text);
++  memory_row_bytes (m, row++, "Historique d'annulation", s.undo,
++                    "Étapes d'annulation et de rétablissement de toutes les "
++                    "images (Préférences › Système › Mémoire maximale "
++                    "d'annulation).");
++  memory_row_bytes (m, row++, "Lecture de l'animation", s.playback,
++                    "Images d'animation déjà rendues, gardées pour une "
++                    "lecture fluide.");
++  memory_row_bytes (m, row++, "Miniatures en cache", s.previews,
++                    "Vignettes gardées par les images. Celles des panneaux "
++                    "ne pèsent que quelques Ko chacune ; les aperçus "
++                    "d'effets sont dans le cache partagé.");
++
++  /*  12.11  */
++  if (image &&
++      gimp_image_get_component_type (image) != GIMP_COMPONENT_TYPE_U8 &&
++      gimp_image_get_base_type (image) != GIMP_INDEXED)
++    {
++      text = g_strdup_printf ("Précision de l'image : %s",
++                              memory_precision_name (gimp_image_get_component_type (image)));
++      gtk_label_set_text (GTK_LABEL (m->precision_label), text);
++      g_free (text);
++
++      gtk_widget_show (m->precision_label);
++      gtk_widget_show (m->analyse_button);
++    }
++  else
++    {
++      gtk_widget_hide (m->precision_label);
++      gtk_widget_hide (m->analyse_button);
++    }
++
++  gtk_widget_hide (m->convert_button);
++  m->convert_bits = 0;
++
++  memory_update_label (m);
++}
++
++static void
++memory_release_clicked (GtkButton *button,
++                        Memory    *m)
++{
++  guint64  freed;
++  gchar   *size;
++  gchar   *text;
++
++  freed = chopgimp_memory_release (m->gimp);
++
++  size = memory_size (freed);
++  text = freed ? g_strdup_printf ("%s rendus au système. Les images ne "
++                                  "sont pas modifiées.", size) :
++                 g_strdup ("Rien de plus à libérer pour le moment. Les "
++                           "images ne sont pas modifiées.");
++  gtk_label_set_text (GTK_LABEL (m->message), text);
++  gtk_widget_show (m->message);
++
++  g_free (text);
++  g_free (size);
++
++  memory_refresh (m);
++}
++
++static void
++memory_analyse_clicked (GtkButton *button,
++                        Memory    *m)
++{
++  GimpImage *image = memory_image (m);
++  guint64    saved = 0;
++  gint       bits;
++  gchar     *text;
++
++  if (! image)
++    return;
++
++  gimp_set_busy (m->gimp);
++  bits = chopgimp_memory_precision_lossless (image, &saved);
++  gimp_unset_busy (m->gimp);
++
++  if (bits)
++    {
++      gchar *size = memory_size (saved);
++
++      text = g_strdup_printf ("Tous les pixels tiennent exactement en "
++                              "%d bits : la conversion libérerait environ "
++                              "%s, sans aucune perte.", bits, size);
++      g_free (size);
++
++      m->convert_bits = bits;
++      gtk_button_set_label (GTK_BUTTON (m->convert_button),
++                            bits == 8 ? "Convertir en 8 bits…" :
++                                        "Convertir en 16 bits…");
++      gtk_widget_show (m->convert_button);
++    }
++  else
++    {
++      text = g_strdup ("La précision actuelle est utilisée par l'image : "
++                       "une conversion perdrait des nuances. Rien n'est "
++                       "proposé.");
++      gtk_widget_hide (m->convert_button);
++    }
++
++  gtk_label_set_text (GTK_LABEL (m->message), text);
++  gtk_widget_show (m->message);
++  g_free (text);
++}
++
++/*  GIMP's conversion dialog: the user confirms (or cancels) there  */
++static void
++memory_convert_clicked (GtkButton *button,
++                        Memory    *m)
++{
++  GimpUIManager *manager = menus_get_image_manager_singleton (m->gimp);
++
++  gtk_popover_popdown (GTK_POPOVER (m->popover));
++
++  gimp_ui_manager_activate_action (manager, "image",
++                                   m->convert_bits == 8 ?
++                                   "image-convert-u8" : "image-convert-u16");
++}
++
++static void
++memory_clicked (GtkButton *button,
++                Memory    *m)
++{
++  gtk_widget_hide (m->message);
++  memory_refresh (m);
++  gtk_popover_popup (GTK_POPOVER (m->popover));
++}
++
++static GtkWidget *
++memory_popover_new (Memory *m)
++{
++  GtkWidget *popover = gtk_popover_new (m->button);
++  GtkWidget *vbox    = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++  GtkWidget *title   = gtk_label_new (NULL);
++  GtkWidget *hbox;
++  GtkWidget *release;
++
++  gtk_container_set_border_width (GTK_CONTAINER (vbox), 10);
++  gtk_container_add (GTK_CONTAINER (popover), vbox);
++
++  gtk_label_set_markup (GTK_LABEL (title), "<b>Mémoire</b>");
++  gtk_label_set_xalign (GTK_LABEL (title), 0.0);
++  gtk_box_pack_start (GTK_BOX (vbox), title, FALSE, FALSE, 0);
++
++  m->grid = gtk_grid_new ();
++  gtk_grid_set_column_spacing (GTK_GRID (m->grid), 18);
++  gtk_grid_set_row_spacing (GTK_GRID (m->grid), 3);
++  gtk_box_pack_start (GTK_BOX (vbox), m->grid, FALSE, FALSE, 0);
++
++  m->precision_label = gtk_label_new (NULL);
++  gtk_label_set_xalign (GTK_LABEL (m->precision_label), 0.0);
++  gtk_box_pack_start (GTK_BOX (vbox), m->precision_label, FALSE, FALSE, 0);
++
++  m->message = gtk_label_new (NULL);
++  gtk_label_set_xalign (GTK_LABEL (m->message), 0.0);
++  gtk_label_set_line_wrap (GTK_LABEL (m->message), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (m->message), 48);
++  gtk_box_pack_start (GTK_BOX (vbox), m->message, FALSE, FALSE, 0);
++
++  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
++  gtk_box_pack_start (GTK_BOX (vbox), hbox, FALSE, FALSE, 0);
++
++  release = gtk_button_new_with_label ("Libérer");
++  gimp_help_set_help_data (release,
++                           "Rend au système la mémoire des caches : images "
++                           "d'animation déjà rendues, tuiles les moins "
++                           "utilisées (déplacées dans le fichier d'échange). "
++                           "Aucune image n'est modifiée ; l'historique "
++                           "d'annulation est gardé.", NULL);
++  g_signal_connect (release, "clicked",
++                    G_CALLBACK (memory_release_clicked), m);
++  gtk_box_pack_end (GTK_BOX (hbox), release, FALSE, FALSE, 0);
++
++  m->analyse_button = gtk_button_new_with_label ("Analyser la précision");
++  gimp_help_set_help_data (m->analyse_button,
++                           "Vérifie si l'image tiendrait sans perte en 8 ou "
++                           "16 bits et la mémoire gagnée. Rien n'est "
++                           "converti sans votre accord.", NULL);
++  g_signal_connect (m->analyse_button, "clicked",
++                    G_CALLBACK (memory_analyse_clicked), m);
++  gtk_box_pack_start (GTK_BOX (hbox), m->analyse_button, FALSE, FALSE, 0);
++
++  m->convert_button = gtk_button_new_with_label ("");
++  g_signal_connect (m->convert_button, "clicked",
++                    G_CALLBACK (memory_convert_clicked), m);
++  gtk_box_pack_start (GTK_BOX (hbox), m->convert_button, FALSE, FALSE, 0);
++
++  gtk_widget_show_all (vbox);
++  gtk_widget_hide (m->message);
++  gtk_widget_hide (m->convert_button);
++
++  return popover;
++}
++
++static void
++memory_free (Memory *m)
++{
++  if (m->timeout_id)
++    g_source_remove (m->timeout_id);
++
++  g_slice_free (Memory, m);
++}
++
++
++/*  public functions  */
++
++GtkWidget *
++chopgimp_statusbar_memory_new (GimpDisplayShell *shell)
++{
++  Memory *m;
++
++  g_return_val_if_fail (GIMP_IS_DISPLAY_SHELL (shell), NULL);
++
++  if (g_getenv ("CHOPGIMP_NO_MEMORY_INDICATOR"))
++    return NULL;
++
++  m = g_slice_new0 (Memory);
++  m->shell = shell;
++  m->gimp  = shell->display->gimp;
++
++  chopgimp_memory_watch (m->gimp);
++
++  m->button = gtk_button_new ();
++  gtk_widget_set_can_focus (m->button, FALSE);
++  gtk_button_set_relief (GTK_BUTTON (m->button), GTK_RELIEF_NONE);
++  gimp_help_set_help_data (m->button,
++                           "Mémoire utilisée par ChopGimp : cliquer pour le "
++                           "détail et « Libérer »", NULL);
++
++  m->label = gtk_label_new (NULL);
++  gtk_container_add (GTK_CONTAINER (m->button), m->label);
++  gtk_widget_show (m->label);
++
++  m->popover = memory_popover_new (m);
++
++  g_signal_connect (m->button, "clicked",
++                    G_CALLBACK (memory_clicked), m);
++
++  g_object_set_data_full (G_OBJECT (m->button), "chopgimp-statusbar-memory",
++                          m, (GDestroyNotify) memory_free);
++
++  memory_update_label (m);
++  m->timeout_id = g_timeout_add_seconds (UPDATE_INTERVAL, memory_timeout, m);
++
++  return m->button;
++}
+diff --git a/app/display/chopgimp-statusbar-memory.h b/app/display/chopgimp-statusbar-memory.h
+new file mode 100644
+index 0000000..3c831f8
+--- /dev/null
++++ b/app/display/chopgimp-statusbar-memory.h
+@@ -0,0 +1,24 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-statusbar-memory.h
++ * ChopGimp 4.6.0 (12.8) : indicateur mémoire de la barre d'état
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++
++GtkWidget * chopgimp_statusbar_memory_new (GimpDisplayShell *shell);
 diff --git a/app/display/gimpstatusbar.c b/app/display/gimpstatusbar.c
-index 359f85e..1d5be29 100644
+index 359f85e..de36f2a 100644
 --- a/app/display/gimpstatusbar.c
 +++ b/app/display/gimpstatusbar.c
-@@ -43,10 +43,12 @@
+@@ -43,10 +43,13 @@
  
  #include "gimpdisplay.h"
  #include "gimpdisplayshell.h"
@@ -726,10 +1237,11 @@ index 359f85e..1d5be29 100644
  #include "gimpscalecombobox.h"
  #include "gimpstatusbar.h"
 +#include "chopgimp-statusbar-info.h"
++#include "chopgimp-statusbar-memory.h"
  
  #include "gimp-intl.h"
  
-@@ -105,6 +107,8 @@ static gboolean gimp_statusbar_progress_message   (GimpProgress      *progress,
+@@ -105,6 +108,8 @@ static gboolean gimp_statusbar_progress_message   (GimpProgress      *progress,
                                                     const gchar       *message);
  static void     gimp_statusbar_progress_canceled  (GtkWidget         *button,
                                                     GimpStatusbar     *statusbar);
@@ -738,7 +1250,7 @@ index 359f85e..1d5be29 100644
  static void     gimp_statusbar_soft_proof_button_toggled
                                                    (GtkWidget         *button,
                                                     GimpStatusbar     *statusbar);
-@@ -331,6 +335,13 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
+@@ -331,6 +336,13 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
                      G_CALLBACK (gimp_statusbar_scale_changed),
                      statusbar);
  
@@ -752,7 +1264,7 @@ index 359f85e..1d5be29 100644
    g_signal_connect (statusbar->scale_combo, "entry-activated",
                      G_CALLBACK (gimp_statusbar_scale_activated),
                      statusbar);
-@@ -432,6 +443,29 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
+@@ -432,6 +444,29 @@ gimp_statusbar_init (GimpStatusbar *statusbar)
                      G_CALLBACK (gimp_statusbar_progress_canceled),
                      statusbar);
  
@@ -782,7 +1294,7 @@ index 359f85e..1d5be29 100644
    /* soft proofing button */
    statusbar->soft_proof_button = gtk_toggle_button_new();
    gtk_widget_set_can_focus (statusbar->soft_proof_button, FALSE);
-@@ -1243,6 +1277,70 @@ gimp_statusbar_new (void)
+@@ -1243,6 +1278,70 @@ gimp_statusbar_new (void)
    return g_object_new (GIMP_TYPE_STATUSBAR, NULL);
  }
  
@@ -853,7 +1365,7 @@ index 359f85e..1d5be29 100644
  void
  gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
                            GimpDisplayShell *shell)
-@@ -1253,6 +1351,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+@@ -1253,6 +1352,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
    if (shell == statusbar->shell)
      return;
  
@@ -862,7 +1374,7 @@ index 359f85e..1d5be29 100644
    if (statusbar->shell)
      {
        g_signal_handlers_disconnect_by_func (statusbar->shell,
-@@ -1284,6 +1384,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+@@ -1284,6 +1385,8 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
  
    statusbar->shell = shell;
  
@@ -871,7 +1383,7 @@ index 359f85e..1d5be29 100644
    g_signal_connect_object (statusbar->shell, "scaled",
                             G_CALLBACK (gimp_statusbar_shell_scaled),
                             statusbar, 0);
-@@ -1300,6 +1402,21 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+@@ -1300,6 +1403,34 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
                        statusbar);
  
    statusbar->gimp = gimp_display_get_gimp (statusbar->shell->display);
@@ -890,10 +1402,23 @@ index 359f85e..1d5be29 100644
 +      gtk_widget_set_visible (statusbar->chopgimp_info, TRUE);
 +    }
 +
++  /*  ChopGimp 4.6.0 (12.8): « Mém. … » at the right  */
++  if (statusbar->gimp && ! statusbar->chopgimp_memory &&
++      ! g_getenv ("CHOPGIMP_CLASSIC_STATUSBAR") &&
++      (statusbar->chopgimp_memory = chopgimp_statusbar_memory_new (statusbar->shell)))
++    {
++      GtkWidget *hbox = gtk_widget_get_parent (statusbar->scale_combo);
++
++      gtk_box_pack_end (GTK_BOX (hbox), statusbar->chopgimp_memory,
++                        FALSE, FALSE, 0);
++      gimp_statusbar_add_size_widget (statusbar, statusbar->chopgimp_memory);
++      gtk_widget_set_visible (statusbar->chopgimp_memory, TRUE);
++    }
++
    if (statusbar->gimp)
      {
        GimpContext *context;
-@@ -2072,6 +2189,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
+@@ -2072,6 +2203,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
  
    g_set_weak_pointer (&statusbar->image, image);
  
@@ -913,7 +1438,7 @@ index 359f85e..1d5be29 100644
      {
        g_signal_connect (statusbar->image, "simulation-profile-changed",
 diff --git a/app/display/gimpstatusbar.h b/app/display/gimpstatusbar.h
-index 225d289..8940c27 100644
+index 225d289..d44242f 100644
 --- a/app/display/gimpstatusbar.h
 +++ b/app/display/gimpstatusbar.h
 @@ -81,6 +81,7 @@ struct _GimpStatusbar
@@ -924,13 +1449,14 @@ index 225d289..8940c27 100644
    GtkWidget           *soft_proof_container;
    GtkWidget           *soft_proof_popover;
    GtkWidget           *proof_colors_toggle;
-@@ -92,6 +93,9 @@ struct _GimpStatusbar
+@@ -92,6 +93,10 @@ struct _GimpStatusbar
    GtkWidget           *out_of_gamut_toggle;
  
    GSList              *size_widgets;
 +
 +  /*  ChopGimp 3.32.0 (lot E): document info (chopgimp-statusbar-info.c)  */
 +  GtkWidget           *chopgimp_info;
++  GtkWidget           *chopgimp_memory;        /*  4.6.0: 12.8  */
  };
  
  struct _GimpStatusbarClass

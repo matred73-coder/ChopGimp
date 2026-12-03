@@ -46,6 +46,12 @@ app/config/gimpguiconfig.c	T21
 app/config/gimprc-blurbs.h	T13
 app/core/chopgimp-alpha-bounds.c	T11
 app/core/chopgimp-alpha-bounds.h	T11
+app/core/chopgimp-animation-auto.c	T23
+app/core/chopgimp-animation-auto.h	T23
+app/core/chopgimp-animation-deform.c	T23
+app/core/chopgimp-animation-deform.h	T23
+app/core/chopgimp-animation-ik.c	T23
+app/core/chopgimp-animation-ik.h	T23
 app/core/chopgimp-animation-rig.c	T23
 app/core/chopgimp-animation-rig.h	T23
 app/core/chopgimp-animation.c	T23
@@ -61,8 +67,12 @@ app/core/chopgimp-fx-cache.h	T11
 app/core/chopgimp-fx-render-version.h	T11
 app/core/chopgimp-layer-grow.c	T21
 app/core/chopgimp-layer-grow.h	T21
+app/core/chopgimp-memory.c	T11
+app/core/chopgimp-memory.h	T11
 app/core/chopgimp-pgrid.c	T18
 app/core/chopgimp-pgrid.h	T18
+app/core/chopgimp-stack-cache.c	T11
+app/core/chopgimp-stack-cache.h	T11
 app/core/chopgimp-style-clipboard.c	T10
 app/core/chopgimp-style-clipboard.h	T10
 app/core/chopgimp-trace-layer.c	T14
@@ -146,6 +156,8 @@ app/display/chopgimp-popup-palette.c	T06
 app/display/chopgimp-popup-palette.h	T06
 app/display/chopgimp-statusbar-info.c	T22
 app/display/chopgimp-statusbar-info.h	T22
+app/display/chopgimp-statusbar-memory.c	T22
+app/display/chopgimp-statusbar-memory.h	T22
 app/display/chopgimp-vobjectbar.c	T13
 app/display/chopgimp-vobjectbar.h	T13
 app/display/gimpcanvasboundary.c	T11
@@ -160,6 +172,7 @@ app/display/gimpdisplayshell-close.c	T21
 app/display/gimpdisplayshell-cursor.c	T03
 app/display/gimpdisplayshell-cursor.h	T03
 app/display/gimpdisplayshell-dnd.c	T15
+app/display/gimpdisplayshell-grab.c	T11
 app/display/gimpdisplayshell-handlers.c	T20
 app/display/gimpdisplayshell-items.c	T18
 app/display/gimpdisplayshell-selection.c	T11
@@ -188,6 +201,8 @@ app/file/file-save.c	T21
 app/file/meson.build	T18
 app/gegl/gimp-gegl-graph-lock.c	T11
 app/gegl/gimp-gegl-graph-lock.h	T11
+app/gegl/gimp-gegl.c	T11
+app/gegl/gimp-gegl.h	T11
 app/gegl/gimptilehandlervalidate.c	T11
 app/gegl/gimptilehandlervalidate.h	T11
 app/gegl/meson.build	T11
@@ -197,6 +212,7 @@ app/gui/chopgimp-autosave.h	T21
 app/gui/chopgimp-timelapse.c	T21
 app/gui/chopgimp-timelapse.h	T21
 app/gui/gimpdbusservice.h	T01
+app/gui/gimpuiconfigurer.c	T07
 app/gui/gui-unique.h	T02
 app/gui/gui.c	T13
 app/gui/meson.build	T21
@@ -208,6 +224,10 @@ app/meson.build	T12
 app/operations/chopgimp-layer-styles.h	T11
 app/operations/chopgimp-operationbones.c	T23
 app/operations/chopgimp-operationbones.h	T23
+app/operations/chopgimp-operationmesh.c	T23
+app/operations/chopgimp-operationmesh.h	T23
+app/operations/chopgimp-operationtextanim.c	T23
+app/operations/chopgimp-operationtextanim.h	T23
 app/operations/gimp-operations.c	T10
 app/operations/gimpoperationbehindknockout.c	T10
 app/operations/gimpoperationbehindknockout.h	T10
@@ -218,6 +238,11 @@ app/operations/gimpoperationinnereffects.c	T22
 app/operations/gimpoperationinnereffects.h	T22
 app/operations/gimpoperationlayerstylefused.c	T11
 app/operations/gimpoperationlayerstylefused.h	T11
+app/operations/layer-modes/chopgimp-layermodes-avx2.c	T11
+app/operations/layer-modes/chopgimp-layermodes-avx2.h	T11
+app/operations/layer-modes/gimpoperationlayermode.c	T11
+app/operations/layer-modes/gimpoperationnormal.c	T11
+app/operations/layer-modes/meson.build	T11
 app/operations/meson.build	T10
 app/paint/gimpbrushcore.c	T21
 app/paint/gimpbrushcore.h	T06
@@ -239,6 +264,8 @@ app/path/chopgimp-inkscape-pathstroke.cc	T12
 app/path/chopgimp-inkscape-pathstroke.h	T12
 app/path/chopgimp-trace.cc	T14
 app/path/chopgimp-trace.h	T14
+app/path/chopgimp-vanim.c	T23
+app/path/chopgimp-vanim.h	T23
 app/path/chopgimp-vbrush.c	T17
 app/path/chopgimp-vbrush.h	T17
 app/path/chopgimp-vcolors.c	T13
@@ -430,8 +457,11 @@ app/tools/gimptexttool-editor.c	T09
 app/tools/gimptexttool.c	T09
 app/tools/gimptransformgridtool.c	T05
 app/tools/gimptransformgridtool.h	T21
+app/tools/gimptransformtool.c	T23
 app/tools/meson.build	T15
 app/tools/tool_manager.c	T21
+app/widgets/chopgimp-animauto.c	T23
+app/widgets/chopgimp-animauto.h	T23
 app/widgets/chopgimp-appearance-editor.c	T13
 app/widgets/chopgimp-appearance-editor.h	T13
 app/widgets/chopgimp-effect-dialog.c	T13
@@ -449,6 +479,8 @@ app/widgets/chopgimp-objects-strip.h	T13
 app/widgets/chopgimp-panels.h	T07
 app/widgets/chopgimp-rc.c	T07
 app/widgets/chopgimp-rc.h	T07
+app/widgets/chopgimp-rigpopover.c	T23
+app/widgets/chopgimp-rigpopover.h	T23
 app/widgets/chopgimp-spell.c	T09
 app/widgets/chopgimp-spell.h	T09
 app/widgets/chopgimp-symbols-editor.c	T15
@@ -495,6 +527,7 @@ app/widgets/gimppanedbox.c	T07
 app/widgets/gimppanedbox.h	T07
 app/widgets/gimpprefsbox.c	T08
 app/widgets/gimpprefsbox.h	T08
+app/widgets/gimprowdrawablefilter.c	T11
 app/widgets/gimpsavedialog.c	T19
 app/widgets/gimpsessioninfo-book.c	T07
 app/widgets/gimpsessioninfo-dock.c	T12
@@ -513,6 +546,7 @@ app/widgets/meson.build	T13
 app/xcf/xcf-load.c	T11
 app/xcf/xcf-private.h	T11
 app/xcf/xcf-save.c	T11
+app/xcf/xcf.c	T11
 build/windows/1_build-deps-msys2.ps1	T02
 build/windows/gimp-plug-ins.rc.in	ICON
 build/windows/gimp.rc.in	ICON
@@ -548,3 +582,5 @@ po-plug-ins/fr.po	T22
 po-python/fr.po	T22
 po-script-fu/fr.po	T22
 po/fr.po	T22
+app/pdb/drawable-filter-cmds.c	T12
+pdb/groups/drawable_filter.pdb	T12

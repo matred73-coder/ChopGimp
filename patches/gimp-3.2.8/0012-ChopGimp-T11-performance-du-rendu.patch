@@ -13,28 +13,35 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/core/chopgimp-fx-cache.c                  | 1661 +++++++++
  app/core/chopgimp-fx-cache.h                  |   29 +
  app/core/chopgimp-fx-render-version.h         |   60 +
+ app/core/chopgimp-memory.c                    |  532 +++
+ app/core/chopgimp-memory.h                    |   63 +
+ app/core/chopgimp-stack-cache.c               |  116 +
+ app/core/chopgimp-stack-cache.h               |   14 +
  app/core/gimpboundary.c                       |   87 +-
  app/core/gimpchannel.c                        |   13 +-
  app/core/gimpdrawable-filters.c               |  151 +-
- app/core/gimpdrawable-fused-styles.c          |  456 +++
- app/core/gimpdrawable-fused-styles.h          |   31 +
+ app/core/gimpdrawable-fused-styles.c          |  548 +++
+ app/core/gimpdrawable-fused-styles.h          |   34 +
  app/core/gimpdrawable-preview.c               |  556 ++-
  app/core/gimpdrawable-preview.h               |    5 +
  app/core/gimpdrawable-private.h               |    5 +
  app/core/gimpdrawable.c                       |  421 ++-
  app/core/gimpdrawable.h                       |   26 +
- app/core/gimpdrawablefilter.c                 |  427 ++-
+ app/core/gimpdrawablefilter.c                 |  469 ++-
  app/core/gimpdrawablefilter.h                 |    5 +
- app/core/gimpfilterstack.c                    |  353 +-
+ app/core/gimpfilterstack.c                    |  484 ++-
  app/core/gimpgrouplayer.c                     |   54 +-
- app/core/gimpprojection.c                     | 1816 +++++++++-
- app/core/gimpprojection.h                     |    9 +
- app/core/meson.build                          |   14 +
+ app/core/gimpprojection.c                     | 1837 +++++++++-
+ app/core/gimpprojection.h                     |   12 +
+ app/core/meson.build                          |   19 +
  app/display/gimpcanvasboundary.c              |   65 +-
+ app/display/gimpdisplayshell-grab.c           |    7 +
  app/display/gimpdisplayshell-selection.c      |  296 +-
  app/display/gimpdisplayshell.c                |   41 +
- app/gegl/gimp-gegl-graph-lock.c               |  781 +++++
+ app/gegl/gimp-gegl-graph-lock.c               |  828 +++++
  app/gegl/gimp-gegl-graph-lock.h               |   60 +
+ app/gegl/gimp-gegl.c                          |  177 +-
+ app/gegl/gimp-gegl.h                          |    2 +
  app/gegl/gimptilehandlervalidate.c            |   51 +
  app/gegl/gimptilehandlervalidate.h            |    6 +
  app/gegl/meson.build                          |    1 +
@@ -42,6 +49,11 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  .../gimpoperationbuffersourcevalidate.c       |    9 +-
  app/operations/gimpoperationlayerstylefused.c | 2985 +++++++++++++++++
  app/operations/gimpoperationlayerstylefused.h |  153 +
+ .../layer-modes/chopgimp-layermodes-avx2.c    |  267 ++
+ .../layer-modes/chopgimp-layermodes-avx2.h    |   53 +
+ .../layer-modes/gimpoperationlayermode.c      |    7 +
+ .../layer-modes/gimpoperationnormal.c         |    8 +
+ app/operations/layer-modes/meson.build        |    1 +
  app/propgui/gimppropgui-layer-style.c         | 1403 ++++++++
  app/propgui/gimppropgui-layer-style.h         |   70 +
  app/propgui/gimppropgui.c                     |   12 +
@@ -55,21 +67,27 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/tools/gimppainttool-paint.c               |  174 +-
  app/tools/gimppainttool-paint.h               |    3 +
  app/widgets/gimpdashboard.c                   |  179 +-
- app/widgets/gimpdrawabletreeview-filters.c    |  149 +-
+ app/widgets/gimpdrawabletreeview-filters.c    |   57 +-
  app/widgets/gimphistogrameditor.c             |  463 ++-
  app/widgets/gimphistogrameditor.h             |    6 +
  app/widgets/gimpitemtreeview.c                |  176 +-
  app/widgets/gimpitemtreeview.h                |    4 +
- app/widgets/gimpviewrenderer.c                |   89 +-
- app/xcf/xcf-load.c                            |   66 +
+ app/widgets/gimprowdrawablefilter.c           |  126 +
+ app/widgets/gimpviewrenderer.c                |  102 +-
+ app/xcf/xcf-load.c                            |   70 +
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
- 59 files changed, 15900 insertions(+), 283 deletions(-)
+ app/xcf/xcf.c                                 |  411 ++-
+ 73 files changed, 17947 insertions(+), 289 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
  create mode 100644 app/core/chopgimp-fx-cache.h
  create mode 100644 app/core/chopgimp-fx-render-version.h
+ create mode 100644 app/core/chopgimp-memory.c
+ create mode 100644 app/core/chopgimp-memory.h
+ create mode 100644 app/core/chopgimp-stack-cache.c
+ create mode 100644 app/core/chopgimp-stack-cache.h
  create mode 100644 app/core/gimpdrawable-fused-styles.c
  create mode 100644 app/core/gimpdrawable-fused-styles.h
  create mode 100644 app/gegl/gimp-gegl-graph-lock.c
@@ -77,6 +95,8 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  create mode 100644 app/operations/chopgimp-layer-styles.h
  create mode 100644 app/operations/gimpoperationlayerstylefused.c
  create mode 100644 app/operations/gimpoperationlayerstylefused.h
+ create mode 100644 app/operations/layer-modes/chopgimp-layermodes-avx2.c
+ create mode 100644 app/operations/layer-modes/chopgimp-layermodes-avx2.h
  create mode 100644 app/propgui/gimppropgui-layer-style.c
  create mode 100644 app/propgui/gimppropgui-layer-style.h
  create mode 100644 app/tools/gimpfiltertool-layerstyle.c
@@ -2805,6 +2825,755 @@ index 0000000..8552939
 +#define CHOPGIMP_FX_RENDER_VERSION "1"
 +
 +#endif /* __CHOPGIMP_FX_RENDER_VERSION_H__ */
+diff --git a/app/core/chopgimp-memory.c b/app/core/chopgimp-memory.c
+new file mode 100644
+index 0000000..825c2f5
+--- /dev/null
++++ b/app/core/chopgimp-memory.c
+@@ -0,0 +1,532 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-memory.c
++ * ChopGimp 4.6.0 (lot 12) : gestion de la mémoire
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*  The budget shared by the caches (12.6) is GEGL's tile cache: the
++ *  layers, the effect caches, the stack cache (11.3) and the projection
++ *  are GeglBuffers, evicted together (least recently used first) to the
++ *  compressed swap (12.1, 12.4).  The animation playback cache keeps
++ *  its own budget (CHOPGIMP_ANIM_CACHE_MB), registered here so that it
++ *  is shown and released with the rest.
++ *
++ *  Releasing never touches the image data: the playback frames are
++ *  dropped (rendered again on demand), the least recently used tiles go
++ *  to the swap, and the allocator gives back its free pages.
++ *
++ *  CHOPGIMP_NO_MEMORY_WATCH=1: no automatic release when the system
++ *  runs out of memory; CHOPGIMP_NO_DEFERRED_PREVIEWS=1: thumbnails
++ *  rendered during gestures, as before.
++ */
++
++#include "config.h"
++
++#include <math.h>
++#include <string.h>
++
++#ifdef __GLIBC__
++#include <malloc.h>
++#endif
++
++#ifdef G_OS_WIN32
++#include <windows.h>
++#include <psapi.h>
++#else
++#include <unistd.h>
++#endif
++
++#include <gdk-pixbuf/gdk-pixbuf.h>
++#include <gegl.h>
++
++#include "core-types.h"
++
++#include "gegl/gimp-babl.h"
++
++#include "gimp.h"
++#include "gimpdrawable.h"
++#include "gimpimage.h"
++#include "gimpimage-undo.h"
++#include "gimpitem.h"
++#include "gimplayer.h"
++#include "gimplayermask.h"
++#include "gimpundostack.h"
++
++#include "chopgimp-animation.h"
++#include "chopgimp-memory.h"
++
++
++#define WATCH_INTERVAL     5      /*  seconds  */
++#define WATCH_MIN_GAP      30     /*  seconds between two automatic releases  */
++#define GESTURE_STALE      (30 * G_USEC_PER_SEC)
++#define DEFER_MAX          (2 * G_USEC_PER_SEC)
++#define DEFER_PASS         (G_USEC_PER_SEC / 5)
++
++
++static ChopGimpMemoryBytesFunc   playback_bytes   = NULL;
++static ChopGimpMemoryReleaseFunc playback_release = NULL;
++
++static gint   gestures      = 0;
++static gint64 gesture_start = 0;
++
++
++/*  ─── the system  ─────────────────────────────────────────────────── */
++
++static guint64
++memory_process (void)
++{
++#if defined(G_OS_WIN32)
++  PROCESS_MEMORY_COUNTERS pmc;
++
++  memset (&pmc, 0, sizeof (pmc));
++  if (GetProcessMemoryInfo (GetCurrentProcess (), &pmc, sizeof (pmc)))
++    return pmc.WorkingSetSize;
++
++  return 0;
++#else
++  gchar   *text = NULL;
++  guint64  rss  = 0;
++
++  if (g_file_get_contents ("/proc/self/statm", &text, NULL, NULL))
++    {
++      gchar **v = g_strsplit (text, " ", 3);
++
++      if (v[0] && v[1])
++        rss = g_ascii_strtoull (v[1], NULL, 10) * (guint64) sysconf (_SC_PAGESIZE);
++
++      g_strfreev (v);
++      g_free (text);
++    }
++
++  return rss;
++#endif
++}
++
++static void
++memory_system (guint64 *total,
++               guint64 *avail)
++{
++#if defined(G_OS_WIN32)
++  MEMORYSTATUSEX ms;
++
++  ms.dwLength = sizeof (ms);
++  *total = *avail = 0;
++  if (GlobalMemoryStatusEx (&ms))
++    {
++      *total = ms.ullTotalPhys;
++      *avail = ms.ullAvailPhys;
++    }
++#else
++  gchar *text = NULL;
++
++  *total = *avail = 0;
++  if (g_file_get_contents ("/proc/meminfo", &text, NULL, NULL))
++    {
++      gchar **lines = g_strsplit (text, "\n", -1);
++      gint    i;
++
++      for (i = 0; lines[i]; i++)
++        {
++          if (g_str_has_prefix (lines[i], "MemTotal:"))
++            *total = g_ascii_strtoull (lines[i] + 9, NULL, 10) << 10;
++          else if (g_str_has_prefix (lines[i], "MemAvailable:"))
++            *avail = g_ascii_strtoull (lines[i] + 13, NULL, 10) << 10;
++        }
++
++      g_strfreev (lines);
++      g_free (text);
++    }
++#endif
++}
++
++
++/*  ─── public functions  ───────────────────────────────────────────── */
++
++void
++chopgimp_memory_get_stats (Gimp                *gimp,
++                           ChopGimpMemoryStats *stats)
++{
++  GList *list;
++
++  g_return_if_fail (GIMP_IS_GIMP (gimp));
++  g_return_if_fail (stats != NULL);
++
++  memset (stats, 0, sizeof (*stats));
++
++  stats->process = memory_process ();
++  memory_system (&stats->system_total, &stats->system_avail);
++
++  g_object_get (gegl_stats (),
++                "tile-cache-total", &stats->tile_cache,
++                "swap-total",       &stats->swap,
++                "swap-file-size",   &stats->swap_file,
++                NULL);
++  g_object_get (gegl_config (),
++                "tile-cache-size",  &stats->tile_cache_max,
++                NULL);
++
++  for (list = gimp_get_image_iter (gimp); list; list = g_list_next (list))
++    {
++      GimpImage *image = list->data;
++      gint64     gui   = 0;
++
++      stats->n_images++;
++      stats->images   += gimp_object_get_memsize (GIMP_OBJECT (image), &gui);
++      stats->previews += gui;
++      stats->undo     += gimp_object_get_memsize (GIMP_OBJECT (gimp_image_get_undo_stack (image)), NULL);
++      stats->undo     += gimp_object_get_memsize (GIMP_OBJECT (gimp_image_get_redo_stack (image)), NULL);
++    }
++
++  if (playback_bytes)
++    stats->playback = playback_bytes (gimp);
++}
++
++void
++chopgimp_memory_set_playback_hooks (ChopGimpMemoryBytesFunc   bytes,
++                                    ChopGimpMemoryReleaseFunc release)
++{
++  playback_bytes   = bytes;
++  playback_release = release;
++}
++
++/*  returns the resident memory given back (an estimate: 0 if unknown)  */
++guint64
++chopgimp_memory_release (Gimp *gimp)
++{
++  guint64 before;
++  guint64 after;
++  guint64 total = 0;
++  guint64 size  = 0;
++
++  g_return_val_if_fail (GIMP_IS_GIMP (gimp), 0);
++
++  before = memory_process ();
++
++  if (playback_release)
++    playback_release (gimp);
++
++  /*  the least recently used half of the tiles goes to the swap: a
++   *  smaller cache size trims it at once (gegl-tile-handler-cache.c),
++   *  then the user's size is restored
++   */
++  g_object_get (gegl_stats (),  "tile-cache-total", &total, NULL);
++  g_object_get (gegl_config (), "tile-cache-size",  &size,  NULL);
++  if (total > (64 << 20) && size > 0)
++    {
++      g_object_set (gegl_config (), "tile-cache-size", total / 2, NULL);
++      g_object_set (gegl_config (), "tile-cache-size", size,      NULL);
++    }
++
++#ifdef __GLIBC__
++  malloc_trim (0);
++#endif
++
++  after = memory_process ();
++
++  return before > after ? before - after : 0;
++}
++
++static gboolean
++memory_watch (gpointer data)
++{
++  static gint64  last = 0;
++  Gimp          *gimp = data;
++  guint64        total, avail;
++  gint64         now  = g_get_monotonic_time ();
++
++  memory_system (&total, &avail);
++
++  /*  less than 1/16 of the memory left: give some back  */
++  if (total && avail < total / 16 &&
++      now - last > WATCH_MIN_GAP * G_USEC_PER_SEC)
++    {
++      last = now;
++      chopgimp_memory_release (gimp);
++    }
++
++  return G_SOURCE_CONTINUE;
++}
++
++void
++chopgimp_memory_watch (Gimp *gimp)
++{
++  static gboolean started = FALSE;
++
++  g_return_if_fail (GIMP_IS_GIMP (gimp));
++
++  if (started || g_getenv ("CHOPGIMP_NO_MEMORY_WATCH"))
++    return;
++
++  started = TRUE;
++  g_timeout_add_seconds (WATCH_INTERVAL, memory_watch, gimp);
++}
++
++
++/*  ─── 12.7: deferred thumbnails  ──────────────────────────────────── */
++
++void
++chopgimp_memory_gesture_begin (void)
++{
++  if (gestures++ == 0)
++    gesture_start = g_get_monotonic_time ();
++}
++
++void
++chopgimp_memory_gesture_end (void)
++{
++  if (gestures > 0)
++    gestures--;
++}
++
++gboolean
++chopgimp_memory_gesture_active (void)
++{
++  return gestures > 0 && g_get_monotonic_time () - gesture_start < GESTURE_STALE;
++}
++
++/*  TRUE while a pointer button is held on a canvas or an animation
++ *  plays: the caller tries again later.  A gesture never blocks the
++ *  thumbnails for long (a lost button release, a long playback).
++ */
++gboolean
++chopgimp_memory_defer_previews (GimpViewable *viewable)
++{
++  static gint64  defer_start = 0;
++  static gint    enabled     = -1;
++  GimpImage     *image       = NULL;
++  gboolean       busy        = FALSE;
++  gint64         now;
++
++  if (enabled < 0)
++    enabled = g_getenv ("CHOPGIMP_NO_DEFERRED_PREVIEWS") == NULL;
++
++  if (! enabled || ! viewable)
++    return FALSE;
++
++  now = g_get_monotonic_time ();
++
++  if (gestures > 0 && now - gesture_start < GESTURE_STALE)
++    busy = TRUE;
++
++  if (! busy)
++    {
++      if (GIMP_IS_IMAGE (viewable))
++        image = GIMP_IMAGE (viewable);
++      else if (GIMP_IS_ITEM (viewable))
++        image = gimp_item_get_image (GIMP_ITEM (viewable));
++
++      busy = image && chopgimp_anim_is_playing (image);
++    }
++
++  if (! busy)
++    {
++      defer_start = 0;
++      return FALSE;
++    }
++
++  /*  at most DEFER_MAX in a row, then one round of thumbnails (every
++   *  waiting thumbnail asks within the next 150 ms)
++   */
++  if (! defer_start)
++    defer_start = now;
++
++  if (now - defer_start > DEFER_MAX)
++    {
++      if (now - defer_start > DEFER_MAX + DEFER_PASS)
++        defer_start = now;
++
++      return FALSE;
++    }
++
++  return TRUE;
++}
++
++
++/*  ─── 12.11: precision  ───────────────────────────────────────────── */
++
++/*  every pixel survives a round trip through the lower precision: the
++ *  difference, compared in float, stays below 1/64 of its quantization
++ *  step (babl's conversions are not always exact to the bit)
++ */
++static gboolean
++drawable_fits (GimpDrawable      *drawable,
++               GimpComponentType  component)
++{
++  GeglBuffer         *buffer = gimp_drawable_get_buffer (drawable);
++  const Babl         *format = gimp_drawable_get_format (drawable);
++  GimpImageBaseType   base   = gimp_babl_format_get_base_type (format);
++  GimpTRCType         trc    = gimp_babl_format_get_trc (format);
++  gboolean            alpha  = babl_format_has_alpha (format);
++  const Babl         *space  = babl_format_get_space (format);
++  const Babl         *low;
++  const Babl         *flt;
++  const Babl         *to_low, *to_flt, *low_to_flt;
++  GeglBufferIterator *iter;
++  gint                n_comp = babl_format_get_n_components (format);
++  gfloat             *a      = NULL;
++  gfloat             *b      = NULL;
++  guchar             *tmp    = NULL;
++  gint                alloc  = 0;
++  gfloat              tol;
++  gboolean            fits   = TRUE;
++
++  if (gimp_babl_format_get_component_type (format) == component)
++    return TRUE;
++
++  low = gimp_babl_format (base, gimp_babl_precision (component, trc),
++                          alpha, space);
++  flt = gimp_babl_format (base,
++                          gimp_babl_precision (GIMP_COMPONENT_TYPE_FLOAT, trc),
++                          alpha, space);
++
++  to_low     = babl_fish (format, low);
++  to_flt     = babl_fish (format, flt);
++  low_to_flt = babl_fish (low, flt);
++
++  tol = component == GIMP_COMPONENT_TYPE_U8 ? 1.0f / (255.0f * 64.0f) :
++                                              1.0f / (65535.0f * 64.0f);
++
++  iter = gegl_buffer_iterator_new (buffer, NULL, 0, format,
++                                   GEGL_ACCESS_READ, GEGL_ABYSS_NONE, 1);
++
++  while (gegl_buffer_iterator_next (iter))
++    {
++      gint n = iter->length;
++      gint i;
++
++      if (! fits)
++        continue;   /*  the iterator must run to its end  */
++
++      if (n > alloc)
++        {
++          alloc = n;
++          a     = g_renew (gfloat, a, (gsize) n * n_comp);
++          b     = g_renew (gfloat, b, (gsize) n * n_comp);
++          tmp   = g_realloc (tmp, (gsize) n * n_comp * 2);
++        }
++
++      babl_process (to_flt,     iter->items[0].data, a,   n);
++      babl_process (to_low,     iter->items[0].data, tmp, n);
++      babl_process (low_to_flt, tmp,                 b,   n);
++
++      for (i = 0; i < n * n_comp; i++)
++        if (! (fabsf (a[i] - b[i]) <= tol))   /*  NaN: doesn't fit  */
++          {
++            fits = FALSE;
++            break;
++          }
++    }
++
++  g_free (a);
++  g_free (b);
++  g_free (tmp);
++
++  return fits;
++}
++
++static GList *
++image_drawables (GimpImage *image)
++{
++  GList *drawables = NULL;
++  GList *list;
++  GList *iter;
++
++  list = gimp_image_get_layer_list (image);
++  for (iter = list; iter; iter = g_list_next (iter))
++    {
++      if (gimp_viewable_get_children (GIMP_VIEWABLE (iter->data)))
++        continue;
++
++      drawables = g_list_prepend (drawables, iter->data);
++
++      if (gimp_layer_get_mask (iter->data))
++        drawables = g_list_prepend (drawables, gimp_layer_get_mask (iter->data));
++    }
++  g_list_free (list);
++
++  list = gimp_image_get_channel_list (image);
++  drawables = g_list_concat (drawables, list);
++
++  return drawables;
++}
++
++gint
++chopgimp_memory_precision_lossless (GimpImage *image,
++                                    guint64   *saved)
++{
++  static const struct { GimpComponentType type; gint bits; gint bytes; } targets[] =
++  {
++    { GIMP_COMPONENT_TYPE_U8,  8,  1 },
++    { GIMP_COMPONENT_TYPE_U16, 16, 2 }
++  };
++  GimpComponentType  current;
++  GList             *drawables;
++  GList             *iter;
++  gint               bytes;
++  gint               i;
++  gint               result = 0;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), 0);
++
++  if (saved)
++    *saved = 0;
++
++  current = gimp_image_get_component_type (image);
++
++  switch (current)
++    {
++    case GIMP_COMPONENT_TYPE_U8:     return 0;
++    case GIMP_COMPONENT_TYPE_U16:
++    case GIMP_COMPONENT_TYPE_HALF:   bytes = 2; break;
++    case GIMP_COMPONENT_TYPE_U32:
++    case GIMP_COMPONENT_TYPE_FLOAT:  bytes = 4; break;
++    case GIMP_COMPONENT_TYPE_DOUBLE: bytes = 8; break;
++    default:                         return 0;
++    }
++
++  drawables = image_drawables (image);
++
++  for (i = 0; i < G_N_ELEMENTS (targets) && ! result; i++)
++    {
++      gboolean fits = TRUE;
++
++      if (targets[i].bytes >= bytes)
++        break;
++
++      for (iter = drawables; iter && fits; iter = g_list_next (iter))
++        fits = drawable_fits (iter->data, targets[i].type);
++
++      if (fits)
++        result = targets[i].bits;
++
++      if (fits && saved)
++        for (iter = drawables; iter; iter = g_list_next (iter))
++          {
++            const Babl *format = gimp_drawable_get_format (iter->data);
++            guint64     pixels =
++              (guint64) gimp_item_get_width  (GIMP_ITEM (iter->data)) *
++              (guint64) gimp_item_get_height (GIMP_ITEM (iter->data));
++
++            *saved += pixels * babl_format_get_n_components (format) *
++                      (bytes - targets[i].bytes);
++          }
++    }
++
++  g_list_free (drawables);
++
++  return result;
++}
+diff --git a/app/core/chopgimp-memory.h b/app/core/chopgimp-memory.h
+new file mode 100644
+index 0000000..092d83f
+--- /dev/null
++++ b/app/core/chopgimp-memory.h
+@@ -0,0 +1,63 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-memory.h
++ * ChopGimp 4.6.0 (lot 12) : gestion de la mémoire
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++
++typedef struct
++{
++  guint64 process;         /*  resident memory of ChopGimp, 0: unknown  */
++  guint64 system_total;    /*  0: unknown  */
++  guint64 system_avail;
++  guint64 tile_cache;      /*  GEGL tiles in memory (layers, effects,
++                            *  stack cache, projection...)  */
++  guint64 tile_cache_max;  /*  the shared budget (Preferences)  */
++  guint64 swap;            /*  tiles in the swap file (compressed)  */
++  guint64 swap_file;
++  guint64 images;          /*  layers, masks, channels (estimate)  */
++  guint64 undo;            /*  undo and redo history  */
++  guint64 previews;        /*  thumbnails  */
++  guint64 playback;        /*  cached animation frames  */
++  gint    n_images;
++} ChopGimpMemoryStats;
++
++typedef guint64 (* ChopGimpMemoryBytesFunc)   (Gimp *gimp);
++typedef void    (* ChopGimpMemoryReleaseFunc) (Gimp *gimp);
++
++
++/*  12.6 / 12.8  */
++void      chopgimp_memory_get_stats           (Gimp                      *gimp,
++                                               ChopGimpMemoryStats       *stats);
++void      chopgimp_memory_set_playback_hooks  (ChopGimpMemoryBytesFunc    bytes,
++                                               ChopGimpMemoryReleaseFunc  release);
++guint64   chopgimp_memory_release             (Gimp                      *gimp);
++void      chopgimp_memory_watch               (Gimp                      *gimp);
++
++/*  12.7: thumbnails wait for the end of a gesture or of the playback  */
++void      chopgimp_memory_gesture_begin       (void);
++void      chopgimp_memory_gesture_end         (void);
++gboolean  chopgimp_memory_gesture_active      (void);
++gboolean  chopgimp_memory_defer_previews      (GimpViewable              *viewable);
++
++/*  12.11: the lowest integer precision (8 or 16) holding every pixel of
++ *  the image exactly, 0 if none; *saved: the memory it would save
++ */
++gint      chopgimp_memory_precision_lossless  (GimpImage                 *image,
++                                               guint64                   *saved);
+diff --git a/app/core/chopgimp-stack-cache.c b/app/core/chopgimp-stack-cache.c
+new file mode 100644
+index 0000000..d58c9d4
+--- /dev/null
++++ b/app/core/chopgimp-stack-cache.c
+@@ -0,0 +1,116 @@
++/* GIMP - The GNU Image Manipulation Program
++ * chopgimp-stack-cache.c — ChopGimp: cache of the layers below the
++ * selected layer
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++/*  ChopGimp 4.6.0 (plan 11.3): while a layer is selected, the composite
++ *  of the layers below it is kept in a gegl:cache (see
++ *  gimp_filter_stack_set_cached_below()), in its own layer stack and, for
++ *  a layer inside groups, below each of its groups too.  Painting,
++ *  moving or changing the effects of the selected layer then recomputes
++ *  only that layer, its effects and the layers above it.
++ *
++ *  Exact by construction (GEGL invalidates the cache when anything below
++ *  changes); one selected layer only (the cache holds a full-size float
++ *  copy of what was rendered below it).  CHOPGIMP_NO_STACK_CACHE=1 turns
++ *  it off.
++ */
++
++#include "config.h"
++
++#include <gdk-pixbuf/gdk-pixbuf.h>
++#include <gegl.h>
++
++#include "core-types.h"
++
++#include "gimpfilterstack.h"
++#include "gimpimage.h"
++#include "gimpitem.h"
++#include "gimplayer.h"
++#include "chopgimp-stack-cache.h"
++
++
++#define STACKS_KEY "chopgimp-stack-cache-stacks"
++
++
++static gboolean
++chopgimp_stack_cache_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = (g_getenv ("CHOPGIMP_NO_STACK_CACHE") == NULL);
++
++  return enabled;
++}
++
++static void
++chopgimp_stack_cache_free_stacks (GList *stacks)
++{
++  GList *list;
++
++  for (list = stacks; list; list = g_list_next (list))
++    gimp_filter_stack_set_cached_below (list->data, NULL);
++
++  g_list_free_full (stacks, g_object_unref);
++}
++
++static void
++chopgimp_stack_cache_selection_changed (GimpImage *image)
++{
++  GList *layers = gimp_image_get_selected_layers (image);
++  GList *stacks = NULL;
++
++  /*  the caches of the previous selection: freed  */
++  g_object_set_data (G_OBJECT (image), STACKS_KEY, NULL);
++
++  if (g_list_length (layers) == 1)
++    {
++      GimpItem *item = layers->data;
++
++      /*  the layer in its stack, then each of its groups in theirs  */
++      while (item)
++        {
++          GimpContainer *container = gimp_item_get_container (item);
++
++          if (GIMP_IS_FILTER_STACK (container))
++            {
++              gimp_filter_stack_set_cached_below (GIMP_FILTER_STACK (container),
++                                                  GIMP_FILTER (item));
++
++              stacks = g_list_prepend (stacks, g_object_ref (container));
++            }
++
++          item = gimp_item_get_parent (item);
++        }
++    }
++
++  if (stacks)
++    g_object_set_data_full (G_OBJECT (image), STACKS_KEY, stacks,
++                            (GDestroyNotify) chopgimp_stack_cache_free_stacks);
++}
++
++/**
++ * chopgimp_stack_cache_attach:
++ * @image: a new #GimpImage
++ *
++ * Follows the layer selection of @image to cache the layers below the
++ * selected layer.
++ */
++void
++chopgimp_stack_cache_attach (GimpImage *image)
++{
++  g_return_if_fail (GIMP_IS_IMAGE (image));
++
++  if (! chopgimp_stack_cache_enabled ())
++    return;
++
++  g_signal_connect (image, "selected-layers-changed",
++                    G_CALLBACK (chopgimp_stack_cache_selection_changed),
++                    NULL);
++}
+diff --git a/app/core/chopgimp-stack-cache.h b/app/core/chopgimp-stack-cache.h
+new file mode 100644
+index 0000000..5e22308
+--- /dev/null
++++ b/app/core/chopgimp-stack-cache.h
+@@ -0,0 +1,14 @@
++/* GIMP - The GNU Image Manipulation Program
++ * chopgimp-stack-cache.h — ChopGimp: cache of the layers below the
++ * selected layer
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++#pragma once
++
++
++void   chopgimp_stack_cache_attach (GimpImage *image);
 diff --git a/app/core/gimpboundary.c b/app/core/gimpboundary.c
 index 6b7ecfd..959de58 100644
 --- a/app/core/gimpboundary.c
@@ -3208,10 +3977,10 @@ index 41fd9f4..8fd12ad 100644
    GimpApplicator *applicator;
 diff --git a/app/core/gimpdrawable-fused-styles.c b/app/core/gimpdrawable-fused-styles.c
 new file mode 100644
-index 0000000..8968e28
+index 0000000..d85e884
 --- /dev/null
 +++ b/app/core/gimpdrawable-fused-styles.c
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,548 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -3249,6 +4018,14 @@ index 0000000..8968e28
 + *  a filter tool, or to be merged).
 + *
 + *  CHOPGIMP_FUSED_STYLES_DEBUG=1 prints the runs of fused filters.
++ *  CHOPGIMP_NO_FX_FUSION=1 (4.6.0, plan 13.1; or CHOPGIMP_NO_FUSED_STYLES=1,
++ *  the name given in 3.25.1) renders each filter by its own graph.
++ *
++ *  4.6.0 (plan 13.1): an effect's snapshot is taken again when its own
++ *  filter changes, not when any filter of the drawable does: editing
++ *  another filter (a blur dragged in its dialog) kept recomputing the
++ *  shadow planes of the run below it.  CHOPGIMP_NO_FX_KEEP_PLANES=1
++ *  restores the drawable-wide serial.
 + */
 +
 +#include "config.h"
@@ -3271,7 +4048,8 @@ index 0000000..8968e28
 +#include "gimpfilterstack.h"
 +
 +
-+#define STATE_KEY "chopgimp-fused-styles"
++#define STATE_KEY  "chopgimp-fused-styles"
++#define SERIAL_KEY "chopgimp-fused-styles-serial"
 +
 +
 +typedef struct
@@ -3305,6 +4083,56 @@ index 0000000..8968e28
 +{
 +  g_list_free_full (state->runs, (GDestroyNotify) run_free);
 +  g_slice_free (State, state);
++}
++
++static gboolean
++gimp_drawable_fused_styles_keep_planes (void)
++{
++  static gint keep = -1;
++
++  if (keep < 0)
++    keep = (g_getenv ("CHOPGIMP_NO_FX_KEEP_PLANES") == NULL);
++
++  return keep;
++}
++
++/*  the filter's operation changed: its effect's snapshot is taken again
++ *  (the drawable's "filters-changed" handler may have run first)
++ */
++static void
++gimp_drawable_fused_styles_operation_changed (GimpFilter *filter)
++{
++  GimpDrawable *drawable;
++
++  gimp_drawable_fused_styles_filter_changed (filter);
++
++  drawable = gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (filter));
++
++  if (drawable)
++    gimp_drawable_fused_styles_update (drawable);
++}
++
++/*  the serial of the filter's own changes, its operation watched  */
++static guint
++gimp_drawable_fused_styles_filter_serial (GimpFilter *filter)
++{
++  gpointer data = g_object_get_data (G_OBJECT (filter), SERIAL_KEY);
++
++  if (! data)
++    {
++      GeglNode *operation =
++        gimp_drawable_filter_get_operation (GIMP_DRAWABLE_FILTER (filter));
++
++      data = GUINT_TO_POINTER (1);
++      g_object_set_data (G_OBJECT (filter), SERIAL_KEY, data);
++
++      if (operation)
++        g_signal_connect_object (operation, "notify",
++                                 G_CALLBACK (gimp_drawable_fused_styles_operation_changed),
++                                 filter, G_CONNECT_SWAPPED);
++    }
++
++  return GPOINTER_TO_UINT (data);
 +}
 +
 +static gboolean
@@ -3447,6 +4275,18 @@ index 0000000..8968e28
 +  return run;
 +}
 +
++static gboolean
++gimp_drawable_fused_styles_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = (g_getenv ("CHOPGIMP_NO_FX_FUSION")     == NULL &&
++               g_getenv ("CHOPGIMP_NO_FUSED_STYLES") == NULL);
++
++  return enabled;
++}
++
 +static GList *
 +gimp_drawable_fused_styles_fuse (GimpFilterStack *stack,
 +                                 GList           *filters,
@@ -3459,8 +4299,8 @@ index 0000000..8968e28
 +  GList       *new_runs = NULL;
 +  GList       *list;
 +
-+  /*  suspended: each filter renders itself  */
-+  if (state->suspended)
++  /*  suspended or turned off: each filter renders itself  */
++  if (state->suspended || ! gimp_drawable_fused_styles_enabled ())
 +    {
 +      for (list = filters; list; list = g_list_next (list))
 +        nodes = g_list_append (nodes,
@@ -3491,7 +4331,10 @@ index 0000000..8968e28
 +                                                  list->data)  &&
 +             gimp_drawable_fused_styles_effect (list->data, &effect))
 +        {
-+          effect.serial = state->serial;
++          if (gimp_drawable_fused_styles_keep_planes ())
++            effect.serial = gimp_drawable_fused_styles_filter_serial (list->data);
++          else
++            effect.serial = state->serial;
 +
 +          g_array_append_val (effects, effect);
 +          run_filters = g_list_append (run_filters, list->data);
@@ -3634,6 +4477,24 @@ index 0000000..8968e28
 +  return FALSE;
 +}
 +
++/*  4.6.0: @filter changed in a way its effect's snapshot doesn't show (a
++ *  stroke's canvas): the snapshot is taken again at the next relink
++ */
++void
++gimp_drawable_fused_styles_filter_changed (GimpFilter *filter)
++{
++  guint serial;
++
++  g_return_if_fail (GIMP_IS_FILTER (filter));
++
++  serial = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (filter), SERIAL_KEY));
++
++  /*  0 = not watched yet: the first snapshot will connect it  */
++  if (serial)
++    g_object_set_data (G_OBJECT (filter), SERIAL_KEY,
++                       GUINT_TO_POINTER (serial + 1));
++}
++
 +/*  while a filter's own graph renders it (merging a filter or all of
 + *  them uses the filter's applicator), nothing is fused
 + */
@@ -3670,10 +4531,10 @@ index 0000000..8968e28
 +}
 diff --git a/app/core/gimpdrawable-fused-styles.h b/app/core/gimpdrawable-fused-styles.h
 new file mode 100644
-index 0000000..078441a
+index 0000000..e630851
 --- /dev/null
 +++ b/app/core/gimpdrawable-fused-styles.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,34 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -3702,6 +4563,9 @@ index 0000000..078441a
 +
 +gboolean   gimp_drawable_fused_styles_is_fused  (GimpDrawable *drawable,
 +                                                 GimpFilter   *filter);
++
++void       gimp_drawable_fused_styles_filter_changed
++                                                (GimpFilter   *filter);
 +
 +void       gimp_drawable_fused_styles_suspend   (GimpDrawable *drawable);
 +void       gimp_drawable_fused_styles_resume    (GimpDrawable *drawable);
@@ -4966,7 +5830,7 @@ index 7a7583f..163f8aa 100644
  gboolean        gimp_drawable_update_bounding_box
                                                        (GimpDrawable       *drawable);
 diff --git a/app/core/gimpdrawablefilter.c b/app/core/gimpdrawablefilter.c
-index 238bf15..dc28e0b 100644
+index 238bf15..c699d13 100644
 --- a/app/core/gimpdrawablefilter.c
 +++ b/app/core/gimpdrawablefilter.c
 @@ -39,6 +39,7 @@
@@ -4977,7 +5841,7 @@ index 238bf15..dc28e0b 100644
  
  #include "gegl/gimp-babl.h"
  #include "gegl/gimpapplicator.h"
-@@ -48,6 +49,8 @@
+@@ -48,10 +49,13 @@
  #include "gimpchannel.h"
  #include "gimpdrawable-filters.h"
  #include "gimpdrawablefilter.h"
@@ -4986,7 +5850,12 @@ index 238bf15..dc28e0b 100644
  #include "gimpdrawablefiltermask.h"
  #include "gimperror.h"
  #include "gimpidtable.h"
-@@ -120,6 +123,10 @@ struct _GimpDrawableFilter
+ #include "gimpimage.h"
++#include "gimpprojection.h"
+ #include "gimplayer.h"
+ #include "gimplist.h"
+ #include "gimpprogress.h"
+@@ -120,6 +124,10 @@ struct _GimpDrawableFilter
    gboolean                temporary;
    /* This is mirroring merge_filter option of GimpFilterOptions. */
    gboolean                to_be_merged;
@@ -4997,7 +5866,7 @@ index 238bf15..dc28e0b 100644
  };
  
  static void       gimp_drawable_filter_set_property          (GObject             *object,
-@@ -152,6 +159,8 @@ static void       gimp_drawable_filter_sync_format           (GimpDrawableFilter
+@@ -152,6 +160,8 @@ static void       gimp_drawable_filter_sync_format           (GimpDrawableFilter
  static void       gimp_drawable_filter_sync_mask             (GimpDrawableFilter  *filter);
  
  static gboolean   gimp_drawable_filter_is_added              (GimpDrawableFilter  *filter);
@@ -5006,7 +5875,7 @@ index 238bf15..dc28e0b 100644
  static gboolean   gimp_drawable_filter_is_active             (GimpDrawableFilter  *filter);
  static gboolean   gimp_drawable_filter_add_filter            (GimpDrawableFilter  *filter);
  static gboolean   gimp_drawable_filter_remove_filter         (GimpDrawableFilter  *filter);
-@@ -295,11 +304,19 @@ gimp_drawable_filter_set_property (GObject      *object,
+@@ -295,11 +305,19 @@ gimp_drawable_filter_set_property (GObject      *object,
  
      case PROP_TEMPORARY:
        filter->temporary = g_value_get_boolean (value);
@@ -5026,7 +5895,7 @@ index 238bf15..dc28e0b 100644
        break;
  
      default:
-@@ -463,6 +480,25 @@ gimp_drawable_filter_new (GimpDrawable *drawable,
+@@ -463,6 +481,25 @@ gimp_drawable_filter_new (GimpDrawable *drawable,
  
    gegl_node_connect (filter->crop_after, "output", node, "aux");
  
@@ -5052,7 +5921,7 @@ index 238bf15..dc28e0b 100644
    return filter;
  }
  
-@@ -611,6 +647,14 @@ gimp_drawable_filter_set_temporary (GimpDrawableFilter *filter,
+@@ -611,6 +648,14 @@ gimp_drawable_filter_set_temporary (GimpDrawableFilter *filter,
      }
  }
  
@@ -5067,7 +5936,54 @@ index 238bf15..dc28e0b 100644
  gboolean
  gimp_drawable_filter_get_temporary (GimpDrawableFilter *filter)
  {
-@@ -1382,12 +1426,146 @@ gimp_drawable_filter_refresh_crop (GimpDrawableFilter *filter,
+@@ -1196,6 +1241,46 @@ gimp_drawable_filter_apply (GimpDrawableFilter  *filter,
+ 
+   if (gimp_drawable_filter_is_active (filter))
+     {
++      static gint64 hold = -1;
++
++      /*  ChopGimp 4.6.0 (plans 11.1, 13.1): a filter being edited by a
++       *  filter tool (gimpfiltertool.c: a slider dragged in its dialog) counts
++       *  as acting on the image for a while, so that the projection
++       *  drafts the changed areas at the displayed level, and renders
++       *  them at full resolution once the slider rests.  11.1 noted the
++       *  activity for a moment only (and for every filter, those of a
++       *  file being opened included): a large blur (IIR, rendered whole
++       *  by the first full-resolution chunk) was then rendered at full
++       *  resolution between two slider steps, blocking the next one.
++       *  CHOPGIMP_DRAFT_FILTER_EDIT_MS sets the rest (default 1000),
++       *  CHOPGIMP_NO_DRAFT_FILTER_EDIT=1 turns it off.
++       */
++      if (hold < 0)
++        {
++          const gchar *env = g_getenv ("CHOPGIMP_DRAFT_FILTER_EDIT_MS");
++
++          hold = 1000;
++
++          if (env && *env)
++            hold = CLAMP (g_ascii_strtoll (env, NULL, 10), 0, 10000);
++
++          if (g_getenv ("CHOPGIMP_NO_DRAFT_FILTER_EDIT"))
++            hold = 0;
++
++          hold *= G_TIME_SPAN_MILLISECOND;
++        }
++
++      if (hold > 0 &&
++          (filter->temporary ||
++           g_object_get_data (G_OBJECT (filter), "chopgimp-edited")) &&
++          gimp_item_is_attached (GIMP_ITEM (filter->drawable)))
++        {
++          GimpImage *image = gimp_item_get_image (GIMP_ITEM (filter->drawable));
++
++          gimp_projection_note_activity_hold (gimp_image_get_projection (image),
++                                              hold);
++        }
++
+       gimp_drawable_update_bounding_box (filter->drawable);
+ 
+       gimp_drawable_filter_update_drawable (filter, area);
+@@ -1382,12 +1467,147 @@ gimp_drawable_filter_refresh_crop (GimpDrawableFilter *filter,
      }
  }
  
@@ -5194,6 +6110,7 @@ index 238bf15..dc28e0b 100644
 +          /*  a fused style (gimpdrawable-fused-styles.c) takes the
 +           *  stroke's snapshot again
 +           */
++          gimp_drawable_fused_styles_filter_changed (GIMP_FILTER (filter));
 +          gimp_drawable_filters_changed (filter->drawable);
 +
 +          if (gimp_drawable_filter_is_active (filter))
@@ -5214,7 +6131,7 @@ index 238bf15..dc28e0b 100644
  }
  
  static void
-@@ -1420,6 +1598,84 @@ gimp_drawable_filter_sync_clip (GimpDrawableFilter *filter,
+@@ -1420,6 +1640,84 @@ gimp_drawable_filter_sync_clip (GimpDrawableFilter *filter,
      }
  }
  
@@ -5299,7 +6216,7 @@ index 238bf15..dc28e0b 100644
  static void
  gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
  {
-@@ -1451,39 +1707,25 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
+@@ -1451,39 +1749,25 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
      {
        if (filter->has_input)
          {
@@ -5353,7 +6270,7 @@ index 238bf15..dc28e0b 100644
  
        gimp_applicator_set_apply_offset (filter->applicator,
                                          filter->filter_area.x,
-@@ -1497,39 +1739,23 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
+@@ -1497,39 +1781,23 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
  
        if (filter->has_input)
          {
@@ -5405,7 +6322,7 @@ index 238bf15..dc28e0b 100644
  
        gimp_applicator_set_apply_offset (filter->applicator, 0, 0);
      }
-@@ -1539,6 +1765,8 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
+@@ -1539,6 +1807,8 @@ gimp_drawable_filter_sync_region (GimpDrawableFilter *filter)
        if (gimp_drawable_update_bounding_box (filter->drawable))
          g_signal_emit (filter, drawable_filter_signals[FLUSH], 0);
      }
@@ -5414,7 +6331,7 @@ index 238bf15..dc28e0b 100644
  }
  
  static gboolean
-@@ -1626,6 +1854,8 @@ gimp_drawable_filter_sync_crop (GimpDrawableFilter  *filter,
+@@ -1626,6 +1896,8 @@ gimp_drawable_filter_sync_crop (GimpDrawableFilter  *filter,
  
    gimp_applicator_set_crop (filter->applicator, enabled ? &new_rect : NULL);
  
@@ -5423,7 +6340,7 @@ index 238bf15..dc28e0b 100644
    if (update                                  &&
        gimp_drawable_filter_is_active (filter) &&
        ! gegl_rectangle_equal (&old_rect, &new_rect))
-@@ -1648,6 +1878,8 @@ gimp_drawable_filter_sync_opacity (GimpDrawableFilter *filter)
+@@ -1648,6 +1920,8 @@ gimp_drawable_filter_sync_opacity (GimpDrawableFilter *filter)
  {
    gimp_applicator_set_opacity (filter->applicator,
                                 filter->opacity);
@@ -5432,7 +6349,7 @@ index 238bf15..dc28e0b 100644
  }
  
  static void
-@@ -1669,21 +1901,27 @@ gimp_drawable_filter_sync_mode (GimpDrawableFilter *filter)
+@@ -1669,21 +1943,27 @@ gimp_drawable_filter_sync_mode (GimpDrawableFilter *filter)
                              filter->blend_space,
                              filter->composite_space,
                              filter->composite_mode);
@@ -5468,7 +6385,7 @@ index 238bf15..dc28e0b 100644
  }
  
  static void
-@@ -1735,6 +1973,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
+@@ -1735,6 +2015,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
      {
        gimp_applicator_set_mask_buffer (filter->applicator, NULL);
  
@@ -5477,7 +6394,7 @@ index 238bf15..dc28e0b 100644
        gimp_item_mask_intersect (GIMP_ITEM (filter->drawable),
                                  &filter->filter_area.x,
                                  &filter->filter_area.y,
-@@ -1754,6 +1994,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
+@@ -1754,6 +2036,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
        gimp_applicator_set_mask_offset (filter->applicator,
                                         -offset_x, -offset_y);
  
@@ -5486,7 +6403,7 @@ index 238bf15..dc28e0b 100644
        /* Update filter crop */
        filter->filter_area.x      = mask->x1;
        filter->filter_area.y      = mask->y1;
-@@ -1768,6 +2010,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
+@@ -1768,6 +2052,8 @@ gimp_drawable_filter_sync_mask (GimpDrawableFilter *filter)
  
        gimp_drawable_filter_sync_region (filter);
      }
@@ -5495,7 +6412,7 @@ index 238bf15..dc28e0b 100644
  }
  
  static gboolean
-@@ -1784,6 +2028,60 @@ gimp_drawable_filter_is_active (GimpDrawableFilter *filter)
+@@ -1784,6 +2070,60 @@ gimp_drawable_filter_is_active (GimpDrawableFilter *filter)
           filter->preview_enabled;
  }
  
@@ -5556,7 +6473,7 @@ index 238bf15..dc28e0b 100644
  static gboolean
  gimp_drawable_filter_add_filter (GimpDrawableFilter *filter)
  {
-@@ -1811,6 +2109,7 @@ gimp_drawable_filter_add_filter (GimpDrawableFilter *filter)
+@@ -1811,6 +2151,7 @@ gimp_drawable_filter_add_filter (GimpDrawableFilter *filter)
  
        gimp_drawable_add_filter (filter->drawable,
                                  GIMP_FILTER (filter));
@@ -5581,10 +6498,10 @@ index 6b8d53d..9190057 100644
  void       gimp_drawable_filter_set_opacity    (GimpDrawableFilter      *filter,
                                                  gdouble                  opacity);
 diff --git a/app/core/gimpfilterstack.c b/app/core/gimpfilterstack.c
-index dfbb223..921a49b 100644
+index dfbb223..b2e1de6 100644
 --- a/app/core/gimpfilterstack.c
 +++ b/app/core/gimpfilterstack.c
-@@ -52,9 +52,20 @@ static void   gimp_filter_stack_update_last_node (GimpFilterStack *stack);
+@@ -52,9 +52,21 @@ static void   gimp_filter_stack_update_last_node (GimpFilterStack *stack);
  static void   gimp_filter_stack_filter_active    (GimpFilter      *filter,
                                                    GimpFilterStack *stack);
  
@@ -5592,6 +6509,7 @@ index dfbb223..921a49b 100644
 +                                                  GimpFilter      *exclude);
 +
 +static void   gimp_filter_stack_behind_free      (GimpFilterStackBehind *behind);
++static void   gimp_filter_stack_below_cache_sync (GimpFilterStack *stack);
 +
  
  G_DEFINE_TYPE (GimpFilterStack, gimp_filter_stack, GIMP_TYPE_LIST);
@@ -5605,9 +6523,11 @@ index dfbb223..921a49b 100644
  #define parent_class gimp_filter_stack_parent_class
  
  
-@@ -98,6 +109,16 @@ gimp_filter_stack_finalize (GObject *object)
+@@ -97,7 +109,18 @@ gimp_filter_stack_finalize (GObject *object)
+ {
    GimpFilterStack *stack = GIMP_FILTER_STACK (object);
  
++  g_clear_object (&stack->below_cache);
    g_clear_object (&stack->graph);
 +  g_list_free_full (stack->fused_nodes, g_object_unref);
 +  stack->fused_nodes = NULL;
@@ -5622,7 +6542,7 @@ index dfbb223..921a49b 100644
  
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
-@@ -116,7 +137,11 @@ gimp_filter_stack_add (GimpContainer *container,
+@@ -116,7 +139,13 @@ gimp_filter_stack_add (GimpContainer *container,
        if (stack->graph)
          {
            gegl_node_add_child (stack->graph, gimp_filter_get_node (filter));
@@ -5632,11 +6552,18 @@ index dfbb223..921a49b 100644
 +            gimp_filter_stack_relink (stack);
 +          else
 +            gimp_filter_stack_add_node (stack, filter);
++
++          gimp_filter_stack_below_cache_sync (stack);
          }
  
        gimp_filter_stack_update_last_node (stack);
-@@ -132,7 +157,16 @@ gimp_filter_stack_remove (GimpContainer *container,
+@@ -130,9 +159,22 @@ gimp_filter_stack_remove (GimpContainer *container,
+   GimpFilterStack *stack  = GIMP_FILTER_STACK (container);
+   GimpFilter      *filter = GIMP_FILTER (object);
  
++  if (filter == stack->below_filter)
++    stack->below_filter = NULL;
++
    if (stack->graph && gimp_filter_get_active (filter))
      {
 -      gimp_filter_stack_remove_node (stack, filter);
@@ -5648,12 +6575,13 @@ index dfbb223..921a49b 100644
 +      else
 +        {
 +          gimp_filter_stack_remove_node (stack, filter);
++          gimp_filter_stack_below_cache_sync (stack);
 +        }
 +
        gegl_node_remove_child (stack->graph, gimp_filter_get_node (filter));
      }
  
-@@ -154,7 +188,7 @@ gimp_filter_stack_reorder (GimpContainer *container,
+@@ -154,7 +196,7 @@ gimp_filter_stack_reorder (GimpContainer *container,
    GimpFilterStack *stack  = GIMP_FILTER_STACK (container);
    GimpFilter      *filter = GIMP_FILTER (object);
  
@@ -5662,7 +6590,7 @@ index dfbb223..921a49b 100644
      gimp_filter_stack_remove_node (stack, filter);
  
    GIMP_CONTAINER_CLASS (parent_class)->reorder (container, object,
-@@ -165,7 +199,12 @@ gimp_filter_stack_reorder (GimpContainer *container,
+@@ -165,7 +207,14 @@ gimp_filter_stack_reorder (GimpContainer *container,
        gimp_filter_stack_update_last_node (stack);
  
        if (stack->graph)
@@ -5672,11 +6600,13 @@ index dfbb223..921a49b 100644
 +            gimp_filter_stack_relink (stack);
 +          else
 +            gimp_filter_stack_add_node (stack, filter);
++
++          gimp_filter_stack_below_cache_sync (stack);
 +        }
      }
  }
  
-@@ -198,6 +237,26 @@ gimp_filter_stack_get_graph (GimpFilterStack *stack)
+@@ -198,6 +247,26 @@ gimp_filter_stack_get_graph (GimpFilterStack *stack)
  
    stack->graph = gegl_node_new ();
  
@@ -5703,7 +6633,12 @@ index dfbb223..921a49b 100644
    previous = gegl_node_get_input_proxy (stack->graph, "input");
  
    for (list = GIMP_LIST (stack)->queue->tail;
-@@ -226,6 +285,275 @@ gimp_filter_stack_get_graph (GimpFilterStack *stack)
+@@ -223,12 +292,396 @@ gimp_filter_stack_get_graph (GimpFilterStack *stack)
+ 
+   gegl_node_link (previous, output);
+ 
++  gimp_filter_stack_below_cache_sync (stack);
++
    return stack->graph;
  }
  
@@ -5976,19 +6911,140 @@ index dfbb223..921a49b 100644
 +  g_list_free (filters);
 +}
 +
++/**
++ * gimp_filter_stack_set_cached_below:
++ * @stack:  a #GimpFilterStack (a layer stack: not one using relinks)
++ * @filter: (nullable): a filter of @stack, or %NULL
++ *
++ * ChopGimp 4.6.0 (plan 11.3): keeps the output of the active filters
++ * below @filter (the composite of the layers under the layer being
++ * edited) in a gegl:cache, linked right before @filter's node.  Changing
++ * @filter then recomputes only it and the filters above it.
++ *
++ * The cache is exact: GEGL invalidates it whenever anything below it
++ * changes (pixels, properties, links), it only spares recomputing what
++ * did not change.  The filters above are not cached: a stack of layer
++ * modes is not associative in general.
++ */
++void
++gimp_filter_stack_set_cached_below (GimpFilterStack *stack,
++                                    GimpFilter      *filter)
++{
++  g_return_if_fail (GIMP_IS_FILTER_STACK (stack));
++  g_return_if_fail (filter == NULL || GIMP_IS_FILTER (filter));
++
++  if (USES_RELINK (stack))
++    filter = NULL;
++
++  if (filter &&
++      ! gimp_container_have (GIMP_CONTAINER (stack), GIMP_OBJECT (filter)))
++    filter = NULL;
++
++  if (filter == stack->below_filter)
++    return;
++
++  stack->below_filter = filter;
++
++  gimp_filter_stack_below_cache_sync (stack);
++}
++
  
  /*  private functions  */
  
-@@ -332,11 +660,24 @@ gimp_filter_stack_filter_active (GimpFilter      *filter,
++/*  ChopGimp 4.6.0: puts the cache of the stack right below the node of
++ *  stack->below_filter, after the chain was changed; does nothing when
++ *  it is in place already (moving it empties it)
++ */
++static void
++gimp_filter_stack_below_cache_sync (GimpFilterStack *stack)
++{
++  GeglNode *target   = NULL;
++  GeglNode *cache    = stack->below_cache;
++  GeglNode *producer;
++
++  if (! stack->graph || USES_RELINK (stack))
++    return;
++
++  if (stack->below_filter && gimp_filter_get_active (stack->below_filter))
++    target = gimp_filter_get_node (stack->below_filter);
++
++  if (target && gegl_node_get_parent (target) != stack->graph)
++    target = NULL;
++
++  if (cache && target &&
++      gegl_node_get_producer (target, "input", NULL) == cache &&
++      gegl_node_get_producer (cache, "input", NULL))
++    return;
++
++  /*  out of the chain: its consumers get its producer back  */
++  if (cache)
++    {
++      producer = gegl_node_get_producer (cache, "input", NULL);
++
++      if (producer)
++        {
++          GeglNode    **nodes = NULL;
++          const gchar **pads  = NULL;
++          gint          n;
++          gint          i;
++
++          n = gegl_node_get_consumers (cache, "output", &nodes, &pads);
++
++          for (i = 0; i < n; i++)
++            gegl_node_connect (producer, "output", nodes[i], pads[i]);
++
++          g_free (nodes);
++          g_free (pads);
++
++          gegl_node_disconnect (cache, "input");
++        }
++    }
++
++  /*  nothing to cache below the bottom filter  */
++  producer = target ? gegl_node_get_producer (target, "input", NULL) : NULL;
++
++  if (! producer ||
++      producer == gegl_node_get_input_proxy (stack->graph, "input"))
++    {
++      if (cache)
++        {
++          gegl_node_remove_child (stack->graph, cache);
++          g_clear_object (&stack->below_cache);
++        }
++
++      return;
++    }
++
++  if (! cache)
++    {
++      cache = gegl_node_new_child (stack->graph,
++                                   "operation", "gegl:cache",
++                                   NULL);
++      stack->below_cache = g_object_ref (cache);
++    }
++
++  gegl_node_link (producer, cache);
++  gegl_node_connect (cache, "output", target, "input");
++}
++
+ static void
+ gimp_filter_stack_add_node (GimpFilterStack *stack,
+                             GimpFilter      *filter)
+@@ -332,11 +785,30 @@ gimp_filter_stack_filter_active (GimpFilter      *filter,
        if (gimp_filter_get_active (filter))
          {
            gegl_node_add_child (stack->graph, gimp_filter_get_node (filter));
 -          gimp_filter_stack_add_node (stack, filter);
 +
 +          if (USES_RELINK (stack))
-+            gimp_filter_stack_relink (stack);
++            {
++              gimp_filter_stack_relink (stack);
++            }
 +          else
-+            gimp_filter_stack_add_node (stack, filter);
++            {
++              gimp_filter_stack_add_node (stack, filter);
++              gimp_filter_stack_below_cache_sync (stack);
++            }
          }
        else
          {
@@ -6001,6 +7057,7 @@ index dfbb223..921a49b 100644
 +          else
 +            {
 +              gimp_filter_stack_remove_node (stack, filter);
++              gimp_filter_stack_below_cache_sync (stack);
 +            }
 +
            gegl_node_remove_child (stack->graph, gimp_filter_get_node (filter));
@@ -6090,7 +7147,7 @@ index 5858cda..c6f47c3 100644
      }
  }
 diff --git a/app/core/gimpprojection.c b/app/core/gimpprojection.c
-index 48ab93e..5d6056f 100644
+index 48ab93e..05650f9 100644
 --- a/app/core/gimpprojection.c
 +++ b/app/core/gimpprojection.c
 @@ -30,8 +30,10 @@
@@ -6265,7 +7322,7 @@ index 48ab93e..5d6056f 100644
  static void        gimp_projection_paint_area            (GimpProjection  *proj,
                                                            gboolean         now,
                                                            gint             x,
-@@ -479,7 +614,140 @@ gimp_projection_set_priority_rect (GimpProjection *proj,
+@@ -479,7 +614,167 @@ gimp_projection_set_priority_rect (GimpProjection *proj,
  
    proj->priv->priority_rect = *GEGL_RECTANGLE (x, y, w, h);
  
@@ -6333,7 +7390,34 @@ index 48ab93e..5d6056f 100644
 +{
 +  g_return_if_fail (GIMP_IS_PROJECTION (proj));
 +
-+  proj->priv->last_activity_time = g_get_monotonic_time ();
++  proj->priv->last_activity_time = MAX (proj->priv->last_activity_time,
++                                        g_get_monotonic_time ());
++}
++
++/**
++ * gimp_projection_note_activity_hold:
++ * @proj:     a #GimpProjection
++ * @duration: microseconds
++ *
++ * ChopGimp 4.6.0 (plan 13.1): like gimp_projection_note_activity(), the
++ * user acting for @duration from now on (a filter being edited in its
++ * dialog: the changed areas are drafted while the slider moves, and
++ * rendered at full resolution once it has rested for @duration).
++ */
++void
++gimp_projection_note_activity_hold (GimpProjection *proj,
++                                    gint64          duration)
++{
++  gint64 until;
++
++  g_return_if_fail (GIMP_IS_PROJECTION (proj));
++
++  /*  acting while now - last_activity_time < ACTIVITY_TIME  */
++  until = g_get_monotonic_time () +
++          MAX (0, duration - CHOPGIMP_PROJECTION_ACTIVITY_TIME);
++
++  proj->priv->last_activity_time = MAX (proj->priv->last_activity_time,
++                                        until);
 +}
 +
 +/**
@@ -6407,7 +7491,7 @@ index 48ab93e..5d6056f 100644
  }
  
  void
-@@ -502,15 +770,23 @@ gimp_projection_stop_rendering (GimpProjection *proj)
+@@ -502,15 +797,23 @@ gimp_projection_stop_rendering (GimpProjection *proj)
  void
  gimp_projection_flush (GimpProjection *proj)
  {
@@ -6438,7 +7522,7 @@ index 48ab93e..5d6056f 100644
  }
  
  /**
-@@ -527,6 +803,22 @@ gimp_projection_flush_now (GimpProjection *proj,
+@@ -527,6 +830,22 @@ gimp_projection_flush_now (GimpProjection *proj,
  {
    g_return_if_fail (GIMP_IS_PROJECTION (proj));
  
@@ -6461,7 +7545,7 @@ index 48ab93e..5d6056f 100644
    /* Construct NOW - synchronously */
    if (proj->priv->update_region)
      {
-@@ -561,13 +853,24 @@ gimp_projection_finish_draw (GimpProjection *proj)
+@@ -561,13 +880,24 @@ gimp_projection_finish_draw (GimpProjection *proj)
  {
    g_return_if_fail (GIMP_IS_PROJECTION (proj));
  
@@ -6487,7 +7571,7 @@ index 48ab93e..5d6056f 100644
  
        gimp_tile_handler_validate_end_validate (proj->priv->validate_handler);
  
-@@ -597,9 +900,21 @@ gimp_projection_allocate_buffer (GimpProjection *proj)
+@@ -597,9 +927,21 @@ gimp_projection_allocate_buffer (GimpProjection *proj)
      GIMP_TILE_HANDLER_VALIDATE (
        gimp_tile_handler_projectable_new (proj->priv->projectable));
  
@@ -6509,7 +7593,7 @@ index 48ab93e..5d6056f 100644
    g_object_notify (G_OBJECT (proj), "buffer");
  }
  
-@@ -610,6 +925,10 @@ gimp_projection_free_buffer (GimpProjection  *proj)
+@@ -610,6 +952,10 @@ gimp_projection_free_buffer (GimpProjection  *proj)
  
    g_clear_pointer (&proj->priv->update_region, cairo_region_destroy);
  
@@ -6520,7 +7604,7 @@ index 48ab93e..5d6056f 100644
    if (proj->priv->buffer)
      {
        gimp_tile_handler_validate_unassign (proj->priv->validate_handler,
-@@ -652,34 +971,221 @@ gimp_projection_add_update_area (GimpProjection *proj,
+@@ -652,34 +998,221 @@ gimp_projection_add_update_area (GimpProjection *proj,
          cairo_region_union_rectangle (proj->priv->update_region, &rect);
        else
          proj->priv->update_region = cairo_region_create_rectangle (&rect);
@@ -6690,7 +7774,7 @@ index 48ab93e..5d6056f 100644
 +    {
 +      g_source_remove (priv->deferred_id);
 +      priv->deferred_id = 0;
-     }
++    }
 +
 +  if (allow_defer                            &&
 +      gimp_projection_defer_offscreen (proj) &&
@@ -6718,7 +7802,7 @@ index 48ab93e..5d6056f 100644
 +      priv->iter = gimp_chunk_iterator_new (region);
 +
 +      gimp_projection_update_priority_rect (proj);
-+    }
+     }
 +
 +  return (priv->iter || priv->deferred_region || priv->refine_region ||
 +          priv->job);
@@ -6755,7 +7839,7 @@ index 48ab93e..5d6056f 100644
  }
  
  static gboolean
-@@ -694,58 +1200,34 @@ gimp_projection_chunk_render_start (GWeakRef *proj_ref)
+@@ -694,58 +1227,34 @@ gimp_projection_chunk_render_start (GWeakRef *proj_ref)
    if (proj == NULL)
      return G_SOURCE_REMOVE;
  
@@ -6824,7 +7908,7 @@ index 48ab93e..5d6056f 100644
              {
                /* invalidate the preview here since it is constructed from
                 * the projection
-@@ -756,7 +1238,11 @@ gimp_projection_chunk_render_start (GWeakRef *proj_ref)
+@@ -756,7 +1265,11 @@ gimp_projection_chunk_render_start (GWeakRef *proj_ref)
              }
          }
      }
@@ -6837,7 +7921,7 @@ index 48ab93e..5d6056f 100644
      {
        /* invalidate the preview here since it is constructed from
         * the projection
-@@ -775,24 +1261,16 @@ static void
+@@ -775,24 +1288,16 @@ static void
  gimp_projection_chunk_render_stop (GimpProjection *proj,
                                     gboolean        merge)
  {
@@ -6865,7 +7949,7 @@ index 48ab93e..5d6056f 100644
                cairo_region_destroy (region);
              }
            else
-@@ -802,23 +1280,107 @@ gimp_projection_chunk_render_stop (GimpProjection *proj,
+@@ -802,20 +1307,104 @@ gimp_projection_chunk_render_stop (GimpProjection *proj,
          }
        else
          {
@@ -6881,13 +7965,10 @@ index 48ab93e..5d6056f 100644
 -gimp_projection_chunk_render_callback (GimpProjection *proj)
 -{
 -  if (gimp_projection_chunk_render_iteration (proj))
--    {
--      return G_SOURCE_CONTINUE;
--    }
--  else
 +  if (proj->priv->refine_region)
      {
--      proj->priv->idle_id = 0;
+-      return G_SOURCE_CONTINUE;
+-    }
 +      if (merge)
 +        {
 +          if (proj->priv->update_region)
@@ -6980,13 +8061,10 @@ index 48ab93e..5d6056f 100644
 +    {
 +      return G_SOURCE_CONTINUE;
 +    }
-+  else
-+    {
-+      proj->priv->idle_id = 0;
- 
-       return G_SOURCE_REMOVE;
-     }
-@@ -826,6 +1388,87 @@ gimp_projection_chunk_render_callback (GimpProjection *proj)
+   else
+     {
+       proj->priv->idle_id = 0;
+@@ -826,6 +1415,87 @@ gimp_projection_chunk_render_callback (GimpProjection *proj)
  
  static gboolean
  gimp_projection_chunk_render_iteration (GimpProjection *proj)
@@ -7074,7 +8152,7 @@ index 48ab93e..5d6056f 100644
  {
    if (gimp_chunk_iterator_next (proj->priv->iter))
      {
-@@ -848,7 +1491,8 @@ gimp_projection_chunk_render_iteration (GimpProjection *proj)
+@@ -848,7 +1518,8 @@ gimp_projection_chunk_render_iteration (GimpProjection *proj)
      {
        proj->priv->iter = NULL;
  
@@ -7084,7 +8162,7 @@ index 48ab93e..5d6056f 100644
          {
            /* invalidate the preview here since it is constructed from
             * the projection
-@@ -894,6 +1538,9 @@ gimp_projection_paint_area (GimpProjection *proj,
+@@ -894,6 +1565,9 @@ gimp_projection_paint_area (GimpProjection *proj,
            gimp_tile_handler_validate_invalidate (
              proj->priv->validate_handler,
              &rect);
@@ -7094,7 +8172,7 @@ index 48ab93e..5d6056f 100644
          }
  
        /*  add the projectable's offsets because the list of update areas
-@@ -910,6 +1557,1002 @@ gimp_projection_paint_area (GimpProjection *proj,
+@@ -910,6 +1584,1002 @@ gimp_projection_paint_area (GimpProjection *proj,
  }
  
  
@@ -8097,7 +9175,7 @@ index 48ab93e..5d6056f 100644
  /*  image callbacks  */
  
  static void
-@@ -1069,6 +2712,15 @@ gimp_projection_projectable_bounds_changed (GimpProjectable *projectable,
+@@ -1069,6 +2739,15 @@ gimp_projection_projectable_bounds_changed (GimpProjectable *projectable,
        g_object_unref (old_buffer);
      }
  
@@ -8114,16 +9192,19 @@ index 48ab93e..5d6056f 100644
      {
        cairo_region_translate (proj->priv->update_region, dx, dy);
 diff --git a/app/core/gimpprojection.h b/app/core/gimpprojection.h
-index ead2692..02aa660 100644
+index ead2692..75590ce 100644
 --- a/app/core/gimpprojection.h
 +++ b/app/core/gimpprojection.h
-@@ -65,6 +65,15 @@ void             gimp_projection_set_priority_rect (GimpProjection    *proj,
+@@ -65,6 +65,18 @@ void             gimp_projection_set_priority_rect (GimpProjection    *proj,
                                                      gint               width,
                                                      gint               height);
  
 +void             gimp_projection_set_fast_preview  (GimpProjection    *proj,
 +                                                    gboolean           fast_preview);
 +void             gimp_projection_note_activity     (GimpProjection    *proj);
++void             gimp_projection_note_activity_hold
++                                                   (GimpProjection    *proj,
++                                                    gint64             duration);
 +void             gimp_projection_set_background_render
 +                                                   (GimpProjection    *proj,
 +                                                    gboolean           background_render);
@@ -8134,7 +9215,7 @@ index ead2692..02aa660 100644
  
  void             gimp_projection_flush             (GimpProjection    *proj);
 diff --git a/app/core/meson.build b/app/core/meson.build
-index 2c8db3b..6dfaf8f 100644
+index 2c8db3b..122e0a4 100644
 --- a/app/core/meson.build
 +++ b/app/core/meson.build
 @@ -102,6 +102,7 @@ libappcore_sources = [
@@ -8145,17 +9226,22 @@ index 2c8db3b..6dfaf8f 100644
    'gimpdrawable-foreground-extract.c',
    'gimpdrawable-gradient.c',
    'gimpdrawable-histogram.c',
-@@ -219,6 +220,17 @@ libappcore_sources = [
+@@ -219,6 +220,22 @@ libappcore_sources = [
    'gimppatternclipboard.c',
    'gimppdbprogress.c',
    'gimppickable-auto-shrink.c',
 +  'chopgimp-animation.c',
 +  'chopgimp-animation-rig.c',
++  'chopgimp-animation-ik.c',
++  'chopgimp-animation-deform.c',
++  'chopgimp-animation-auto.c',
 +  'chopgimp-alpha-bounds.c',
 +  'chopgimp-artboards.c',
 +  'chopgimp-behind-effects.c',
 +  'chopgimp-cmyk.c',
 +  'chopgimp-fx-cache.c',
++  'chopgimp-stack-cache.c',
++  'chopgimp-memory.c',
 +  'chopgimp-layer-grow.c',
 +  'chopgimp-pgrid.c',
 +  'chopgimp-style-clipboard.c',
@@ -8163,7 +9249,7 @@ index 2c8db3b..6dfaf8f 100644
    'gimppickable-contiguous-region.cc',
    'gimppickable.c',
    'gimpprogress.c',
-@@ -278,6 +290,7 @@ libappcore = static_library('appcore',
+@@ -278,6 +295,7 @@ libappcore = static_library('appcore',
    dependencies: [
      cairo,
      gegl,
@@ -8171,7 +9257,7 @@ index 2c8db3b..6dfaf8f 100644
      gdk_pixbuf,
      libarchive,
      libmypaint,
-@@ -287,5 +300,6 @@ libappcore = static_library('appcore',
+@@ -287,5 +305,6 @@ libappcore = static_library('appcore',
      dl,
      libunwind,
      pango,
@@ -8261,6 +9347,38 @@ index d4adb51..91c442a 100644
  
    _gimp_canvas_item_stroke (item, cr);
  
+diff --git a/app/display/gimpdisplayshell-grab.c b/app/display/gimpdisplayshell-grab.c
+index e3a2e08..21f2942 100644
+--- a/app/display/gimpdisplayshell-grab.c
++++ b/app/display/gimpdisplayshell-grab.c
+@@ -24,6 +24,8 @@
+ 
+ #include "display-types.h"
+ 
++#include "core/chopgimp-memory.h"
++
+ #include "widgets/gimpdevices.h"
+ 
+ #include "gimpdisplay.h"
+@@ -106,6 +108,9 @@ gimp_display_shell_pointer_grab (GimpDisplayShell *shell,
+       shell->grab_pointer        = device;
+       shell->grab_pointer_source = source_device;
+ 
++      /*  ChopGimp 4.6.0 (12.7): no thumbnail during the gesture  */
++      chopgimp_memory_gesture_begin ();
++
+       return TRUE;
+     }
+ 
+@@ -125,6 +130,8 @@ gimp_display_shell_pointer_ungrab (GimpDisplayShell *shell,
+ 
+   gdk_seat_ungrab (shell->grab_seat);
+ 
++  chopgimp_memory_gesture_end ();
++
+   shell->grab_seat           = NULL;
+   shell->grab_pointer        = NULL;
+   shell->grab_pointer_source = NULL;
 diff --git a/app/display/gimpdisplayshell-selection.c b/app/display/gimpdisplayshell-selection.c
 index 44a4c19..cf61280 100644
 --- a/app/display/gimpdisplayshell-selection.c
@@ -8739,10 +9857,10 @@ index 51f28da..d6229a9 100644
        gimp_projection_set_priority_rect (projection, x, y, width, height);
 diff --git a/app/gegl/gimp-gegl-graph-lock.c b/app/gegl/gimp-gegl-graph-lock.c
 new file mode 100644
-index 0000000..22b253b
+index 0000000..63e663d
 --- /dev/null
 +++ b/app/gegl/gimp-gegl-graph-lock.c
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,828 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -9414,7 +10532,46 @@ index 0000000..22b253b
 +  NULL
 +};
 +
++/*  ChopGimp 4.6.0 (plan 11.1): area operations which keep their
++ *  geometry at a level > 0 (their radius or distances are taken in the
++ *  pixels of the level, so the draft is a little softer or wider than
++ *  the downscaled image).  Without them, a single
++ *  bevel anywhere in the image (gegl:bevel = emboss + distance
++ *  transform) made the whole image undraftable, and every gesture was
++ *  rendered at full resolution only.  Drafts are always refined at full
++ *  resolution: the final image does not depend on this list.
++ *  CHOPGIMP_NO_DRAFT_AREA_OPS=1 restores the list of before.
++ */
++static const gchar * const level_local_area[] =
++{
++  "gegl:emboss",
++  "gegl:distance-transform",
++  "gegl:glow-map",
++  "gegl:box-blur",
++  "gegl:edge-sobel",
++  "gegl:edge-laplace",
++  "gegl:snn-mean",
++  "gegl:noise-reduction",
++  /*  4.6.0 (plan 13.1): the rest of gegl:bevel (its smooth chamfer
++   *  graph); without them a bevel still made the image undraftable
++   */
++  "gegl:bilateral-filter",
++  "gegl:mean-curvature-blur",
++  NULL
++};
++
 +static gboolean draft_exact = TRUE;
++
++static gboolean
++gimp_gegl_graph_draft_area_ops (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = (g_getenv ("CHOPGIMP_NO_DRAFT_AREA_OPS") == NULL);
++
++  return enabled;
++}
 +
 +static gboolean
 +gimp_gegl_graph_check_draftable (GeglNode      *node,
@@ -9464,6 +10621,14 @@ index 0000000..22b253b
 +    {
 +      if (gimp_gegl_graph_name_in (name, level_approximate))
 +        draft_exact = FALSE;
++
++      return TRUE;
++    }
++
++  if (gimp_gegl_graph_name_in (name, level_local_area) &&
++      gimp_gegl_graph_draft_area_ops ())
++    {
++      draft_exact = FALSE;
 +
 +      return TRUE;
 +    }
@@ -9590,6 +10755,226 @@ index 0000000..b72c046
 +gboolean   gimp_gegl_graph_is_threadable           (GeglNode    *graph);
 +gboolean   gimp_gegl_graph_is_draftable            (GeglNode    *graph,
 +                                                    gboolean    *exact);
+diff --git a/app/gegl/gimp-gegl.c b/app/gegl/gimp-gegl.c
+index 8dd13ce..8391399 100644
+--- a/app/gegl/gimp-gegl.c
++++ b/app/gegl/gimp-gegl.c
+@@ -21,8 +21,19 @@
+ #include "config.h"
+ 
+ #include <gio/gio.h>
++#include <glib/gstdio.h>
+ #include <gegl.h>
+ 
++#ifndef G_OS_WIN32
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <unistd.h>
++#ifdef __GLIBC__
++#include <sys/sysmacros.h>
++#endif
++#endif
++
++#include "libgimpbase/gimpbase.h"
+ #include "libgimpconfig/gimpconfig.h"
+ 
+ #include "gimp-gegl-types.h"
+@@ -122,23 +133,181 @@ gimp_gegl_notify_temp_path (GimpGeglConfig *config)
+   g_object_unref (file);
+ }
+ 
+-static void
+-gimp_gegl_notify_swap_path (GimpGeglConfig *config)
++/*  ChopGimp 4.6.0 (12.4): the swap folder is checked before use.  A
++ *  folder that can't be created or written, with less than 1 GiB free
++ *  or on a network share falls back to GIMP's default folder (the
++ *  user's cache), then to the temporary folder.  The state (and whether
++ *  the disk is an SSD, Linux) is shown by the memory indicator.
++ *  CHOPGIMP_NO_SWAP_CHECK=1: the folder of the Preferences as is.
++ */
++#define SWAP_MIN_FREE  ((guint64) 1 << 30)
++
++static gchar *chopgimp_swap_status = NULL;
++
++static const gchar *
++chopgimp_swap_disk (const gchar *path)
+ {
+-  GFile *file = gimp_file_new_for_config_path (config->swap_path, NULL);
+-  gchar *path = g_file_get_path (file);
++#if defined(G_OS_UNIX) && ! defined(__APPLE__)
++  struct stat  st;
++  const gchar *kind = NULL;
++  gint         i;
++
++  if (g_stat (path, &st) != 0)
++    return NULL;
++
++  for (i = 0; i < 2 && ! kind; i++)
++    {
++      gchar *name = g_strdup_printf (i == 0 ?
++                                     "/sys/dev/block/%u:%u/queue/rotational" :
++                                     "/sys/dev/block/%u:%u/../queue/rotational",
++                                     major (st.st_dev), minor (st.st_dev));
++      gchar *text = NULL;
++
++      if (g_file_get_contents (name, &text, NULL, NULL))
++        kind = text[0] == '0' ? "SSD" : "disque dur";
++
++      g_free (text);
++      g_free (name);
++    }
++
++  return kind;
++#else
++  return NULL;
++#endif
++}
++
++/*  NULL if usable, else the reason  */
++static const gchar *
++chopgimp_swap_problem (GFile   *file,
++                       guint64 *free_bytes)
++{
++  GFileInfo *info;
++  gchar     *path = g_file_get_path (file);
++  gchar     *probe;
++  gint       fd;
++
++  *free_bytes = 0;
++
++  if (! path)
++    return "dossier non local";
+ 
+   if (! g_file_query_exists (file, NULL))
+     g_file_make_directory_with_parents (file, NULL, NULL);
+ 
++  if (! g_file_test (path, G_FILE_TEST_IS_DIR))
++    {
++      g_free (path);
++      return "dossier absent";
++    }
++
++  probe = g_build_filename (path, ".chopgimp-swap-probe-XXXXXX", NULL);
++  fd = g_mkstemp (probe);
++  if (fd >= 0)
++    {
++      close (fd);
++      g_unlink (probe);
++    }
++  g_free (probe);
++  g_free (path);
++
++  if (fd < 0)
++    return "dossier en lecture seule";
++
++  info = g_file_query_filesystem_info (file,
++                                       G_FILE_ATTRIBUTE_FILESYSTEM_FREE ","
++                                       G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE,
++                                       NULL, NULL);
++  if (info)
++    {
++      gboolean remote = g_file_info_get_attribute_boolean (info,
++                                                           G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE);
++
++      *free_bytes = g_file_info_get_attribute_uint64 (info,
++                                                      G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
++      g_object_unref (info);
++
++      if (remote)
++        return "dossier réseau (lent)";
++
++      if (*free_bytes && *free_bytes < SWAP_MIN_FREE)
++        return "moins de 1 Go libre";
++    }
++
++  return NULL;
++}
++
++static void
++gimp_gegl_notify_swap_path (GimpGeglConfig *config)
++{
++  GFile       *file    = gimp_file_new_for_config_path (config->swap_path, NULL);
++  gchar       *path    = g_file_get_path (file);
++  const gchar *problem = NULL;
++  const gchar *disk;
++  guint64      free_bytes = 0;
++  gchar       *size;
++
++  if (g_getenv ("CHOPGIMP_NO_SWAP_CHECK"))
++    {
++      if (! g_file_query_exists (file, NULL))
++        g_file_make_directory_with_parents (file, NULL, NULL);
++    }
++  else if ((problem = chopgimp_swap_problem (file, &free_bytes)))
++    {
++      gchar *defaults[2];
++      gint   i;
++
++      defaults[0] = gimp_config_path_expand ("${gimp_cache_dir}", TRUE, NULL);
++      defaults[1] = g_strdup (g_get_tmp_dir ());
++
++      for (i = 0; i < 2; i++)
++        {
++          GFile *alt = defaults[i] ? g_file_new_for_path (defaults[i]) : NULL;
++
++          if (alt && ! chopgimp_swap_problem (alt, &free_bytes))
++            {
++              g_message ("Dossier d'échange « %s » inutilisable (%s) : "
++                         "« %s » est utilisé à la place.",
++                         gimp_file_get_utf8_name (file), problem, defaults[i]);
++              g_free (path);
++              path = g_strdup (defaults[i]);
++              g_clear_object (&alt);
++              break;
++            }
++
++          g_clear_object (&alt);
++        }
++
++      g_free (defaults[0]);
++      g_free (defaults[1]);
++    }
++
+   g_object_set (gegl_config (),
+                 "swap", path,
+                 NULL);
+ 
++  disk = path ? chopgimp_swap_disk (path) : NULL;
++  size = free_bytes ? g_format_size (free_bytes) : NULL;
++
++  g_free (chopgimp_swap_status);
++  chopgimp_swap_status =
++    g_strdup_printf ("%s%s%s%s%s%s%s",
++                     path ? path : "?",
++                     disk ? " — " : "", disk ? disk : "",
++                     size ? ", " : "", size ? size : "",
++                     size ? " libres" : "",
++                     problem ? " (dossier des Préférences inutilisable)" : "");
++
++  g_free (size);
+   g_free (path);
+   g_object_unref (file);
+ }
+ 
++const gchar *
++gimp_gegl_chopgimp_swap_status (void)
++{
++  return chopgimp_swap_status;
++}
++
+ static void
+ gimp_gegl_notify_swap_compression (GimpGeglConfig *config)
+ {
+diff --git a/app/gegl/gimp-gegl.h b/app/gegl/gimp-gegl.h
+index c8473eb..da9bdb7 100644
+--- a/app/gegl/gimp-gegl.h
++++ b/app/gegl/gimp-gegl.h
+@@ -23,3 +23,5 @@
+ 
+ void   gimp_gegl_init (Gimp *gimp);
+ void   gimp_gegl_exit (Gimp *gimp);
++
++const gchar * gimp_gegl_chopgimp_swap_status (void);
 diff --git a/app/gegl/gimptilehandlervalidate.c b/app/gegl/gimptilehandlervalidate.c
 index 2718bd1..f5e7fb3 100644
 --- a/app/gegl/gimptilehandlervalidate.c
@@ -13180,6 +14565,401 @@ index 0000000..8124051
 +                                                      GimpLayerCompositeMode  composite_mode,
 +                                                      gdouble                 opacity);
 +void       gimp_fused_effect_clear                   (GimpFusedEffect        *effect);
+diff --git a/app/operations/layer-modes/chopgimp-layermodes-avx2.c b/app/operations/layer-modes/chopgimp-layermodes-avx2.c
+new file mode 100644
+index 0000000..a4e90a3
+--- /dev/null
++++ b/app/operations/layer-modes/chopgimp-layermodes-avx2.c
+@@ -0,0 +1,267 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-layermodes-avx2.c
++ * ChopGimp 4.6.0 (12.13) : modes de fusion courants en AVX2
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*  Two pixels per 256-bit register, with exactly the operations (same
++ *  order, no FMA) of the path they replace, lane by lane: the result is
++ *  identical to the bit.  A pixel's branch becomes a blend between both
++ *  results (a NaN of the unused side is dropped).
++ *
++ *  - the Normal mode, union and clip-to-backdrop: as the SSE4.1 path
++ *    (gimpoperationnormal-sse4.c), with its alignment fallback;
++ *  - the union composite of the other modes (Multiply, Screen,
++ *    Overlay...): as gimp_operation_layer_mode_composite_union().
++ *
++ *  Chosen at start-up when the processor and the system support AVX2
++ *  (cpuid + xgetbv), never with --no-cpu-accel or CHOPGIMP_NO_AVX2=1.
++ *  The conversions between color formats already have their AVX2
++ *  versions in babl (x86-64-v3 extensions, chosen at run time).
++ */
++
++#include "config.h"
++
++#include <gio/gio.h>
++#include <gegl-plugin.h>
++
++#include "libgimpbase/gimpbase.h"
++
++#include "operations/operations-types.h"
++
++#include "gimpoperationnormal.h"
++#include "gimpoperationlayermode-composite.h"
++#include "chopgimp-layermodes-avx2.h"
++
++
++#if CHOPGIMP_LAYER_MODES_AVX2
++
++#include <cpuid.h>
++#include <immintrin.h>
++
++
++gboolean
++chopgimp_layer_modes_use_avx2 (void)
++{
++  static gint result = -1;
++
++  if (result < 0)
++    {
++      guint a, b, c, d;
++
++      result = 0;
++
++      if (! g_getenv ("CHOPGIMP_NO_AVX2")                               &&
++          (gimp_cpu_accel_get_support () & GIMP_CPU_ACCEL_X86_SSE4_1)   &&
++          __get_cpuid (1, &a, &b, &c, &d)                               &&
++          (c & bit_OSXSAVE) && (c & bit_AVX))
++        {
++          guint32 xlo, xhi;
++
++          /*  the system saves the YMM registers  */
++          __asm__ volatile ("xgetbv" : "=a" (xlo), "=d" (xhi) : "c" (0));
++
++          if ((xlo & 6) == 6 &&
++              __get_cpuid_count (7, 0, &a, &b, &c, &d) && (b & bit_AVX2))
++            result = 1;
++        }
++    }
++
++  return result;
++}
++
++/*  the alpha of each pixel in its four lanes  */
++#define ALPHA4(v)  _mm256_permute_ps ((v), _MM_SHUFFLE (3, 3, 3, 3))
++
++__attribute__ ((target ("avx2")))
++static inline __m256
++mask2 (const gfloat *mask)
++{
++  return _mm256_set_m128 (_mm_set1_ps (mask[1]), _mm_set1_ps (mask[0]));
++}
++
++__attribute__ ((target ("avx2")))
++gboolean
++chopgimp_operation_normal_process_avx2 (GeglOperation       *op,
++                                        void                *in_p,
++                                        void                *layer_p,
++                                        void                *mask_p,
++                                        void                *out_p,
++                                        glong                samples,
++                                        const GeglRectangle *roi,
++                                        gint                 level)
++{
++  GimpOperationLayerMode *layer_mode = (gpointer) op;
++  const gfloat           *in         = in_p;
++  const gfloat           *layer      = layer_p;
++  const gfloat           *mask       = mask_p;
++  gfloat                 *out        = out_p;
++  glong                   pairs      = samples / 2;
++  __m256                  one, zero, opacity;
++
++  /*  the SSE4.1 path goes scalar on unaligned data: the same here  */
++  if (((((uintptr_t) in_p) | ((uintptr_t) layer_p) | ((uintptr_t) out_p)) & 0x0F) ||
++      (layer_mode->composite_mode != GIMP_LAYER_COMPOSITE_UNION &&
++       layer_mode->composite_mode != GIMP_LAYER_COMPOSITE_AUTO &&
++       layer_mode->composite_mode != GIMP_LAYER_COMPOSITE_CLIP_TO_BACKDROP))
++    {
++      return gimp_operation_normal_process_sse4 (op, in_p, layer_p, mask_p,
++                                                 out_p, samples, roi, level);
++    }
++
++  one     = _mm256_set1_ps (1.0f);
++  zero    = _mm256_setzero_ps ();
++  opacity = _mm256_set1_ps (layer_mode->opacity);
++
++  if (layer_mode->composite_mode == GIMP_LAYER_COMPOSITE_CLIP_TO_BACKDROP)
++    {
++      while (pairs--)
++        {
++          __m256 rgba_in    = _mm256_loadu_ps (in);
++          __m256 rgba_layer = _mm256_loadu_ps (layer);
++          __m256 alpha      = ALPHA4 (rgba_layer);
++          __m256 dst_alpha, out_pixel, keep;
++
++          if (mask)
++            {
++              alpha = _mm256_mul_ps (alpha, mask2 (mask));
++              mask += 2;
++            }
++
++          alpha = _mm256_mul_ps (alpha, opacity);
++          keep  = _mm256_cmp_ps (alpha, zero, _CMP_GT_OQ);
++
++          dst_alpha = ALPHA4 (rgba_in);
++          out_pixel = _mm256_add_ps (rgba_in,
++                                     _mm256_mul_ps (_mm256_sub_ps (rgba_layer, rgba_in),
++                                                    alpha));
++          out_pixel = _mm256_blend_ps (out_pixel, dst_alpha, 0x88);
++
++          _mm256_storeu_ps (out, _mm256_blendv_ps (rgba_in, out_pixel, keep));
++
++          in += 8; layer += 8; out += 8;
++        }
++    }
++  else
++    {
++      while (pairs--)
++        {
++          __m256 rgba_in    = _mm256_loadu_ps (in);
++          __m256 rgba_layer = _mm256_loadu_ps (layer);
++          __m256 alpha      = ALPHA4 (rgba_layer);
++          __m256 dst_alpha, a_term, out_pixel, out_alpha, keep;
++
++          if (mask)
++            {
++              alpha = _mm256_mul_ps (alpha, mask2 (mask));
++              mask += 2;
++            }
++
++          alpha = _mm256_mul_ps (alpha, opacity);
++          keep  = _mm256_cmp_ps (alpha, zero, _CMP_GT_OQ);
++
++          dst_alpha = ALPHA4 (rgba_in);
++          a_term    = _mm256_mul_ps (dst_alpha, _mm256_sub_ps (one, alpha));
++          out_pixel = _mm256_add_ps (_mm256_mul_ps (rgba_layer, alpha),
++                                     _mm256_mul_ps (rgba_in, a_term));
++          out_alpha = _mm256_add_ps (alpha, a_term);
++          out_pixel = _mm256_div_ps (out_pixel, out_alpha);
++          out_pixel = _mm256_blend_ps (out_pixel, out_alpha, 0x88);
++
++          _mm256_storeu_ps (out, _mm256_blendv_ps (rgba_in, out_pixel, keep));
++
++          in += 8; layer += 8; out += 8;
++        }
++    }
++
++  if (samples & 1)
++    return gimp_operation_normal_process_sse4 (op,
++                                               (gpointer) in, (gpointer) layer,
++                                               (gpointer) mask, out,
++                                               1, roi, level);
++
++  return TRUE;
++}
++
++__attribute__ ((target ("avx2")))
++void
++chopgimp_operation_layer_mode_composite_union_avx2 (const gfloat *in,
++                                                    const gfloat *layer,
++                                                    const gfloat *comp,
++                                                    const gfloat *mask,
++                                                    gfloat        opacity,
++                                                    gfloat       *out,
++                                                    gint          samples)
++{
++  const __m256 one       = _mm256_set1_ps (1.0f);
++  const __m256 zero      = _mm256_setzero_ps ();
++  const __m256 v_opacity = _mm256_set1_ps (opacity);
++  gint         pairs     = samples / 2;
++
++  while (pairs--)
++    {
++      __m256 v_in    = _mm256_loadu_ps (in);
++      __m256 v_layer = _mm256_loadu_ps (layer);
++      __m256 v_comp  = _mm256_loadu_ps (comp);
++      __m256 in_alpha    = ALPHA4 (v_in);
++      __m256 layer_alpha = _mm256_mul_ps (ALPHA4 (v_layer), v_opacity);
++      __m256 new_alpha, ratio, mixed, take_in, take_layer, result;
++
++      if (mask)
++        {
++          layer_alpha = _mm256_mul_ps (layer_alpha, mask2 (mask));
++          mask += 2;
++        }
++
++      new_alpha = _mm256_add_ps (layer_alpha,
++                                 _mm256_mul_ps (_mm256_sub_ps (one, layer_alpha),
++                                                in_alpha));
++
++      /*  ratio * (in_alpha * (comp - layer) + layer - in) + in  */
++      ratio = _mm256_div_ps (layer_alpha, new_alpha);
++      mixed = _mm256_mul_ps (in_alpha, _mm256_sub_ps (v_comp, v_layer));
++      mixed = _mm256_add_ps (mixed, v_layer);
++      mixed = _mm256_sub_ps (mixed, v_in);
++      mixed = _mm256_add_ps (_mm256_mul_ps (ratio, mixed), v_in);
++
++      take_in    = _mm256_or_ps (_mm256_cmp_ps (layer_alpha, zero, _CMP_EQ_OQ),
++                                 _mm256_cmp_ps (new_alpha,   zero, _CMP_EQ_OQ));
++      take_layer = _mm256_cmp_ps (in_alpha, zero, _CMP_EQ_OQ);
++
++      result = _mm256_blendv_ps (mixed,  v_layer, take_layer);
++      result = _mm256_blendv_ps (result, v_in,    take_in);
++      result = _mm256_blend_ps  (result, new_alpha, 0x88);
++
++      _mm256_storeu_ps (out, result);
++
++      in += 8; layer += 8; comp += 8; out += 8;
++    }
++
++  if (samples & 1)
++    gimp_operation_layer_mode_composite_union (in, layer, comp, mask,
++                                               opacity, out, 1);
++}
++
++#else  /*  ! CHOPGIMP_LAYER_MODES_AVX2  */
++
++gboolean
++chopgimp_layer_modes_use_avx2 (void)
++{
++  return FALSE;
++}
++
++#endif
+diff --git a/app/operations/layer-modes/chopgimp-layermodes-avx2.h b/app/operations/layer-modes/chopgimp-layermodes-avx2.h
+new file mode 100644
+index 0000000..b7fef0b
+--- /dev/null
++++ b/app/operations/layer-modes/chopgimp-layermodes-avx2.h
+@@ -0,0 +1,53 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-layermodes-avx2.h
++ * ChopGimp 4.6.0 (12.13) : modes de fusion courants en AVX2
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++
++#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && \
++    COMPILE_SSE4_1_INTRINISICS
++#define CHOPGIMP_LAYER_MODES_AVX2 1
++#else
++#define CHOPGIMP_LAYER_MODES_AVX2 0
++#endif
++
++
++gboolean   chopgimp_layer_modes_use_avx2                      (void);
++
++#if CHOPGIMP_LAYER_MODES_AVX2
++
++gboolean   chopgimp_operation_normal_process_avx2             (GeglOperation       *op,
++                                                               void                *in,
++                                                               void                *layer,
++                                                               void                *mask,
++                                                               void                *out,
++                                                               glong                samples,
++                                                               const GeglRectangle *roi,
++                                                               gint                 level);
++
++void       chopgimp_operation_layer_mode_composite_union_avx2 (const gfloat        *in,
++                                                               const gfloat        *layer,
++                                                               const gfloat        *comp,
++                                                               const gfloat        *mask,
++                                                               gfloat               opacity,
++                                                               gfloat              *out,
++                                                               gint                 samples);
++
++#endif
+diff --git a/app/operations/layer-modes/gimpoperationlayermode.c b/app/operations/layer-modes/gimpoperationlayermode.c
+index 8b129a5..e2ff684 100644
+--- a/app/operations/layer-modes/gimpoperationlayermode.c
++++ b/app/operations/layer-modes/gimpoperationlayermode.c
+@@ -32,6 +32,7 @@
+ #include "gimp-layer-modes.h"
+ #include "gimpoperationlayermode.h"
+ #include "gimpoperationlayermode-composite.h"
++#include "chopgimp-layermodes-avx2.h"
+ 
+ 
+ /* the maximum number of samples to process in one go.  used to limit
+@@ -210,6 +211,12 @@ gimp_operation_layer_mode_class_init (GimpOperationLayerModeClass *klass)
+   if (gimp_cpu_accel_get_support () & GIMP_CPU_ACCEL_X86_SSE2)
+     composite_clip_to_backdrop = gimp_operation_layer_mode_composite_clip_to_backdrop_sse2;
+ #endif
++
++#if CHOPGIMP_LAYER_MODES_AVX2
++  /*  ChopGimp 4.6.0 (12.13)  */
++  if (chopgimp_layer_modes_use_avx2 ())
++    composite_union = chopgimp_operation_layer_mode_composite_union_avx2;
++#endif
+ }
+ 
+ static void
+diff --git a/app/operations/layer-modes/gimpoperationnormal.c b/app/operations/layer-modes/gimpoperationnormal.c
+index 9bd8705..431740e 100644
+--- a/app/operations/layer-modes/gimpoperationnormal.c
++++ b/app/operations/layer-modes/gimpoperationnormal.c
+@@ -28,6 +28,7 @@
+ #include "../operations-types.h"
+ 
+ #include "gimpoperationnormal.h"
++#include "chopgimp-layermodes-avx2.h"
+ 
+ 
+ G_DEFINE_TYPE (GimpOperationNormal, gimp_operation_normal,
+@@ -75,6 +76,13 @@ gimp_operation_normal_class_init (GimpOperationNormalClass *klass)
+   if (gimp_cpu_accel_get_support() & GIMP_CPU_ACCEL_X86_SSE4_1)
+     layer_mode_class->process = gimp_operation_normal_process_sse4;
+ #endif /* COMPILE_SSE4_1_INTRINISICS */
++
++#if CHOPGIMP_LAYER_MODES_AVX2
++  /*  ChopGimp 4.6.0 (12.13)  */
++  if (layer_mode_class->process == gimp_operation_normal_process_sse4 &&
++      chopgimp_layer_modes_use_avx2 ())
++    layer_mode_class->process = chopgimp_operation_normal_process_avx2;
++#endif
+ }
+ 
+ static void
+diff --git a/app/operations/layer-modes/meson.build b/app/operations/layer-modes/meson.build
+index eeb93a5..147fdfa 100644
+--- a/app/operations/layer-modes/meson.build
++++ b/app/operations/layer-modes/meson.build
+@@ -22,6 +22,7 @@ libapplayermodes_normal = simd.check('gimpoperationnormal-simd',
+ )
+ 
+ libapplayermodes_sources = files(
++  'chopgimp-layermodes-avx2.c',
+   'gimp-layer-modes.c',
+   'gimpoperationantierase.c',
+   'gimpoperationbehind.c',
 diff --git a/app/propgui/gimppropgui-layer-style.c b/app/propgui/gimppropgui-layer-style.c
 new file mode 100644
 index 0000000..6db73bd
@@ -16980,7 +18760,7 @@ index bb46719..da308a7 100644
  gimp_dashboard_sample_function (GimpDashboard *dashboard,
                                  Variable       variable)
 diff --git a/app/widgets/gimpdrawabletreeview-filters.c b/app/widgets/gimpdrawabletreeview-filters.c
-index ef66875..0b892a4 100644
+index ef66875..70da149 100644
 --- a/app/widgets/gimpdrawabletreeview-filters.c
 +++ b/app/widgets/gimpdrawabletreeview-filters.c
 @@ -19,6 +19,8 @@
@@ -17019,7 +18799,7 @@ index ef66875..0b892a4 100644
    GtkWidget          *remove_button;
  
    GQuark              notify_temporary_handler;
-@@ -113,11 +120,103 @@ static void   gimp_drawable_filters_editor_lower_clicked
+@@ -113,6 +120,9 @@ static void   gimp_drawable_filters_editor_lower_clicked
  static void   gimp_drawable_filters_editor_merge_clicked
                                                (GtkWidget             *widget,
                                                 GimpDrawableTreeView  *view);
@@ -17029,101 +18809,7 @@ index ef66875..0b892a4 100644
  static void   gimp_drawable_filters_editor_remove_clicked
                                                (GtkWidget             *widget,
                                                 GimpDrawableTreeView  *view);
- 
- 
-+/*  ChopGimp: the length of a filter's name without the "..." of the
-+ *  action it was created by
-+ */
-+static gsize
-+gimp_drawable_filters_editor_base_length (const gchar *name)
-+{
-+  gsize len = strlen (name);
-+
-+  while (len > 0)
-+    {
-+      if (len >= 3 && ! strncmp (name + len - 3, "...", 3))
-+        len -= 3;
-+      else if (len >= 3 && ! strncmp (name + len - 3, "\u2026", 3))
-+        len -= 3;
-+      else if (name[len - 1] == ' ')
-+        len--;
-+      else
-+        break;
-+    }
-+
-+  return len;
-+}
-+
-+/*  ChopGimp: several filters of the same effect on a layer (two Contour,
-+ *  as Photoshop allows) are numbered in the list: "Contour (1)",
-+ *  "Contour (2)", from the bottom (the first applied)
-+ */
-+static void
-+gimp_drawable_filters_editor_name_data_func (GtkTreeViewColumn *column,
-+                                             GtkCellRenderer   *cell,
-+                                             GtkTreeModel      *model,
-+                                             GtkTreeIter       *iter,
-+                                             gpointer           data)
-+{
-+  GimpContainerView *view      = GIMP_CONTAINER_VIEW (data);
-+  GimpContainer     *container = gimp_container_view_get_container (view);
-+  GimpViewRenderer  *renderer  = NULL;
-+  gchar             *name      = NULL;
-+  GList             *list;
-+  gsize              base_len;
-+  gint               count     = 0;
-+  gint               index     = 0;
-+
-+  gtk_tree_model_get (model, iter,
-+                      GIMP_CONTAINER_TREE_STORE_COLUMN_RENDERER, &renderer,
-+                      GIMP_CONTAINER_TREE_STORE_COLUMN_NAME,     &name,
-+                      -1);
-+
-+  if (! renderer || ! name || ! GIMP_IS_LIST (container))
-+    {
-+      g_clear_object (&renderer);
-+      g_free (name);
-+      return;
-+    }
-+
-+  base_len = gimp_drawable_filters_editor_base_length (name);
-+
-+  for (list = GIMP_LIST (container)->queue->tail;
-+       list;
-+       list = g_list_previous (list))
-+    {
-+      const gchar *other = gimp_object_get_name (list->data);
-+
-+      if (other                                                     &&
-+          gimp_drawable_filters_editor_base_length (other) == base_len &&
-+          ! strncmp (other, name, base_len))
-+        {
-+          count++;
-+
-+          if (list->data == (gpointer) renderer->viewable)
-+            index = count;
-+        }
-+    }
-+
-+  if (count > 1 && index > 0)
-+    {
-+      gchar *base = g_strndup (name, base_len);
-+      gchar *text = g_strdup_printf ("%s (%d)", base, index);
-+
-+      g_object_set (cell, "text", text, NULL);
-+
-+      g_free (text);
-+      g_free (base);
-+    }
-+
-+  g_object_unref (renderer);
-+  g_free (name);
-+}
-+
- gboolean
- _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
-                                              GimpDrawable         *drawable,
-@@ -166,7 +265,7 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
+@@ -166,7 +176,7 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
        /*  top label  */
        label = gtk_label_new (NULL);
        text = g_strdup_printf ("<b>%s</b>",
@@ -17132,7 +18818,7 @@ index ef66875..0b892a4 100644
        gtk_label_set_markup (GTK_LABEL (label), text);
        g_free (text);
        gtk_box_pack_start (GTK_BOX (vbox), label, FALSE, FALSE, 0);
-@@ -266,6 +365,22 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
+@@ -266,6 +276,22 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
                          G_CALLBACK (gimp_drawable_filters_editor_merge_clicked),
                          view);
  
@@ -17155,21 +18841,18 @@ index ef66875..0b892a4 100644
        /*  "remove" button  */
        editor->remove_button =
          gtk_button_new_from_icon_name (GIMP_ICON_EDIT_DELETE,
-@@ -309,6 +424,13 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
+@@ -309,6 +335,10 @@ _gimp_drawable_tree_view_filter_editor_show (GimpDrawableTreeView *view,
                                                     gimp_container_view_get_context (GIMP_CONTAINER_VIEW (view)),
                                                     GIMP_VIEW_SIZE_SMALL, 0);
  
-+      /*  ChopGimp: number the filters of the same effect  */
-+      gtk_tree_view_column_set_cell_data_func (
-+        GIMP_CONTAINER_TREE_VIEW (editor->view)->main_column,
-+        gimp_container_tree_view_get_name_cell (GIMP_CONTAINER_TREE_VIEW (editor->view)),
-+        gimp_drawable_filters_editor_name_data_func,
-+        editor->view, NULL);
++      /*  ChopGimp: the filters of the same effect are numbered by their
++       *  rows (gimprowdrawablefilter.c)
++       */
 +
        editor->notify_temporary_handler =
          gimp_container_add_handler (filters, "notify::temporary",
                                      G_CALLBACK (gimp_drawable_filters_editor_temporary_changed),
-@@ -477,6 +599,8 @@ gimp_drawable_filters_editor_set_sensitive (GimpDrawableTreeView *view)
+@@ -477,6 +507,8 @@ gimp_drawable_filters_editor_set_sensitive (GimpDrawableTreeView *view)
                                  ! is_temporary      &&
                                  (! GIMP_IS_RASTERIZABLE (editor->drawable) ||
                                   gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (editor->drawable))));
@@ -17178,7 +18861,7 @@ index ef66875..0b892a4 100644
        gtk_widget_set_sensitive (editor->remove_button,
                                  is_editable && ! is_temporary);
  
-@@ -779,6 +903,29 @@ gimp_drawable_filters_editor_merge_clicked (GtkWidget            *widget,
+@@ -779,6 +811,29 @@ gimp_drawable_filters_editor_merge_clicked (GtkWidget            *widget,
      }
  }
  
@@ -18114,11 +19797,176 @@ index 0a6cc1c..65fe1c5 100644
 +/*  ChopGimp 4.2.11: set by the display code, see gimpitemtreeview.c  */
 +extern void (* chopgimp_item_tree_view_focus_canvas_hook) (GimpContext *context,
 +                                                            GtkWidget   *from);
+diff --git a/app/widgets/gimprowdrawablefilter.c b/app/widgets/gimprowdrawablefilter.c
+index 5e84c1b..8a10e1a 100644
+--- a/app/widgets/gimprowdrawablefilter.c
++++ b/app/widgets/gimprowdrawablefilter.c
+@@ -20,14 +20,18 @@
+ 
+ #include "config.h"
+ 
++#include <string.h>
++
+ #include <gegl.h>
+ #include <gtk/gtk.h>
+ 
+ #include "widgets-types.h"
+ 
+ #include "core/gimpdrawable.h"
++#include "core/gimpdrawable-filters.h"
+ #include "core/gimpdrawablefilter.h"
+ #include "core/gimpimage.h"
++#include "core/gimplist.h"
+ 
+ #include "gimprowdrawablefilter.h"
+ 
+@@ -40,6 +44,9 @@ struct _GimpRowDrawableFilter
+ 
+ static void   gimp_row_filter_drawable_active_toggled (GimpRowFilter *row,
+                                                        gboolean       active);
++static void   gimp_row_drawable_filter_set_viewable   (GimpRow       *row,
++                                                       GimpViewable  *viewable);
++static void   gimp_row_drawable_filter_name_changed   (GimpRow       *row);
+ 
+ 
+ G_DEFINE_TYPE (GimpRowDrawableFilter,
+@@ -52,8 +59,12 @@ G_DEFINE_TYPE (GimpRowDrawableFilter,
+ static void
+ gimp_row_drawable_filter_class_init (GimpRowDrawableFilterClass *klass)
+ {
++  GimpRowClass       *row_class        = GIMP_ROW_CLASS (klass);
+   GimpRowFilterClass *row_filter_class = GIMP_ROW_FILTER_CLASS (klass);
+ 
++  row_class->set_viewable          = gimp_row_drawable_filter_set_viewable;
++  row_class->name_changed          = gimp_row_drawable_filter_name_changed;
++
+   row_filter_class->active_toggled = gimp_row_filter_drawable_active_toggled;
+ }
+ 
+@@ -79,3 +90,118 @@ gimp_row_filter_drawable_active_toggled (GimpRowFilter *row,
+       gimp_image_flush (gimp_item_get_image (GIMP_ITEM (drawable)));
+     }
+ }
++
++
++/*  ChopGimp: several filters of the same effect on a layer (two Contour,
++ *  as Photoshop allows) are numbered in the list: "Contour (1)",
++ *  "Contour (2)", from the bottom (the first applied). 4.5.2: done by the
++ *  row (GIMP 3.2's filter list is a GtkListBox of rows; it was a cell
++ *  function on a tree view that did not exist, and crashed)
++ */
++
++/*  the length of a filter's name without the "..." of its action  */
++static gsize
++filter_base_length (const gchar *name)
++{
++  gsize len = strlen (name);
++
++  while (len > 0)
++    {
++      if (len >= 3 && ! strncmp (name + len - 3, "...", 3))
++        len -= 3;
++      else if (len >= 3 && ! strncmp (name + len - 3, "\u2026", 3))
++        len -= 3;
++      else if (name[len - 1] == ' ')
++        len--;
++      else
++        break;
++    }
++
++  return len;
++}
++
++static void
++gimp_row_drawable_filter_renumber (GimpDrawable *drawable,
++                                   GimpRow      *row)
++{
++  GIMP_ROW_GET_CLASS (row)->name_changed (row);
++}
++
++static void
++gimp_row_drawable_filter_set_viewable (GimpRow      *row,
++                                       GimpViewable *viewable)
++{
++  GimpViewable *old = gimp_row_get_viewable (row);
++
++  if (old && gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (old)))
++    g_signal_handlers_disconnect_by_func (gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (old)),
++                                          gimp_row_drawable_filter_renumber,
++                                          row);
++
++  GIMP_ROW_CLASS (parent_class)->set_viewable (row, viewable);
++
++  /*  another filter added, removed or moved: the numbers change  */
++  if (viewable && gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (viewable)))
++    g_signal_connect_object (gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (viewable)),
++                             "filters-changed",
++                             G_CALLBACK (gimp_row_drawable_filter_renumber),
++                             row, 0);
++}
++
++static void
++gimp_row_drawable_filter_name_changed (GimpRow *row)
++{
++  GimpViewable  *viewable = gimp_row_get_viewable (row);
++  GimpDrawable  *drawable;
++  GimpContainer *filters;
++  const gchar   *name;
++  gsize          base_len;
++  gint           count = 0;
++  gint           index = 0;
++
++  GIMP_ROW_CLASS (parent_class)->name_changed (row);
++
++  if (! viewable || g_getenv ("CHOPGIMP_NO_FILTER_NUMBERS"))
++    return;
++
++  drawable = gimp_drawable_filter_get_drawable (GIMP_DRAWABLE_FILTER (viewable));
++  name     = gimp_object_get_name (viewable);
++
++  if (! drawable || ! name)
++    return;
++
++  filters = gimp_drawable_get_filters (drawable);
++
++  if (! GIMP_IS_LIST (filters))
++    return;
++
++  base_len = filter_base_length (name);
++
++  for (GList *list = GIMP_LIST (filters)->queue->tail;
++       list;
++       list = g_list_previous (list))
++    {
++      const gchar *other = gimp_object_get_name (list->data);
++
++      if (other                                    &&
++          filter_base_length (other) == base_len &&
++          ! strncmp (other, name, base_len))
++        {
++          count++;
++
++          if (list->data == (gpointer) viewable)
++            index = count;
++        }
++    }
++
++  if (count > 1 && index > 0)
++    {
++      gchar *base = g_strndup (name, base_len);
++      gchar *text = g_strdup_printf ("%s (%d)", base, index);
++
++      gtk_label_set_text (GTK_LABEL (gimp_row_get_label (row)), text);
++
++      g_free (text);
++      g_free (base);
++    }
++}
 diff --git a/app/widgets/gimpviewrenderer.c b/app/widgets/gimpviewrenderer.c
-index 195e8d0..d722151 100644
+index 195e8d0..81dc01b 100644
 --- a/app/widgets/gimpviewrenderer.c
 +++ b/app/widgets/gimpviewrenderer.c
-@@ -43,6 +43,8 @@
+@@ -43,8 +43,11 @@
  #include "core/gimp.h"
  #include "core/gimpcontext.h"
  #include "core/gimpimage.h"
@@ -18126,8 +19974,11 @@ index 195e8d0..d722151 100644
 +#include "core/gimpitem.h"
  #include "core/gimptempbuf.h"
  #include "core/gimpviewable.h"
++#include "core/chopgimp-memory.h"
  
-@@ -56,6 +58,11 @@
+ #include "gimprender.h"
+ #include "gimpviewrenderer.h"
+@@ -56,6 +59,11 @@
  
  #define RGB_EPSILON 1e-6
  
@@ -18139,7 +19990,7 @@ index 195e8d0..d722151 100644
  enum
  {
    UPDATE,
-@@ -77,6 +84,9 @@ struct _GimpViewRendererPrivate
+@@ -77,6 +85,9 @@ struct _GimpViewRendererPrivate
    gboolean            needs_render;
    guint               idle_id;
  
@@ -18149,7 +20000,7 @@ index 195e8d0..d722151 100644
    /* Store signal handler IDs so we can disconnect via g_signal_handler_disconnect
     * instead of g_signal_handlers_disconnect_by_func which can be expensive
     * as it scans through all handlers on the object.
-@@ -98,6 +108,10 @@ static void      gimp_view_renderer_dispose           (GObject            *objec
+@@ -98,6 +109,10 @@ static void      gimp_view_renderer_dispose           (GObject            *objec
  static void      gimp_view_renderer_finalize          (GObject            *object);
  
  static gboolean  gimp_view_renderer_idle_update       (GimpViewRenderer   *renderer);
@@ -18160,7 +20011,7 @@ index 195e8d0..d722151 100644
  static void      gimp_view_renderer_real_set_context  (GimpViewRenderer   *renderer,
                                                         GimpContext        *context);
  static void      gimp_view_renderer_real_invalidate   (GimpViewRenderer   *renderer);
-@@ -207,6 +221,7 @@ gimp_view_renderer_dispose (GObject *object)
+@@ -207,6 +222,7 @@ gimp_view_renderer_dispose (GObject *object)
      gimp_view_renderer_set_color_config (renderer, NULL);
  
    gimp_view_renderer_remove_idle (renderer);
@@ -18168,7 +20019,7 @@ index 195e8d0..d722151 100644
  
    G_OBJECT_CLASS (parent_class)->dispose (object);
  }
-@@ -370,6 +385,8 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
+@@ -370,6 +386,8 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
    if (viewable == renderer->viewable)
      return;
  
@@ -18177,7 +20028,7 @@ index 195e8d0..d722151 100644
    g_clear_pointer (&renderer->surface, cairo_surface_destroy);
  
    gimp_view_renderer_free_color_transform (renderer);
-@@ -381,7 +398,7 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
+@@ -381,7 +399,7 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
                             renderer);
  
        g_signal_handlers_disconnect_by_func (renderer->viewable,
@@ -18186,7 +20037,7 @@ index 195e8d0..d722151 100644
                                              renderer);
  
        g_signal_handlers_disconnect_by_func (renderer->viewable,
-@@ -404,7 +421,7 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
+@@ -404,7 +422,7 @@ gimp_view_renderer_set_viewable (GimpViewRenderer *renderer,
  
        g_signal_connect_swapped (renderer->viewable,
                                  "invalidate-preview",
@@ -18195,7 +20046,7 @@ index 195e8d0..d722151 100644
                                  renderer);
  
        g_signal_connect_swapped (renderer->viewable,
-@@ -616,6 +633,11 @@ gimp_view_renderer_invalidate (GimpViewRenderer *renderer)
+@@ -616,6 +634,11 @@ gimp_view_renderer_invalidate (GimpViewRenderer *renderer)
        renderer->priv->idle_id = 0;
      }
  
@@ -18207,7 +20058,7 @@ index 195e8d0..d722151 100644
    GIMP_VIEW_RENDERER_GET_CLASS (renderer)->invalidate (renderer);
  
    renderer->priv->idle_id =
-@@ -739,6 +761,69 @@ gimp_view_renderer_draw (GimpViewRenderer *renderer,
+@@ -739,9 +762,84 @@ gimp_view_renderer_draw (GimpViewRenderer *renderer,
  
  /*  private functions  */
  
@@ -18277,19 +20128,35 @@ index 195e8d0..d722151 100644
  static gboolean
  gimp_view_renderer_idle_update (GimpViewRenderer *renderer)
  {
++  /*  ChopGimp 4.6.0 (12.7): during a gesture on the canvas or an
++   *  animation playback, the thumbnail waits (CHOPGIMP_NO_DEFERRED_PREVIEWS)
++   */
++  if (chopgimp_memory_defer_previews (renderer->viewable))
++    {
++      renderer->priv->idle_id =
++        g_timeout_add_full (GIMP_PRIORITY_VIEWABLE_IDLE, 150,
++                            (GSourceFunc) gimp_view_renderer_idle_update,
++                            renderer, NULL);
++      return G_SOURCE_REMOVE;
++    }
++
+   renderer->priv->idle_id = 0;
+ 
+   gimp_view_renderer_update (renderer);
 diff --git a/app/xcf/xcf-load.c b/app/xcf/xcf-load.c
-index 63e2a71..1aa7618 100644
+index 63e2a71..62cd836 100644
 --- a/app/xcf/xcf-load.c
 +++ b/app/xcf/xcf-load.c
-@@ -49,6 +49,7 @@
+@@ -49,6 +49,8 @@
  #include "core/gimpgrid.h"
  #include "core/gimpgrouplayer.h"
  #include "core/gimpimage.h"
++#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-fx-cache.h"
  #include "core/gimpimage-color-profile.h"
  #include "core/gimpimage-colormap.h"
  #include "core/gimpimage-grid.h"
-@@ -85,6 +86,7 @@
+@@ -85,6 +87,7 @@
  #include "path/gimppath-compat.h"
  #include "path/gimpvectorlayer.h"
  #include "path/gimpvectorlayeroptions.h"
@@ -18297,7 +20164,7 @@ index 63e2a71..1aa7618 100644
  
  #include "plug-in/gimppluginmanager-file.h"
  #include "plug-in/gimppluginprocedure.h"
-@@ -252,6 +254,8 @@ static void            xcf_load_user_init     (XcfInfo       *info,
+@@ -252,6 +255,8 @@ static void            xcf_load_user_init     (XcfInfo       *info,
                                                 GimpImage     *image);
  static gboolean        xcf_skip_unknown_prop  (XcfInfo       *info,
                                                 gsize          size);
@@ -18306,7 +20173,7 @@ index 63e2a71..1aa7618 100644
  
  static gboolean        xcf_item_path_is_parent (GList        *path,
                                                  GList        *parent_path);
-@@ -1431,6 +1435,9 @@ xcf_load_image (Gimp     *gimp,
+@@ -1431,6 +1436,9 @@ xcf_load_image (Gimp     *gimp,
            if (floating)
              info->floating_sel = vlayer;
  
@@ -18316,10 +20183,13 @@ index 63e2a71..1aa7618 100644
            layer = vlayer;
          }
  
-@@ -1477,6 +1484,11 @@ xcf_load_image (Gimp     *gimp,
+@@ -1477,6 +1485,14 @@ xcf_load_image (Gimp     *gimp,
      {
        xcf_load_add_masks (image);
        xcf_load_add_effects (info, image);
++
++      /*  ChopGimp 4.6.0 (R5b): the animated filters of the current frame  */
++      chopgimp_anim_apply_loaded (image);
 +
 +      /*  ChopGimp: stored rendered effects, checked against the loaded
 +       *  layers and filters (ignored when anything differs)
@@ -18328,7 +20198,7 @@ index 63e2a71..1aa7618 100644
      }
  
    if (info->selected_layers)
-@@ -2882,6 +2894,11 @@ xcf_load_layer_props (XcfInfo    *info,
+@@ -2882,6 +2898,11 @@ xcf_load_layer_props (XcfInfo    *info,
              }
            break;
  
@@ -18340,7 +20210,7 @@ index 63e2a71..1aa7618 100644
          default:
  #ifdef GIMP_UNSTABLE
            g_printerr ("unexpected/unknown layer property: %d (skipping)\n",
-@@ -2991,6 +3008,11 @@ xcf_check_layer_props (XcfInfo    *info,
+@@ -2991,6 +3012,11 @@ xcf_check_layer_props (XcfInfo    *info,
            /* Just ignore for now. */
            break;
  
@@ -18352,7 +20222,7 @@ index 63e2a71..1aa7618 100644
          default:
  #ifdef GIMP_UNSTABLE
            g_printerr ("unexpected/unknown layer property: %d (skipping)\n",
-@@ -3970,6 +3992,15 @@ xcf_load_layer (XcfInfo    *info,
+@@ -3970,6 +3996,15 @@ xcf_load_layer (XcfInfo    *info,
    if (! floating && base_type == GIMP_GRAY)
      gimp_layer_fix_format_space (layer, FALSE, FALSE);
  
@@ -18368,7 +20238,7 @@ index 63e2a71..1aa7618 100644
    /* read the hierarchy and layer mask offsets */
    cur_offset = info->cp;
    xcf_read_offset (info, &hierarchy_offset,  1);
-@@ -4110,6 +4141,8 @@ xcf_load_layer (XcfInfo    *info,
+@@ -4110,6 +4145,8 @@ xcf_load_layer (XcfInfo    *info,
    return layer;
  
   error:
@@ -18377,7 +20247,7 @@ index 63e2a71..1aa7618 100644
    info->selected_layers = g_list_remove (info->selected_layers, layer);
    info->linked_layers   = g_list_remove (info->linked_layers, layer);
  
-@@ -5806,6 +5839,39 @@ xcf_skip_unknown_prop (XcfInfo *info,
+@@ -5806,6 +5843,39 @@ xcf_skip_unknown_prop (XcfInfo *info,
    return TRUE;
  }
  
@@ -18556,4 +20426,461 @@ index 73d6acb..bd75c92 100644
 +
      case PROP_END:
        size = 0;
+ 
+diff --git a/app/xcf/xcf.c b/app/xcf/xcf.c
+index c712e5b..dfbcfe4 100644
+--- a/app/xcf/xcf.c
++++ b/app/xcf/xcf.c
+@@ -19,6 +19,9 @@
+ 
+ #include <errno.h>
+ #include <stdlib.h>
++#ifdef __GLIBC__
++#include <malloc.h>
++#endif
+ #include <string.h>
+ 
+ #include <gdk-pixbuf/gdk-pixbuf.h>
+@@ -32,6 +35,9 @@
+ #include "core/gimp.h"
+ #include "core/gimpimage.h"
+ #include "core/gimpdrawable.h"
++#include "core/gimpitem.h"
++#include "core/chopgimp-animation.h"
++#include "core/chopgimp-memory.h"
+ #include "core/gimpparamspecs.h"
+ #include "core/gimpprogress.h"
+ 
+@@ -58,6 +64,7 @@ static GimpValueArray * xcf_load_invoker (GimpProcedure         *procedure,
+                                           GimpProgress          *progress,
+                                           const GimpValueArray  *args,
+                                           GError               **error);
++static void             chopgimp_autosave_init (Gimp                  *gimp);
+ static GimpValueArray * xcf_save_invoker (GimpProcedure         *procedure,
+                                           Gimp                  *gimp,
+                                           GimpContext           *context,
+@@ -228,6 +235,8 @@ xcf_init (Gimp *gimp)
+                                                           GIMP_PARAM_READWRITE));
+   gimp_plug_in_manager_add_procedure (gimp->plug_in_manager, proc);
+   g_object_unref (procedure);
++
++  chopgimp_autosave_init (gimp);
+ }
+ 
+ void
+@@ -419,6 +428,395 @@ xcf_load_invoker (GimpProcedure         *procedure,
+   return return_vals;
+ }
+ 
++/*  ChopGimp 4.6.0 (12.10): safe save of a local XCF.  The image is
++ *  written to a temporary file next to the target, read back (every
++ *  tile is decoded) and compared with the image (size, precision,
++ *  layer names, channels, paths), then
++ *  renamed over the target in one step.  The previous version is kept
++ *  as « name.xcf~ ».  Any failure leaves the user's file untouched.
++ *  CHOPGIMP_NO_SAFE_SAVE=1: GIMP's own g_file_replace();
++ *  CHOPGIMP_NO_SAVE_VERIFY=1: no read back;
++ *  CHOPGIMP_NO_XCF_BACKUP=1: no « .xcf~ ».
++ */
++static gchar *
++chopgimp_xcf_signature (GimpImage *image)
++{
++  GString *str = g_string_new (NULL);
++  GList   *list;
++  GList   *iter;
++
++  g_string_append_printf (str, "%d %d %d %d|",
++                          gimp_image_get_width (image),
++                          gimp_image_get_height (image),
++                          gimp_image_get_base_type (image),
++                          gimp_image_get_precision (image));
++
++  list = gimp_image_get_layer_list (image);
++  for (iter = list; iter; iter = g_list_next (iter))
++    {
++      GimpItem *item = iter->data;
++
++      /*  not the geometry: an animated layer shows frame 0 when the
++       *  file is opened, its position and size may change
++       */
++      g_string_append_printf (str, "L%s|", gimp_object_get_name (item));
++    }
++  g_list_free (list);
++
++  list = gimp_image_get_channel_list (image);
++  g_string_append_printf (str, "C%u|", g_list_length (list));
++  g_list_free (list);
++
++  list = gimp_image_get_path_list (image);
++  g_string_append_printf (str, "P%u", g_list_length (list));
++  g_list_free (list);
++
++  return g_string_free (str, FALSE);
++}
++
++static gboolean
++chopgimp_xcf_verify (Gimp       *gimp,
++                     GimpImage  *image,
++                     GFile      *tmp,
++                     GFile      *file,
++                     GError    **error)
++{
++  GInputStream *input;
++  GimpImage    *copy     = NULL;
++  gboolean      ok       = FALSE;
++  GError       *my_error = NULL;
++
++  input = G_INPUT_STREAM (g_file_read (tmp, NULL, &my_error));
++  if (input)
++    {
++      copy = xcf_load_stream (gimp, input, file, NULL, &my_error);
++      g_object_unref (input);
++    }
++
++  if (copy)
++    {
++      gchar *a = chopgimp_xcf_signature (image);
++      gchar *b = chopgimp_xcf_signature (copy);
++
++      ok = ! strcmp (a, b);
++
++      g_free (a);
++      g_free (b);
++      g_object_unref (copy);
++
++#ifdef __GLIBC__
++      /*  give the pages of the read-back copy back to the system  */
++      malloc_trim (0);
++#endif
++    }
++
++  if (! ok)
++    g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_FAILED,
++                 _("« %s » n'a pas été enregistré : le fichier écrit ne se "
++                   "relit pas à l'identique (%s). Le fichier précédent est "
++                   "intact."),
++                 gimp_file_get_utf8_name (file),
++                 my_error ? my_error->message : "structure");
++
++  g_clear_error (&my_error);
++
++  return ok;
++}
++
++/*  TRUE when the safe path handled the save (success or not); FALSE:
++ *  use GIMP's own path (remote file, symbolic or hard link, no write
++ *  access to the folder...)
++ */
++static gboolean
++chopgimp_xcf_safe_save (Gimp          *gimp,
++                        GimpImage     *image,
++                        GFile         *file,
++                        GimpProgress  *progress,
++                        gboolean      *success,
++                        GError       **error)
++{
++  GFileInfo     *info   = NULL;
++  GFile         *parent;
++  GFile         *tmp;
++  GOutputStream *output;
++  gchar         *name;
++  gboolean       exists = FALSE;
++  GError        *my_error = NULL;
++
++  if (g_getenv ("CHOPGIMP_NO_SAFE_SAVE") || ! g_file_is_native (file))
++    return FALSE;
++
++  parent = g_file_get_parent (file);
++  if (! parent)
++    return FALSE;
++
++  info = g_file_query_info (file,
++                            G_FILE_ATTRIBUTE_STANDARD_TYPE ","
++                            G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK ","
++                            G_FILE_ATTRIBUTE_UNIX_MODE ","
++                            G_FILE_ATTRIBUTE_UNIX_NLINK,
++                            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
++  if (info)
++    {
++      exists = TRUE;
++
++      if (g_file_info_get_is_symlink (info) ||
++          g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR ||
++          (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_NLINK) &&
++           g_file_info_get_attribute_uint32 (info,
++                                             G_FILE_ATTRIBUTE_UNIX_NLINK) > 1))
++        {
++          g_object_unref (info);
++          g_object_unref (parent);
++          return FALSE;
++        }
++    }
++
++  {
++    gchar *base = g_file_get_basename (file);
++
++    name = g_strdup_printf (".%s.chopgimp-%08x.tmp", base, g_random_int ());
++    g_free (base);
++  }
++  tmp = g_file_get_child (parent, name);
++  g_free (name);
++  g_object_unref (parent);
++
++  output = G_OUTPUT_STREAM (g_file_create (tmp, G_FILE_CREATE_NONE,
++                                           NULL, NULL));
++  if (! output)
++    {
++      /*  e.g. a folder without write access: GIMP's own path  */
++      g_clear_object (&info);
++      g_object_unref (tmp);
++      return FALSE;
++    }
++
++  *success = xcf_save_stream (gimp, image, output, file, progress, error);
++  g_object_unref (output);
++
++  if (*success && ! g_getenv ("CHOPGIMP_NO_SAVE_VERIFY"))
++    *success = chopgimp_xcf_verify (gimp, image, tmp, file, error);
++
++  /*  keep the permissions of the replaced file  */
++  if (*success && info &&
++      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_MODE))
++    g_file_set_attribute_uint32 (tmp, G_FILE_ATTRIBUTE_UNIX_MODE,
++                                 g_file_info_get_attribute_uint32 (info,
++                                                                   G_FILE_ATTRIBUTE_UNIX_MODE),
++                                 G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
++                                 NULL, NULL);
++
++  /*  the previous version, as « name.xcf~ » (a failure here doesn't
++   *  stop the save: the user's file is still replaced atomically)
++   */
++  if (*success && exists && ! g_getenv ("CHOPGIMP_NO_XCF_BACKUP"))
++    {
++      gchar *path   = g_file_get_path (file);
++      gchar *backup = g_strconcat (path, "~", NULL);
++      GFile *bfile  = g_file_new_for_path (backup);
++
++      g_file_copy (file, bfile,
++                   G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS,
++                   NULL, NULL, NULL, NULL);
++
++      g_object_unref (bfile);
++      g_free (backup);
++      g_free (path);
++    }
++
++  if (*success)
++    {
++      /*  one rename: the target is either the old or the new file  */
++      if (! g_file_move (tmp, file,
++                         G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS,
++                         NULL, NULL, NULL, &my_error))
++        {
++          *success = FALSE;
++          g_propagate_prefixed_error (error, my_error,
++                                      _("Error writing '%s': "),
++                                      gimp_file_get_utf8_name (file));
++        }
++    }
++
++  if (! *success)
++    g_file_delete (tmp, NULL, NULL);
++
++  g_clear_object (&info);
++  g_object_unref (tmp);
++
++  return TRUE;
++}
++
++/*  ChopGimp 4.6.0 (12.10): silent automatic save of the modified images,
++ *  every CHOPGIMP_AUTOSAVE_MIN minutes (5), in its own folder
++ *  (<user data>/ChopGimp/autosave), never over the user's file and
++ *  without changing the image's state (still « modified »).  Skipped
++ *  during a gesture or a playback, and for images over 300 MB (the save
++ *  runs in the interface thread).  An image saved by the user (« clean »)
++ *  removes its copy; copies older than 7 days are deleted at start-up.
++ *  CHOPGIMP_NO_AUTOSAVE=1: none.
++ */
++#define AUTOSAVE_KEY        "chopgimp-autosave"
++#define AUTOSAVE_MAX_BYTES  ((gint64) 300 << 20)
++#define AUTOSAVE_MAX_AGE    (7 * 24 * 3600)
++
++typedef struct
++{
++  gchar    *path;
++  gboolean  pending;
++} AutoSave;
++
++static gchar *
++chopgimp_autosave_dir (void)
++{
++  return g_build_filename (g_get_user_data_dir (), "ChopGimp", "autosave", NULL);
++}
++
++static void
++chopgimp_autosave_free (AutoSave *as)
++{
++  g_free (as->path);
++  g_slice_free (AutoSave, as);
++}
++
++static void
++chopgimp_autosave_dirty (GimpImage *image,
++                         gint       dirty_mask,
++                         AutoSave  *as)
++{
++  as->pending = TRUE;
++}
++
++static void
++chopgimp_autosave_clean (GimpImage *image,
++                         gint       dirty_mask,
++                         AutoSave  *as)
++{
++  as->pending = FALSE;
++
++  if (as->path)
++    g_unlink (as->path);
++}
++
++static AutoSave *
++chopgimp_autosave_get (GimpImage *image)
++{
++  AutoSave *as = g_object_get_data (G_OBJECT (image), AUTOSAVE_KEY);
++
++  if (! as)
++    {
++      gchar *dir  = chopgimp_autosave_dir ();
++      gchar *name = g_strdup_printf ("image-%d-%08x.xcf",
++                                     gimp_image_get_id (image),
++                                     g_random_int ());
++
++      as = g_slice_new0 (AutoSave);
++      as->path    = g_build_filename (dir, name, NULL);
++      as->pending = gimp_image_is_dirty (image);
++
++      g_free (name);
++      g_free (dir);
++
++      g_object_set_data_full (G_OBJECT (image), AUTOSAVE_KEY, as,
++                              (GDestroyNotify) chopgimp_autosave_free);
++      g_signal_connect (image, "dirty",
++                        G_CALLBACK (chopgimp_autosave_dirty), as);
++      g_signal_connect (image, "clean",
++                        G_CALLBACK (chopgimp_autosave_clean), as);
++    }
++
++  return as;
++}
++
++static gboolean
++chopgimp_autosave_timeout (gpointer data)
++{
++  Gimp  *gimp = data;
++  GList *list;
++
++  if (chopgimp_memory_gesture_active ())
++    return G_SOURCE_CONTINUE;
++
++  for (list = gimp_get_image_iter (gimp); list; list = g_list_next (list))
++    {
++      GimpImage     *image = list->data;
++      AutoSave      *as    = chopgimp_autosave_get (image);
++      GFile         *file;
++      GOutputStream *output;
++      gint64         gui   = 0;
++
++      if (! as->pending                                  ||
++          ! gimp_image_is_dirty (image)                  ||
++          gimp_image_get_display_count (image) == 0      ||
++          chopgimp_anim_is_playing (image)               ||
++          gimp_object_get_memsize (GIMP_OBJECT (image), &gui) > AUTOSAVE_MAX_BYTES)
++        continue;
++
++      file   = g_file_new_for_path (as->path);
++      output = G_OUTPUT_STREAM (g_file_replace (file, NULL, FALSE,
++                                                G_FILE_CREATE_PRIVATE,
++                                                NULL, NULL));
++      if (output)
++        {
++          GError *error = NULL;
++
++          /*  g_file_replace(): the previous copy stays until the new
++           *  one is complete
++           */
++          if (xcf_save_stream (gimp, image, output, file, NULL, &error))
++            as->pending = FALSE;
++
++          g_clear_error (&error);
++          g_object_unref (output);
++        }
++
++      g_object_unref (file);
++    }
++
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++chopgimp_autosave_init (Gimp *gimp)
++{
++  const gchar *env = g_getenv ("CHOPGIMP_AUTOSAVE_MIN");
++  gint         min = env ? atoi (env) : 5;
++  gchar       *dir;
++  GDir        *gdir;
++
++  if (gimp->no_interface || g_getenv ("CHOPGIMP_NO_AUTOSAVE") || min <= 0)
++    return;
++
++  dir = chopgimp_autosave_dir ();
++  g_mkdir_with_parents (dir, 0700);
++
++  /*  old copies (other sessions)  */
++  if ((gdir = g_dir_open (dir, 0, NULL)))
++    {
++      const gchar *name;
++      gint64       now = g_get_real_time () / G_USEC_PER_SEC;
++
++      while ((name = g_dir_read_name (gdir)))
++        {
++          gchar     *path = g_build_filename (dir, name, NULL);
++          GStatBuf   st;
++
++          if (g_str_has_prefix (name, "image-") &&
++              g_stat (path, &st) == 0 && now - st.st_mtime > AUTOSAVE_MAX_AGE)
++            g_unlink (path);
++
++          g_free (path);
++        }
++
++      g_dir_close (gdir);
++    }
++
++  g_free (dir);
++
++  g_timeout_add_seconds (min * 60, chopgimp_autosave_timeout, gimp);
++}
++
+ static GimpValueArray *
+ xcf_save_invoker (GimpProcedure         *procedure,
+                   Gimp                  *gimp,
+@@ -439,11 +837,14 @@ xcf_save_invoker (GimpProcedure         *procedure,
+   image = g_value_get_object (gimp_value_array_index (args, 1));
+   file  = g_value_get_object (gimp_value_array_index (args, 2));
+ 
+-  output = G_OUTPUT_STREAM (g_file_replace (file,
+-                                            NULL, FALSE, G_FILE_CREATE_NONE,
+-                                            NULL, &my_error));
+-
+-  if (output)
++  if (chopgimp_xcf_safe_save (gimp, image, file, progress, &success, error))
++    {
++      /*  done (12.10)  */
++    }
++  else if ((output = G_OUTPUT_STREAM (g_file_replace (file,
++                                                      NULL, FALSE,
++                                                      G_FILE_CREATE_NONE,
++                                                      NULL, &my_error))))
+     {
+       success = xcf_save_stream (gimp, image, output, file, progress, error);
  

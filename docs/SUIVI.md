@@ -1775,6 +1775,94 @@ Patchs 0170 à 0173 (nouveaux commits, aucun patch réécrit).
 - Outil Dégradé sur un dégradé libre : mêmes règles de sélection et de couleur que le Filet ; textes d'aide à jour (T15).
 - Non fait : l'outil Pipette (I) remplace toujours le filet d'un objet sélectionné par une couleur unie (comme Illustrator) — utiliser Ctrl+clic dans le Filet ; pas de rectangle de sélection dans l'outil Dégradé.
 
+## 4.6.0 — Animation complète, fluidité des effets, mémoire
+
+Plan et cases : [`docs/PLAN-4.6-ANIMATION.md`](PLAN-4.6-ANIMATION.md) (lots 1 à 13, restes R1 à R13). Paquet LTO + PGO installé, 493 tests batch passés.
+
+### Fait
+- **Ligne de temps façon montage** (lot 1) : zone d'ancrage en bas sur toute la largeur, règle, zoom, plage, repères, une ligne par calque (œil, verrou, solo, couleur de type), propriétés dépliables, barre de propriétés, transport complet, démarrage guidé ; menu Animation réduit à l'import / export / caméra / pelure d'oignon ; BD toujours masquée.
+- **Clés par propriété** (lot 2) : ⏱ par propriété et par réglage d'effet, ◆ adouci / ▲ linéaire / ■ maintenu, éditeur de courbes, ● Enreg. (cadre rouge), calques parents par laisse, reprise des clés 4.4.
+- **Image par image** (lot 3), **vectoriel animé** objet par objet, morphing, tracé progressif, net sous les os (lot 4), **pantin avancé** (lot 5 : IK, points fixes, limites, contraintes, ressorts, maillage, os intelligents, influence peinte, contrôleurs, poses, pantins tout faits, 2,5D, reprise).
+- **Automatismes et effets** (lots 6–7) : cycles (marche de face / de profil), physique, synchronisation labiale (Rhubarb 1.13.0), tremblement, 17 préréglages, texte animé, occurrences.
+- **Son et export** (lot 8) : forme d'onde, écoute au glisser, flou de mouvement, MP4 / WebM transparent / GIF / WebP / APNG / sprites / réseaux, import dans l'image ouverte ; Windows : ffmpeg et greffons GStreamer H.264 / AAC embarqués.
+- **Animations longues** (lot 10) : aperçu ½ / ¼, cache disque, export en arrière-plan, montage de scènes, images rognées à leur dessin.
+- **Fluidité et mémoire** (lots 11–13, détail plus bas) ; Outil Zoom : clic rapide = clic (lot 9).
+- Docs : GUIDE (chapitre Animation réécrit par tâches), README, CREDITS (FFmpeg, x264, Rhubarb / PocketSphinx).
+
+### Contrôle final (paquet installé)
+- **Banc graphique** (captures relues) : espace de travail Animation, zone du bas, ligne de temps (E1–E8), menu réduit, couleurs de type (ligne de temps et Calques), sous-lignes ⏱, démarrage guidé ; R2 vus : ⏱ d'un réglage d'effet jamais animé (pose la 1re clé), flèches du Déplacement en enregistrement (clé de position), clé de mode ■ posée depuis Calques en enregistrement, Ctrl+C / Ctrl+V de clés (pointeur sur la ligne de temps) ; R5b : os appliqués dès l'ouverture ; R4 : calque vectoriel plié par les os, net ; marche de face (plus de ciseaux).
+- **Correctifs de cette passe** : réglages d'effet affichés sous leur nom traduit (« Taille X » au lieu de « std-dev-x » ; `chopgimp_fx_get_nick`, `chopgimp-animation-rig.c`, `chopgimp-timeline.c`, `CHOPGIMP_NO_FX_NICK`) ; dialogue « Importer une animation » plus haut que l'écran (900 px) : la case « Ajouter à l'image ouverte » était invisible → case sur la ligne de la cadence et hauteur bornée à l'écran (`chopgimp_animation.py`, `_fit_to_screen`).
+- **Anciens fichiers 4.4** : scène construite et rendue par le binaire 4.4.0 (`dist/ChopGimp-4.4.0.flatpak`, lancé par `--app-path`) : image par image, mouvement avec pivot, parent, os, courbe Bézier, flou animé, plus `pantin.xcf` d'époque : 22 images rouvertes par la 4.6.0 **identiques à l'octet près**.
+- **Mesures** (`heavy.xcf`, paquet LTO avec le patch GEGL 0008, `bench-all.sh`, CPU total s / délai p95 ms) : déplacement **1,35–1,41 / 2–3** (lot 13 : 2,22 / 3 sans le patch, 2,40 / 5 avec, sans LTO) ; trait 1,9–2,2 / 2 (2,43–2,71) ; curseur du Flou **26,9 / 14** (31,1 / 19 ; 28,1 / 15 sans LTO) sur la seule passe valide : le geste du banc rate la poignée 2 fois sur 3 (fenêtre du filtre lente à paraître ; à fiabiliser) ; zoom, défilement, masquer : inchangés (0,1–0,45 s).
+
+### Non fait (voir restes R1–R13 du plan)
+- R2 : aperçu de la grille de transformation sur calque animé, colonnes de panneaux défilables (zone du bas très haute → panneaux du haut coupés, constaté au banc en 1600 × 900).
+- R3 : pot de peinture / dégradé sur image rognée, export en arrière-plan et montage non vus au banc, lecture ½ / ¼ avec projection en tâche de fond.
+- R4 : copier / coller et courbe des clés d'objet, outil des indices de forme, clé automatique Aspect / opacité, redessin partiel.
+- R5 / R5b : points fixes aux autres outils, IK de la partie tirée, maillage + os, maillage vectoriel, ligne des clés de maillage, etc.
+- R6 : quadrupède / oiseau dans les cycles, physique avec parents ou murs, Rhubarb anglais seulement, pas d'aarch64.
+- R8 : pistes son multiples. R11–R13 : cache par niveau, flou IIR vectorisé, rendu en arrière-plan par défaut, éviction par priorités, annulation sur disque, ouverture paresseuse, enregistrement en arrière-plan.
+- Bascule multi-fenêtres non testée ; Windows : pas de script clangcheck dans le dépôt (vérification Windows = CI `windows.yml`) ; correctif du dialogue d'import non vu au banc (le greffon installé est l'ancien : à revoir après la compilation complète).
+
+## 4.6.0 — Lot 13 : effets de calque (fusion, déplacement, curseur d'effet)
+
+Détail et cases : `docs/PLAN-4.6-ANIMATION.md` (lot 13, reste R13). Diagnostic par échantillonnage gdb des gestes (le Lot 11 attribuait la lenteur au recalcul de l'effet : faux pour le déplacement).
+
+| `heavy.xcf`, binaire de dev, `bench-all.sh` (médiane de 3) : CPU total s / délai p95 ms | Avant | Après | Après + patch GEGL 0008 | `CHOPGIMP_NO_DRAFT_AREA_OPS=1` |
+|---|---|---|---|---|
+| Déplacer le calque | 5,08 / 30 | **2,22 / 3** | 2,40 / 5 | 4,76 / 16 |
+| Curseur du Flou gaussien | 43,8 / 60 | **31,1 / 19** | **28,1 / 15** | 45,7 / 65 |
+| Trait (gomme) | 3,22 / 4 | 2,43 / 3 | 2,71 / 3 | 2,95 / 4 |
+| Ouverture (bruit 40–53 s ce jour-là) | 42,5 / 241 | 40,6 / 194 | 51,2 / 235 | 53,3 / 230 |
+
+- **Biseau brouillonnable** (`app/gegl/gimp-gegl-graph-lock.c`) : son graphe « chanfrein lisse » (`gegl:bilateral-filter`, `gegl:mean-curvature-blur`) rendait toute l'image non brouillonnable, donc chaque geste à pleine résolution ; déplacement −56 %.
+- **Curseur d'effet en brouillon par défaut** : le filtre en cours d'édition tient l'image « en action » 1 s (`gimp_projection_note_activity_hold()`), brouillons pendant le glisser, pleine résolution au repos ; plus de brouillon à l'ouverture d'un fichier. `CHOPGIMP_NO_DRAFT_FILTER_EDIT=1`, `CHOPGIMP_DRAFT_FILTER_EDIT_MS`.
+- **Patch GEGL 0008** : flou IIR par blocs de 32 lignes / colonnes (le verrou du tampon prenait la moitié du temps des fils) ; identique au bit près ; 54,8 → 46,3 s CPU par glisser (modules recompilés, `GEGL_PATH`) ; à valider dans le paquet LTO.
+- **Fusion des effets** : existante (3.25.1) ; interrupteur `CHOPGIMP_NO_FX_FUSION=1` (et `CHOPGIMP_NO_FUSED_STYLES=1`, annoncé alors mais absent du code) ; plans gardés quand un autre filtre change (`CHOPGIMP_NO_FX_KEEP_PLANES=1`).
+- **Déplacement sans recalcul** : déjà vrai (effets en coordonnées du calque, gardés avant le décalage) : pas d'interrupteur `CHOPGIMP_NO_FX_TRANSLATE_CACHE`.
+- **Étude OpenGL** : `docs/dev/ETUDE-OPENGL.md` — recommandation : ne pas faire (zoom / défilement déjà à 0,1–0,4 s CPU et p95 ≤ 2 ms).
+- Tests batch 4.6.0 « Lot 13 » (fusion = filtres un par un, réglages, déplacement, flou IIR) ; bloc 4.6.0 : 75 OK, 3 échecs d'environnement déjà connus.
+
+## 4.6.0 — Lot 12 : gestion de la mémoire
+
+Détail et cases : `docs/PLAN-4.6-ANIMATION.md` (lot 12, reste R12). Règle « risques réduits » : un interrupteur `CHOPGIMP_NO_…` par point, aucun ne peut abîmer un fichier de l'utilisateur.
+
+| `heavy.xcf`, binaire de dev (batch : `l12_bench.py` ; gestes : `bench-all.sh`, médiane de 3) | Avant | Après | Interrupteurs coupés |
+|---|---|---|---|
+| Ouverture (batch) | 0,53 s | 0,50 s | 0,56 s |
+| Rendu complet (batch, bruit de la machine) | 32–39 s | 24–32 s | 25 s |
+| Enregistrement XCF (41 Mo) | 1,1–1,3 s | 2,2–2,5 s (relecture comprise) ; 1,1 s sans relecture | 1,0 s |
+| Mémoire résidente après rendu / après enregistrement | 1,65–1,70 / 1,65–1,70 Go | 1,65–1,70 / 1,93–2,00 Go (relecture, réutilisée ensuite) | 1,66 / 1,66 Go |
+| Gestes : trait / déplacer / curseur Flou / ouverture (CPU total s, p95 ms) | 2,08·3 / 5,73·23 / 43,3·26 / 24,8·118 (lot 11) | 2,12·3 / 4,64·17 / 43,7·27 / 26,6·137 | — |
+
+- **Indicateur mémoire** (`app/display/chopgimp-statusbar-memory.c`) : « Mém. … » dans la barre d'état, détail par poste, **Libérer** (vu au banc : cache 67,9 → 33,6 Mo, 7,5 Mo rendus), **Analyser la précision** (image 32 bits issue de 8 bits : « 8 bits, −23 Mo », puis le dialogue de conversion de GIMP).
+- **Enregistrement sûr** (`app/xcf/xcf.c`) : temporaire → relecture → `.xcf~` → renommage ; **sauvegarde automatique** toutes les 5 min dans `<données>/ChopGimp/autosave` (vu au banc : copie écrite, image toujours « modifiée », fichier d'origine intact ; copie supprimée à l'enregistrement).
+- **Veille mémoire**, rattachement du cache de lecture d'animation, **vignettes différées** pendant les gestes / la lecture, **dossier d'échange** vérifié (`app/core/chopgimp-memory.c`, `app/gegl/gimp-gegl.c`).
+- **AVX2** (`app/operations/layer-modes/chopgimp-layermodes-avx2.c`) : Normal + composition union, identique au bit près au repli forcé (`tools/dev/avx2-compare.sh`), gain non mesurable.
+- Tests batch 4.6.0 : copie à l'écriture (4 cas), enregistrement sûr (relu, `.xcf~`, droits, lien, dossier absent), pyramide ½ ¼ ⅛ ; bloc 4.6.0 : 72 OK, 3 échecs d'environnement déjà connus (espace / menus Animation, Rhubarb absent du binaire de dev).
+- Non faits (R12) : priorités d'éviction, annulation déportée, ouverture à la demande, enregistrement en arrière-plan.
+
+## 4.6.0 — Lot 11 : fluidité des effets et des gros fichiers
+
+Détail et cases : `docs/PLAN-4.6-ANIMATION.md` (lot 11, reste R11). Fichier de mesure : `tools/dev/make_heavy_xcf.py` (4000×3000, 30 calques, 10 à effets) ; `bench-all.sh` : geste `curseur-fx`.
+
+| Geste (`heavy.xcf`, médiane de 3) | CPU total avant → après | Fil principal | Délai p95 |
+|---|---|---|---|
+| Trait sur le calque à effets | 9,72 → **2,08 s** | 1,78 → 0,91 s | 9 → 3 ms |
+| Déplacer le calque | 5,96 → 5,73 s | 0,90 → 0,66 s | 12 → 23 ms |
+| Curseur du Flou gaussien | 44,2 → 43,3 s | 4,84 → 4,69 s | 28 → 26 ms |
+| Ouverture | 26,1 → 24,8 s | 3,80 → 3,66 s | 106 → 118 ms |
+
+- **Cache de l'empilement** (`app/core/chopgimp-stack-cache.c`, `gimp_filter_stack_set_cached_below()`) : le rendu des calques sous le calque sélectionné est gardé ; exact (test batch 17 étapes au pixel près). `CHOPGIMP_NO_STACK_CACHE=1`.
+- **Brouillons** : biseau, emboss, distance… acceptés en brouillon approché pendant un geste (affinage inchangé). `CHOPGIMP_NO_DRAFT_AREA_OPS=1`. Brouillon pendant l'édition d'un filtre : optionnel (`CHOPGIMP_DRAFT_FILTER_EDIT=1`), mesuré pire.
+- Vérifiés sans code : cache des effets (visibilité, zoom), réglages mémoire (GIMP adapte déjà à la machine), LTO + PGO prêt. Rendu en arrière-plan laissé désactivé (ouverture 47 s sur le fichier lourd).
+
+## 4.5.2 — Plantage « Effets de calque », numérotation des effets
+
+- **Plantage** (rapport de l'utilisateur, après l'import d'un PDF ; trace : `gtk_cell_layout_set_cell_data_func` ← `_gimp_drawable_tree_view_filter_editor_show`) : à l'ouverture de la fenêtre « Effets de calque » (icône fx d'un calque), le code ChopGimp de numérotation traitait la liste comme un GtkTreeView, alors que celle de GIMP 3.2 est un GtkListBox (`GimpContainerListView`) : lecture de mémoire au hasard, sans effet ou plantage selon les cas. La numérotation n'y avait donc jamais marché.
+- **Numérotation refaite** dans la ligne d'effet elle-même (`app/widgets/gimprowdrawablefilter.c`, T11) : « Flou gaussien (1) », « (2) »… depuis le premier appliqué ; recalculée quand un effet est ajouté, supprimé ou déplacé (signal « filters-changed » du calque). Interrupteur : `CHOPGIMP_NO_FILTER_NUMBERS=1`. L'ancienne fonction de `gimpdrawabletreeview-filters.c` est retirée.
+- Vérifié au banc graphique : calque avec 3 flous gaussiens + bruit, clic sur fx : la fenêtre s'ouvre sans plantage, numéros (1) (2) (3) ; suppression d'un flou : (1) (2), recalés.
+
 ## 4.5.1 — Brosses : réglages par brosse, échelle de « Peinture »
 
 Retours d'utilisation de la 4.5.0 (2026-12-01) : « à 90 % c'est déjà presque vide, l'échelle n'est pas du tout bonne » ; « je veux que les brosses aient des réglages par défaut » ; « où sont les nouvelles brosses ? ».

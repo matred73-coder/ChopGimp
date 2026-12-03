@@ -1,0 +1,177 @@
+From: ChopGimp <mathieu.redon@proton.me>
+Subject: [PATCH] gblur-1d: IIR passes read and write blocks of rows / columns
+
+The IIR passes of gegl:gblur-1d called gegl_buffer_get () and
+gegl_buffer_set () once per row (horizontal pass) and once per one pixel
+wide column (vertical pass). A column touches a tile every 64 rows, and
+the threads blurring the columns of a large layer spent most of their
+time waiting for the buffer's lock (sampled while dragging the size
+slider of Gaussian Blur on a 2600x2000 layer: 50 % of the samples in
+pthread_mutex_lock () under gegl_buffer_set ()).
+
+Both passes now read and write blocks of 32 rows (columns); each row
+(column) is still copied to its own array and blurred by the same
+function: outputs are bit-identical (checked: same checksum with the old
+and new module, gaussian-blur std-dev 20 on a corner, 8-bit).
+
+Measured (ChopGimp heavy.xcf, one drag of the Gaussian Blur size slider,
+process CPU): 54.8 s -> 46.3 s.
+---
+diff --git a/operations/common/gblur-1d.c b/operations/common/gblur-1d.c
+index cadd6ec..97db243 100644
+--- a/operations/common/gblur-1d.c
++++ b/operations/common/gblur-1d.c
+@@ -24,6 +24,7 @@
+  */
+ 
+ #include "config.h"
++#include <string.h>
+ #include <glib/gi18n-lib.h>
+ 
+ #ifdef GEGL_PROPERTIES
+@@ -601,6 +602,15 @@ iir_young_blur_1D_rgbA (gfloat           *buf,
+     }
+ }
+ 
++/* ChopGimp: the rows (columns) are read and written by blocks of
++ * IIR_BLOCK, instead of one gegl_buffer_get () / gegl_buffer_set () per
++ * row (column): a one pixel wide column touches a tile per 64 rows, and
++ * the threads processing the columns of a large image spent most of
++ * their time waiting for the buffer's lock.  Each row (column) is
++ * blurred exactly as before, from a copy in its own array.
++ */
++#define IIR_BLOCK 32
++
+ static void
+ iir_young_hor_blur (IirYoungBlur1dFunc   real_blur_1D,
+                     GeglBuffer          *src,
+@@ -612,31 +622,45 @@ iir_young_hor_blur (IirYoungBlur1dFunc   real_blur_1D,
+                     const Babl          *format,
+                     gint                 level)
+ {
+-  GeglRectangle  cur_row = *rect;
+-  const gint     nc = babl_format_get_n_components (format);
+-  gfloat        *row = g_new (gfloat, (3 + rect->width + 3) * nc);
+-  gdouble       *tmp = g_new (gdouble, (3 + rect->width + 3) * nc);
+-  gint           v;
++  const gint     nc     = babl_format_get_n_components (format);
++  const gint     stride = rect->width * nc;
++  gfloat        *row    = g_new (gfloat, (3 + rect->width + 3) * nc);
++  gdouble       *tmp    = g_new (gdouble, (3 + rect->width + 3) * nc);
++  gfloat        *block  = g_new (gfloat, (gsize) MIN (IIR_BLOCK, rect->height) *
++                                         stride);
++  GeglRectangle  cur    = *rect;
++  gint           v0;
++
++  for (v0 = 0; v0 < rect->height; v0 += IIR_BLOCK)
++    {
++      gint v;
+ 
+-  cur_row.height = 1;
++      cur.y      = rect->y + v0;
++      cur.height = MIN (IIR_BLOCK, rect->height - v0);
+ 
+-  for (v = 0; v < rect->height; v++)
+-    {
+-      const gfloat *iminus;
+-      const gfloat *uplus;
++      gegl_buffer_get (src, &cur, 1.0/(1<<level), format, block,
++                       stride * sizeof (gfloat), GEGL_ABYSS_NONE);
++
++      for (v = 0; v < cur.height; v++)
++        {
++          const gfloat *iminus;
++          const gfloat *uplus;
+ 
+-      cur_row.y = rect->y + v;
++          memcpy (&row[3 * nc], &block[(gsize) v * stride],
++                  stride * sizeof (gfloat));
+ 
+-      gegl_buffer_get (src, &cur_row, 1.0/(1<<level), format, &row[3 * nc],
+-                       GEGL_AUTO_ROWSTRIDE, GEGL_ABYSS_NONE);
++          get_boundaries (policy, row, rect->width, nc, &iminus, &uplus);
++          real_blur_1D (row, tmp, b, m, iminus, uplus, rect->width, nc, policy);
+ 
+-      get_boundaries (policy, row, rect->width, nc, &iminus, &uplus);
+-      real_blur_1D (row, tmp, b, m, iminus, uplus, rect->width, nc, policy);
++          memcpy (&block[(gsize) v * stride], &row[3 * nc],
++                  stride * sizeof (gfloat));
++        }
+ 
+-      gegl_buffer_set (dst, &cur_row, level, format, &row[3 * nc],
+-                       GEGL_AUTO_ROWSTRIDE);
++      gegl_buffer_set (dst, &cur, level, format, block,
++                       stride * sizeof (gfloat));
+     }
+ 
++  g_free (block);
+   g_free (tmp);
+   g_free (row);
+ }
+@@ -652,31 +676,49 @@ iir_young_ver_blur (IirYoungBlur1dFunc   real_blur_1D,
+                     const Babl          *format,
+                     gint                 level)
+ {
+-  GeglRectangle  cur_col = *rect;
+-  const gint     nc = babl_format_get_n_components (format);
+-  gfloat        *col = g_new (gfloat, (3 + rect->height + 3) * nc);
+-  gdouble       *tmp = g_new (gdouble, (3 + rect->height + 3) * nc);
+-  gint           i;
++  const gint     nc    = babl_format_get_n_components (format);
++  gfloat        *col   = g_new (gfloat, (3 + rect->height + 3) * nc);
++  gdouble       *tmp   = g_new (gdouble, (3 + rect->height + 3) * nc);
++  gfloat        *block = g_new (gfloat, (gsize) MIN (IIR_BLOCK, rect->width) *
++                                        rect->height * nc);
++  GeglRectangle  cur   = *rect;
++  gint           u0;
++
++  for (u0 = 0; u0 < rect->width; u0 += IIR_BLOCK)
++    {
++      gint stride;
++      gint u;
+ 
+-  cur_col.width = 1;
++      cur.x     = rect->x + u0;
++      cur.width = MIN (IIR_BLOCK, rect->width - u0);
++      stride    = cur.width * nc;
+ 
+-  for (i = 0; i < rect->width; i++)
+-    {
+-      const gfloat *iminus;
+-      const gfloat *uplus;
++      gegl_buffer_get (src, &cur, 1.0/(1<<level), format, block,
++                       stride * sizeof (gfloat), GEGL_ABYSS_NONE);
+ 
+-      cur_col.x = rect->x + i;
++      for (u = 0; u < cur.width; u++)
++        {
++          const gfloat *iminus;
++          const gfloat *uplus;
++          gint          v;
+ 
+-      gegl_buffer_get (src, &cur_col, 1.0/(1<<level), format, &col[3 * nc],
+-                       GEGL_AUTO_ROWSTRIDE, GEGL_ABYSS_NONE);
++          for (v = 0; v < rect->height; v++)
++            memcpy (&col[(3 + v) * nc], &block[(gsize) v * stride + u * nc],
++                    nc * sizeof (gfloat));
+ 
+-      get_boundaries (policy, col, rect->height, nc, &iminus, &uplus);
+-      real_blur_1D (col, tmp, b, m, iminus, uplus, rect->height, nc, policy);
++          get_boundaries (policy, col, rect->height, nc, &iminus, &uplus);
++          real_blur_1D (col, tmp, b, m, iminus, uplus, rect->height, nc, policy);
++
++          for (v = 0; v < rect->height; v++)
++            memcpy (&block[(gsize) v * stride + u * nc], &col[(3 + v) * nc],
++                    nc * sizeof (gfloat));
++        }
+ 
+-      gegl_buffer_set (dst, &cur_col, level, format, &col[3 * nc],
+-                       GEGL_AUTO_ROWSTRIDE);
++      gegl_buffer_set (dst, &cur, level, format, block,
++                       stride * sizeof (gfloat));
+     }
+ 
++  g_free (block);
+   g_free (tmp);
+   g_free (col);
+ }

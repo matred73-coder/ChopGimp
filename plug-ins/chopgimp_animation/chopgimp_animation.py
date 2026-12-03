@@ -14,6 +14,12 @@ Importer une animation… GIF / WebP / PNG animés (durées reprises), ou une
 Importer un son…        piste son de l'animation (forme d'onde dans la
                         ligne de temps, lecture, export vidéo)
 
+4.6.0 (Lot 8) : préréglages (Réseaux sociaux, Web, Vidéo, Jeu), résumé et
+taille estimée ; flou de mouvement (sous-images, angle d'obturation) ;
+formats réseaux remplis (recadrés) ou ajustés (bandes) ; WebM VP9 avec
+transparence (ffmpeg) ; planche de sprites au format JSON de TexturePacker
+(« hash », lu par Phaser, Pixi…) ; son : volume, muet, décalage.
+
 Les images sont rendues par le cœur (chopgimp-animation-command
 « frame:N »), copiées depuis la projection, puis cadrées par la caméra
 (« camera-matrix:N »). Les images identiques qui se suivent sont fusionnées
@@ -27,6 +33,8 @@ import os
 import re
 import struct
 import sys
+import shutil
+import subprocess
 import tempfile
 import zlib
 
@@ -52,7 +60,7 @@ FORMATS = [
     ("sheet", "Planche de sprites (PNG + JSON)", ".png"),
     ("mp4", "Vidéo MP4 (H.264, lue partout)", ".mp4"),
     ("mp4av1", "Vidéo MP4 (AV1, plus légère)", ".mp4"),
-    ("webm", "Vidéo WebM (VP9, pour le web)", ".webm"),
+    ("webm", "Vidéo WebM (VP9, pour le web, transparence possible)", ".webm"),
     ("webmav1", "Vidéo WebM (AV1)", ".webm"),
 ]
 FMT = {k: (l, e) for k, l, e in FORMATS}
@@ -60,6 +68,23 @@ FMT = {k: (l, e) for k, l, e in FORMATS}
 ASPECTS = [("orig", "Format de l'animation", None), ("1:1", "Carré 1:1 (Instagram)", 1.0),
            ("9:16", "Vertical 9:16 (Stories, Reels, TikTok)", 9 / 16),
            ("16:9", "Horizontal 16:9 (YouTube)", 16 / 9), ("4:5", "Portrait 4:5", 4 / 5)]
+
+FITS = [("fit", "Ajuster (bandes autour)"), ("fill", "Remplir (recadrer au centre)")]
+
+# 8.3 : préréglages du dialogue (format, cadre, ajustement, taille, qualité, son)
+PRESETS = [
+    ("social", "Réseaux sociaux", "MP4 H.264 vertical 9:16, rempli, avec le son : Reels, "
+     "Stories, TikTok (choisir 1:1, 4:5 ou 16:9 dans « Cadre »)",
+     dict(fmt="mp4", aspect="9:16", fit="fill", scale=100, quality=85, sound=True)),
+    ("web", "Web", "WebP animé en boucle : couleurs complètes et transparence, léger",
+     dict(fmt="webp", aspect="orig", fit="fit", scale=100, quality=85, sound=False)),
+    ("video", "Vidéo", "MP4 H.264 au format de l'animation, avec le son : lu partout",
+     dict(fmt="mp4", aspect="orig", fit="fit", scale=100, quality=90, sound=True)),
+    ("game", "Jeu", "Planche de sprites PNG + JSON (format TexturePacker, lu par Phaser, "
+     "Pixi, Godot…)", dict(fmt="sheet", aspect="orig", fit="fit", scale=100, quality=85,
+                           sound=False)),
+    ("custom", "Personnalisé", "Vos propres réglages", None),
+]
 
 SKETCH = "chopgimp-sketch"
 RATE = 48000          # son : 48 kHz stéréo, 16 bits
@@ -95,6 +120,102 @@ def scenes(image):
     return out
 
 
+REEL = "chopgimp-anim-reel"
+
+
+def reel(image):
+    """4.6.0 (10.4) : le montage, des scènes en fichiers XCF séparés
+    assemblées à l'export, dans l'ordre (« . » : cette image). → [chemins]"""
+    p = image.get_parasite(REEL)
+    if p is None:
+        return []
+    text = bytes(p.get_data()).decode("utf-8", "replace")
+    return [l for l in text.splitlines() if l.strip()]
+
+
+def set_reel(image, paths):
+    image.attach_parasite(Gimp.Parasite.new(REEL, Gimp.PARASITE_PERSISTENT,
+                                            list("\n".join(paths).encode("utf-8"))))
+
+
+def reel_path(image, entry):
+    """Un chemin du montage, relatif au dossier de l'image s'il n'est pas absolu."""
+    if entry == "." or os.path.isabs(entry):
+        return entry
+    f = image.get_file()
+    base = f.get_parent().get_path() if f and f.get_parent() else os.getcwd()
+    return os.path.join(base, entry)
+
+
+def render_reel(image, scale, use_camera, aspect, with_sound, fit="fit", blur=0, shutter=180):
+    """Rend chaque scène du montage (sa plage de lecture) et les met bout
+    à bout, à la taille de la première. → (image, résultat, images, son)"""
+    entries = reel(image) or ["."]
+    fps = anim_info(image)[0]
+    out, result, total, audio, has_audio = None, [], [], [], False
+    for n, e in enumerate(entries):
+        path = reel_path(image, e)
+        if path == ".":
+            src = image
+        else:
+            if not os.path.exists(path):
+                raise RuntimeError("Scène introuvable : %s" % path)
+            src = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(path))
+        try:
+            frames = frames_for(src, "play")
+            o, res = render_frames(src, frames, scale, use_camera, aspect,
+                                   progress=0.7 / len(entries), p0=0.7 * n / len(entries),
+                                   label="Scène %d / %d" % (n + 1, len(entries)),
+                                   fit=fit, blur=blur, shutter=shutter)
+            sfps = anim_info(src)[0]
+            if sfps and abs(sfps - fps) > 1e-6 and frames and \
+                    not os.environ.get("CHOPGIMP_NO_REEL_FPS"):
+                # 4.6.0 (R3) : une scène à une autre cadence garde sa durée
+                # (images rééchantillonnées à la cadence du montage)
+                res, frames = retime(res, frames, sfps, fps)
+                a = audio_for_frames(src, frames, fps, sfps) if with_sound else None
+            else:
+                a = audio_for_frames(src, frames, fps) if with_sound else None
+        finally:
+            if src is not image:
+                src.delete()
+        frame_len = int(round(RATE / fps)) * 4
+        if a:
+            has_audio = True
+        audio += a or [bytes(frame_len) for _ in frames]
+        total += frames
+        if out is None:
+            out, result = o, res
+            continue
+        w, h = out.get_width(), out.get_height()
+        for layer, d in res:
+            nl = Gimp.Layer.new_from_drawable(layer, out)
+            out.insert_layer(nl, None, 0)
+            if (nl.get_width(), nl.get_height()) != (w, h):
+                nl.scale(w, h, False)
+            nl.set_offsets(0, 0)
+            result.append([nl, d])
+        o.delete()
+    return out, result, total, (audio if has_audio else None)
+
+
+def retime(res, frames, sfps, fps):
+    """4.6.0 (R3) : [[calque, durée]] d'une scène à sfps → durées à fps
+    (une image trop courte disparaît), et la position (image source,
+    fractionnaire) de chaque image de sortie. → (res, positions)"""
+    out, cum, prev = [], 0, 0
+    for layer, d in res:
+        cum += d
+        end = int(round(cum * fps / sfps))
+        if end > prev:
+            out.append([layer, end - prev])
+        else:
+            layer.get_image().remove_layer(layer)
+        prev = max(prev, end)
+    first = frames[0]
+    return out, [first + i * sfps / fps for i in range(prev)]
+
+
 def frames_for(image, choice):
     """Les images à exporter, dans l'ordre."""
     fps, start, end, length, _cur = anim_info(image)
@@ -113,9 +234,11 @@ def frames_for(image, choice):
     return list(range(start, end + 1))
 
 
-def camera(image, frame):
-    """→ (matrice 3×3 image → sortie, largeur, hauteur) ou None."""
-    txt = anim(image, "camera-matrix:%d" % frame)
+def camera(image, frame, frac=0.0):
+    """→ (matrice 3×3 image → sortie, largeur, hauteur) ou None.
+    frac : sous-image (flou de mouvement)."""
+    txt = anim(image, ("camera-matrix:%d:%.4f" % (frame, frac)) if frac
+               else "camera-matrix:%d" % frame)
     if not txt:
         return None
     v = txt.split()
@@ -143,9 +266,82 @@ def layer_bytes(layer, w, h, fmt="R'G'B'A u8"):
                                         Gegl.AbyssPolicy.NONE))
 
 
-def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0.7):
+def export_copy(image):
+    """4.6.0 (10.3) : une copie fidèle de l'image (mêmes tatouages) dont on
+    rend les images : l'utilisateur continue de travailler pendant l'export.
+    → la copie, ou None (ancien cœur, ou CHOPGIMP_NO_ANIM_EXPORT_COPY)."""
+    if os.environ.get("CHOPGIMP_NO_ANIM_EXPORT_COPY"):
+        return None
+    try:
+        copy = Gimp.Image.get_by_id(int(anim(image, "export-copy") or "0"))
+    except Exception:
+        copy = None
+    return copy if copy is not None and copy.is_valid() else None
+
+
+def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0.7, p0=0.0,
+                  label="Rendu de l'animation", fit="fit", blur=0, shutter=180):
     """Rend les images dans une nouvelle image (un calque par image
     distincte, la première en bas). → (image, [[calque, durée en images]])."""
+    copy = export_copy(image)
+    src = copy or image
+    try:
+        return _render_frames(src, frames, scale, use_camera, aspect, progress, p0, label,
+                              restore=copy is None, fit=fit, blur=blur, shutter=shutter)
+    finally:
+        if copy is not None:
+            copy.delete()
+
+
+def _grab(image, out, f, frac, use_camera):
+    """L'image f (+ frac : sous-image) rendue, cadrée par la caméra, en
+    calque de out (posé en haut)."""
+    anim(image, ("frame:%d:%.4f" % (f, frac)) if frac else "frame:%d" % f)
+    layer = Gimp.Layer.new_from_visible(image, out, "Image %d" % (f + 1))
+    out.insert_layer(layer, None, 0)
+    if use_camera:
+        c = camera(image, f, frac)
+        if c:
+            Gimp.context_push()
+            Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+            layer = layer.transform_matrix(*c[0])
+            Gimp.context_pop()
+            layer.resize_to_image_size()
+    return layer
+
+
+def _motion_blur(image, out, layer, f, w, h, blur, shutter, use_camera):
+    """8.2 : flou de mouvement — la moyenne de « blur » sous-images
+    réparties sur l'ouverture de l'obturateur (180° : une demi-image),
+    en couleurs prémultipliées (la transparence est moyennée aussi)."""
+    fmt = "RaGaBaA float"
+    rect = Gegl.Rectangle.new(0, 0, w, h)
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    acc = np.frombuffer(layer.get_buffer().get(rect, 1.0, fmt, Gegl.AbyssPolicy.NONE),
+                        dtype=np.float32).copy() if np is not None else None
+    for k in range(1, blur):
+        sub = _grab(image, out, f, shutter / 360.0 * k / blur, use_camera)
+        if acc is not None:
+            acc += np.frombuffer(sub.get_buffer().get(rect, 1.0, fmt, Gegl.AbyssPolicy.NONE),
+                                 dtype=np.float32)
+            out.remove_layer(sub)
+        else:
+            # sans numpy : mélange approché (l'alpha s'accumule)
+            sub.set_opacity(100.0 / (k + 1))
+            layer = out.merge_down(sub, Gimp.MergeType.CLIP_TO_IMAGE)
+    if acc is not None:
+        acc /= blur
+        layer.get_buffer().set(rect, fmt, acc.tobytes())
+        layer.update(0, 0, w, h)
+    layer.set_name("Image %d" % (f + 1))
+    return layer
+
+
+def _render_frames(image, frames, scale, use_camera, aspect, progress, p0, label, restore,
+                   fit="fit", blur=0, shutter=180):
     cam = camera(image, frames[0]) if use_camera and frames else None
     w, h = (cam[1], cam[2]) if cam else (image.get_width(), image.get_height())
     out = Gimp.Image.new(w, h, Gimp.ImageBaseType.RGB)
@@ -160,17 +356,11 @@ def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0
         l.set_visible(False)
     try:
         for i, f in enumerate(frames):
-            anim(image, "frame:%d" % f)
-            layer = Gimp.Layer.new_from_visible(image, out, "Image %d" % (f + 1))
-            out.insert_layer(layer, None, 0)
-            if use_camera:
-                c = camera(image, f)
-                if c:
-                    Gimp.context_push()
-                    Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
-                    layer = layer.transform_matrix(*c[0])
-                    Gimp.context_pop()
-                    layer.resize_to_image_size()
+            if i % 4 == 0:
+                Gimp.progress_set_text("%s : image %d / %d" % (label, i + 1, len(frames)))
+            layer = _grab(image, out, f, 0.0, use_camera)
+            if blur > 1:
+                layer = _motion_blur(image, out, layer, f, w, h, blur, shutter, use_camera)
             data = layer_bytes(layer, w, h)
             digest = hashlib.blake2b(data, digest_size=16).digest()
             if digest == last_hash and result:
@@ -179,29 +369,39 @@ def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0
             else:
                 result.append([layer, 1])
                 last_hash = digest
-            Gimp.progress_update((i + 1) / len(frames) * progress)
+            Gimp.progress_update(p0 + (i + 1) / len(frames) * progress)
     finally:
-        for l in hidden:
-            l.set_visible(True)
-        anim(image, "frame:%d" % cur)
+        if restore:
+            for l in hidden:
+                l.set_visible(True)
+            anim(image, "frame:%d" % cur)
 
     if scale != 100:
         out.scale(max(1, round(w * scale / 100)), max(1, round(h * scale / 100)))
 
-    # formats des réseaux : bandes autour (transparentes ; fond en vidéo)
+    # formats des réseaux : bandes autour (transparentes ; fond en vidéo),
+    # ou 8.3 rempli : recadré au centre
     if aspect:
+        nw, nh = output_size(out.get_width(), out.get_height(), 100, aspect, fit)
         cw, ch = out.get_width(), out.get_height()
-        if cw / ch > aspect:
-            nw, nh = cw, round(cw / aspect)
-        else:
-            nw, nh = round(ch * aspect), ch
-        nw += nw % 2
-        nh += nh % 2
         out.resize(nw, nh, (nw - cw) // 2, (nh - ch) // 2)
         for layer, _d in result:
             layer.resize_to_image_size()
 
     return out, result
+
+
+def output_size(w, h, scale, aspect, fit):
+    """Les dimensions exportées : taille (%), puis le cadre des réseaux,
+    ajusté (bandes) ou rempli (recadré) ; paires."""
+    cw, ch = max(1, round(w * scale / 100)), max(1, round(h * scale / 100))
+    if not aspect:
+        return cw, ch
+    if (cw / ch > aspect) == (fit != "fill"):
+        nw, nh = cw, round(cw / aspect)
+    else:
+        nw, nh = round(ch * aspect), ch
+    return nw + nw % 2, nh + nh % 2
 
 
 # ─── PNG / APNG / planche (écrits ici : pas de dépendance) ──────────────
@@ -258,15 +458,23 @@ def write_sheet(path, frames, w, h, fps):
     rows = math.ceil(n / cols)
     W, H = cols * w, rows * h
     sheet = bytearray(W * H * 4)
-    meta = {"image": os.path.basename(path), "fps": fps, "frame_width": w, "frame_height": h,
-            "columns": cols, "rows": rows, "frames": []}
+    # 8.3 : le JSON « hash » de TexturePacker (Phaser, Pixi, Godot…), plus
+    # « animations » et la durée de chaque image (comme Aseprite)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    names = ["%s_%04d.png" % (stem, i) for i in range(n)]
+    meta = {"frames": {}, "animations": {stem: names},
+            "meta": {"app": "ChopGimp", "version": "1.0", "image": os.path.basename(path),
+                     "format": "RGBA8888", "size": {"w": W, "h": H}, "scale": "1",
+                     "fps": fps, "columns": cols, "rows": rows}}
     for i, rgba in enumerate(cells):
         cx, cy = (i % cols) * w, (i // cols) * h
         for y in range(h):
             o = ((cy + y) * W + cx) * 4
             sheet[o:o + w * 4] = rgba[y * w * 4:(y + 1) * w * 4]
-        meta["frames"].append({"x": cx, "y": cy, "w": w, "h": h,
-                               "duration_ms": round(1000 / fps)})
+        meta["frames"][names[i]] = {
+            "frame": {"x": cx, "y": cy, "w": w, "h": h}, "rotated": False, "trimmed": False,
+            "spriteSourceSize": {"x": 0, "y": 0, "w": w, "h": h},
+            "sourceSize": {"w": w, "h": h}, "duration": round(1000 / fps)}
         Gimp.progress_update(0.7 + 0.25 * (i + 1) / n)
     write_png(path, bytes(sheet), W, H)
     with open(os.path.splitext(path)[0] + ".json", "w", encoding="utf-8") as f:
@@ -328,7 +536,7 @@ def decode_audio(path):
 
 
 def sound_info(image):
-    """→ (fichier, image de départ, volume) de la piste son, ou None."""
+    """→ (fichier, image de départ, volume, muet) de la piste son, ou None."""
     p = image.get_parasite("chopgimp-anim-sound")
     if p is None:
         return None
@@ -339,23 +547,26 @@ def sound_info(image):
         info[k] = v
     if "file" not in info:
         return None
-    return info["file"], int(info.get("start", "0") or 0), float(info.get("volume", "1") or 1)
+    return (info["file"], int(info.get("start", "0") or 0), float(info.get("volume", "1") or 1),
+            info.get("mute", "0").strip() not in ("", "0"))
 
 
-def audio_for_frames(image, frames, fps):
-    """Le son des images exportées (morceaux PCM, un par image), ou None."""
+def audio_for_frames(image, frames, fps, src_fps=None):
+    """Le son des images exportées (morceaux PCM, un par image), ou None.
+    src_fps (4.6.0, R3) : cadence de l'image source si elle diffère de
+    celle de l'export (montage) ; les images peuvent alors être fractionnaires."""
     s = sound_info(image)
-    if not s or not os.path.exists(s[0]):
+    if not s or s[3] or not os.path.exists(s[0]):
         return None
     pcm = decode_audio(s[0])
     if not pcm:
         return None
     start, vol = s[1], s[2]
-    frame_bytes = RATE / fps * 4
+    sfps = src_fps or fps
     out = []
     for f in frames:
-        a = int(round((f - start) * frame_bytes / 4)) * 4
-        b = int(round((f + 1 - start) * frame_bytes / 4)) * 4
+        a = int(round((f - start) * RATE / sfps)) * 4
+        b = a + int(round(RATE / fps)) * 4 if src_fps else int(round((f + 1 - start) * RATE / sfps)) * 4
         piece = b""
         if b > 0 and a < len(pcm):
             piece = pcm[max(0, a):min(len(pcm), b)]
@@ -473,12 +684,103 @@ def _flat_frame(layer, w, h, ew, eh, background):
                             Gegl.AbyssPolicy.NONE))
 
 
-def write_video(path, out, frames, fps, fmt, background, quality, audio=None):
-    """Essaie les encodeurs du format l'un après l'autre."""
+def ffmpeg_path():
+    """ffmpeg (8.3) : dans le Flatpak (runtime GNOME, /usr/bin/ffmpeg) ;
+    Windows (4.6.0, R8) : ffmpeg.exe à côté de python.exe dans bin\\ du
+    paquet (windows_bundle_extras.py), sinon le PATH."""
+    if os.environ.get("CHOPGIMP_NO_FFMPEG"):
+        return None
+    if os.name == "nt":
+        local = os.path.join(os.path.dirname(sys.executable), "ffmpeg.exe")
+        if os.path.isfile(local):
+            return local
+    return shutil.which("ffmpeg")
+
+
+FFMPEG = {
+    # format : (codec vidéo, options, codec audio)
+    "mp4": ("libx264", ["-pix_fmt", "yuv420p", "-movflags", "+faststart"], "aac"),
+    "mp4av1": ("libsvtav1", ["-pix_fmt", "yuv420p"], "aac"),
+    "webm": ("libvpx-vp9", ["-pix_fmt", "yuv420p", "-row-mt", "1", "-b:v", "0"], "libopus"),
+    "webmav1": ("libsvtav1", ["-pix_fmt", "yuv420p"], "libopus"),
+}
+
+
+def write_video_ffmpeg(path, out, frames, fps, fmt, background, quality, audio, alpha):
+    """La vidéo par ffmpeg (images RGBA par un tube, son en WAV temporaire).
+    alpha : WebM VP9 avec transparence (yuva420p)."""
+    import wave
+    exe = ffmpeg_path()
+    if not exe:
+        return "ffmpeg introuvable."
+    Gegl.init(None)
+    w, h = out.get_width(), out.get_height()
+    ew, eh = w + (w % 2), h + (h % 2)
+    vcodec, vopts, acodec = FFMPEG[fmt]
+    vopts = list(vopts)
+    if alpha and fmt == "webm":
+        vopts[1] = "yuva420p"
+        vopts += ["-auto-alt-ref", "0"]
+    q = max(1, min(100, quality))
+    crf = int(round(36 - q * 0.18)) if vcodec == "libx264" else int(round(55 - q * 0.35))
+    tmp = None
+    cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+           "-pix_fmt", "rgba" if alpha else "rgb24", "-s", "%dx%d" % (ew, eh),
+           "-framerate", "%g" % fps, "-i", "-"]
+    if audio:
+        fd, tmp = tempfile.mkstemp(prefix="chopgimp-son-", suffix=".wav")
+        os.close(fd)
+        wv = wave.open(tmp, "wb")
+        wv.setnchannels(2)
+        wv.setsampwidth(2)
+        wv.setframerate(RATE)
+        wv.writeframes(b"".join(audio))
+        wv.close()
+        cmd += ["-i", tmp]
+    cmd += ["-c:v", vcodec, "-crf", str(crf)] + vopts
+    cmd += (["-c:a", acodec, "-shortest"] if audio else ["-an"]) + [path]
+    total = sum(d for _, d in frames)
+    n = 0
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            for layer, d in frames:
+                if alpha:
+                    data = bytes(layer.get_buffer().get(Gegl.Rectangle.new(0, 0, ew, eh), 1.0,
+                                                        "R'G'B'A u8", Gegl.AbyssPolicy.NONE))
+                else:
+                    data = _flat_frame(layer, w, h, ew, eh, background)
+                for _ in range(d):
+                    proc.stdin.write(data)
+                    n += 1
+                    Gimp.progress_update(0.7 + 0.3 * n / max(1, total))
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        err = proc.stderr.read().decode("utf-8", "replace").strip()
+        if proc.wait() != 0:
+            return "Vidéo impossible (ffmpeg) : %s" % (err.splitlines() or ["?"])[-1]
+    finally:
+        if tmp:
+            os.remove(tmp)
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return "La vidéo n'a pas pu être écrite."
+    return None
+
+
+def write_video(path, out, frames, fps, fmt, background, quality, audio=None, alpha=False):
+    """Essaie les encodeurs du format l'un après l'autre (GStreamer), puis
+    ffmpeg ; la transparence WebM passe par ffmpeg seul."""
+    if alpha and fmt == "webm":
+        return write_video_ffmpeg(path, out, frames, fps, fmt, background, quality, audio, True)
     msg = None
     for name in VIDEO[fmt][0]:
         msg = _write_video(path, out, frames, fps, fmt, background, quality, name, audio)
         if msg is None:
+            return None
+    if ffmpeg_path():
+        alt = write_video_ffmpeg(path, out, frames, fps, fmt, background, quality, audio, False)
+        if alt is None:
             return None
     return msg
 
@@ -582,13 +884,23 @@ def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audi
 # ─── export ─────────────────────────────────────────────────────────────
 
 def export(image, fmt, path, choice, scale, loop, quality, background, dither,
-           aspect=None, use_camera=True, with_sound=True):
+           aspect=None, use_camera=True, with_sound=True, fit="fit", blur=0, shutter=180,
+           alpha=False):
     fps = anim_info(image)[0]
-    frames = frames_for(image, choice)
-    if not frames:
-        return "Aucune image à exporter."
     Gimp.progress_init("Rendu de l'animation")
-    out, rendered = render_frames(image, frames, scale, use_camera, aspect)
+    audio_reel = None
+    if choice == "reel":
+        try:
+            out, rendered, frames, audio_reel = render_reel(image, scale, use_camera, aspect,
+                                                            with_sound, fit, blur, shutter)
+        except RuntimeError as e:
+            return str(e)
+    else:
+        frames = frames_for(image, choice)
+        if not frames:
+            return "Aucune image à exporter."
+        out, rendered = render_frames(image, frames, scale, use_camera, aspect, fit=fit,
+                                      blur=blur, shutter=shutter)
     try:
         w, h = out.get_width(), out.get_height()
         if fmt in ("gif", "webp"):
@@ -628,8 +940,11 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
                     Gimp.progress_update(0.7 + 0.3 * n / total)
                     n += 1
         else:
-            audio = audio_for_frames(image, frames, fps) if with_sound else None
-            msg = write_video(path, out, rendered, fps, fmt, background, quality, audio)
+            if choice == "reel":
+                audio = audio_reel
+            else:
+                audio = audio_for_frames(image, frames, fps) if with_sound else None
+            msg = write_video(path, out, rendered, fps, fmt, background, quality, audio, alpha)
             if msg:
                 return msg
     finally:
@@ -637,8 +952,38 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
     return None
 
 
+def estimate_size(fmt, w, h, n_frames, n_unique, fps, quality, sound):
+    """8.3 : taille approximative du fichier (octets), pour l'ordre de grandeur."""
+    q = max(1, min(100, quality)) / 85.0
+    px = w * h
+    secs = n_frames / max(1.0, fps)
+    if fmt in VIDEO:
+        per = {"mp4": 0.10, "mp4av1": 0.06, "webm": 0.08, "webmav1": 0.06}[fmt]
+        size = px * n_frames * per * q ** 2 / 8
+        if sound:
+            size += 128000 / 8 * secs
+    elif fmt == "gif":
+        size = px * n_unique * 0.35
+    elif fmt == "webp":
+        size = px * n_unique * 0.08 * q ** 2
+    else:                                  # PNG, APNG, planche : sans perte
+        size = px * (n_frames if fmt in ("png", "sheet") else n_unique) * 0.6
+    return int(size)
+
+
+def human_size(n):
+    for unit in ("octets", "Ko", "Mo", "Go"):
+        if n < 1024 or unit == "Go":
+            return ("%d %s" % (n, unit)) if unit == "octets" else \
+                ("%.1f %s" % (n, unit)).replace(".", ",")
+        n /= 1024.0
+
+
 def export_dialog(image):
+    """8.3 : dialogue guidé — un préréglage, puis le fichier, les images,
+    le cadre et les options ; résumé et taille estimée en bas."""
     GimpUi, Gtk = _ui()
+    from chopgimp_common import frame as gframe
     GimpUi.init("chopgimp_animation")
     fps, start, end, length, _ = anim_info(image)
 
@@ -647,12 +992,32 @@ def export_dialog(image):
     d.add_button("_Exporter", Gtk.ResponseType.OK)
     d.set_default_response(Gtk.ResponseType.OK)
     box = dialog_box(d)
+    busy = [False]           # les préréglages règlent les champs
 
+    # ── 1. préréglage : quatre gros boutons ──
+    preset_box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                             max_children_per_line=5, min_children_per_line=2)
+    preset_btn = {}
+    group = None
+    for key, label, tip, _v in PRESETS:
+        bt = Gtk.RadioButton.new_with_label_from_widget(group, label)
+        bt.set_mode(False)                 # un bouton enfoncé, pas une pastille
+        bt.set_tooltip_text(tip)
+        group = group or bt
+        preset_btn[key] = bt
+        preset_box.add(bt)
+    preset_tip = Gtk.Label(xalign=0.0)
+    preset_tip.set_line_wrap(True)
+    preset_tip.get_style_context().add_class("dim-label")
+    pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    pbox.pack_start(preset_box, False, False, 0)
+    pbox.pack_start(preset_tip, False, False, 0)
+    box.pack_start(gframe("1. Pour quoi faire ?", pbox), False, False, 0)
+
+    # ── 2. fichier ──
     fmt = Gtk.ComboBoxText()
     for k, l, _e in FORMATS:
         fmt.append(k, l)
-    fmt.set_active_id("mp4")
-
     f = image.get_file()
     base = os.path.splitext(f.get_basename())[0] if f else "animation"
     folder = f.get_parent().get_path() if f and f.get_parent() else GLib.get_user_special_dir(
@@ -660,7 +1025,13 @@ def export_dialog(image):
     name = Gtk.Entry(text=base + ".mp4")
     where = Gtk.FileChooserButton(title="Dossier", action=Gtk.FileChooserAction.SELECT_FOLDER)
     where.set_current_folder(folder)
+    info = Gtk.Label(xalign=0.0)
+    info.set_line_wrap(True)
+    info.get_style_context().add_class("dim-label")
+    box.pack_start(gframe("2. Fichier", form_grid([("Format", fmt), ("", info), ("Nom", name),
+                                                   ("Dossier", where)])), False, False, 0)
 
+    # ── 3. images ──
     rng = Gtk.ComboBoxText()
     rng.append("play", "Plage de lecture (images %d à %d)" % (start + 1, end + 1))
     rng.append("all", "Toute l'animation (images 1 à %d)" % length)
@@ -669,65 +1040,202 @@ def export_dialog(image):
         rng.append("scenes", "Toutes les scènes, dans l'ordre (%d)" % len(sc))
         for i, (a, b, n) in enumerate(sc):
             rng.append("scene:%d" % i, "Scène « %s » (images %d à %d)" % (n, a + 1, b + 1))
+    rng.append("reel", "Montage : scènes en fichiers séparés, assemblées (%d)"
+               % len(reel(image) or ["."]))
     rng.set_active_id("play")
 
+    def edit_reel(_b):
+        reel_dialog(image, d)
+        n = len(reel(image) or ["."])
+        active = rng.get_active_id()
+        rng.remove(rng.get_model().iter_n_children(None) - 1)
+        rng.append("reel", "Montage : scènes en fichiers séparés, assemblées (%d)" % n)
+        rng.set_active_id(active)
+    reel_btn = Gtk.Button(label="Montage…")
+    reel_btn.set_tooltip_text("Les scènes de l'animation enregistrées dans des fichiers XCF "
+                              "séparés, mises bout à bout à l'export (chacune sa plage de "
+                              "lecture)")
+    reel_btn.connect("clicked", edit_reel)
+    rbox = Gtk.Box(spacing=6)
+    rbox.pack_start(rng, True, True, 0)
+    rbox.pack_start(reel_btn, False, False, 0)
+    rng.set_tooltip_text("Les calques de brouillon ne sont jamais exportés.")
+    box.pack_start(gframe("3. Images", form_grid([("Images", rbox)])), False, False, 0)
+
+    # ── 4. cadre et taille ──
     aspect = Gtk.ComboBoxText()
     for k, l, _v in ASPECTS:
         aspect.append(k, l)
     aspect.set_active_id("orig")
-
+    fit = Gtk.ComboBoxText()
+    for k, l in FITS:
+        fit.append(k, l)
+    fit.set_active_id("fit")
+    fit.set_tooltip_text("Ajuster : toute l'image, bandes autour (transparentes, ou le fond en "
+                         "vidéo). Remplir : le cadre est plein, les bords sont coupés. Pour "
+                         "choisir ce qui est gardé : cadrer avec la caméra.")
     scale = Gtk.SpinButton.new_with_range(5, 400, 5)
     scale.set_value(100)
+    has_cam = camera(image, start) is not None
+    use_cam = Gtk.CheckButton(label="Cadrer avec la caméra" if has_cam
+                              else "Cadrer avec la caméra (aucune caméra animée)")
+    use_cam.set_active(has_cam)
+    use_cam.set_sensitive(has_cam)
+    box.pack_start(gframe("4. Cadre et taille", form_grid([
+        ("Cadre", aspect), ("Remplissage", fit), ("Taille (%)", scale), ("", use_cam)])),
+        False, False, 0)
+
+    # ── 5. options ──
     quality = Gtk.SpinButton.new_with_range(1, 100, 1)
     quality.set_value(85)
     loop = Gtk.CheckButton(label="Lire en boucle")
     loop.set_active(True)
     dither = Gtk.CheckButton(label="Tramage (dégradés plus doux en GIF)")
     dither.set_active(True)
-    has_cam = camera(image, start) is not None
-    use_cam = Gtk.CheckButton(label="Cadrer avec la caméra")
-    use_cam.set_active(has_cam)
-    use_cam.set_sensitive(has_cam)
-    has_sound = sound_info(image) is not None
-    sound = Gtk.CheckButton(label="Avec le son")
+    snd = sound_info(image)
+    has_sound = snd is not None and not snd[3]
+    sound = Gtk.CheckButton(label="Avec le son" if snd is None or not snd[3]
+                            else "Avec le son (piste muette)")
     sound.set_active(has_sound)
+    alpha = Gtk.CheckButton(label="Garder la transparence (WebM VP9, par ffmpeg)")
+    alpha.set_tooltip_text("Vidéo avec couche alpha, lue par les navigateurs (Chrome, Firefox) "
+                           "et les logiciels de montage")
     bg = GimpUi.ColorButton.new("Fond de la vidéo", 60, 20, Gegl.Color.new("white"),
                                 GimpUi.ColorAreaType.FLAT)
+    blur = Gtk.CheckButton(label="Flou de mouvement")
+    blur.set_tooltip_text("Chaque image est la moyenne de plusieurs instants (sous-images) "
+                          "pris pendant l'ouverture de l'obturateur : les mouvements rapides "
+                          "filent. Export plus long d'autant.")
+    subs = Gtk.SpinButton.new_with_range(2, 32, 1)
+    subs.set_value(8)
+    shutter = Gtk.SpinButton.new_with_range(10, 360, 10)
+    shutter.set_value(180)
+    shutter.set_tooltip_text("180° : la moitié d'une image (aspect cinéma) ; 360° : toute "
+                             "l'image (flou maximal)")
+    blur_box = Gtk.Box(spacing=6)
+    blur_box.pack_start(blur, False, False, 0)
+    blur_box.pack_start(Gtk.Label(label="Sous-images"), False, False, 0)
+    blur_box.pack_start(subs, False, False, 0)
+    blur_box.pack_start(Gtk.Label(label="Obturation (°)"), False, False, 0)
+    blur_box.pack_start(shutter, False, False, 0)
+    def pair(a, b, expand=True):
+        row = Gtk.Box(spacing=12)
+        row.pack_start(a, expand, expand, 0)
+        row.pack_start(b, expand, expand, 0)
+        return row
+    bg_box = Gtk.Box(spacing=6)
+    bg_box.pack_start(Gtk.Label(label="Fond (vidéo)"), False, False, 0)
+    bg_box.pack_start(bg, True, True, 0)
+    box.pack_start(gframe("5. Options", form_grid([
+        ("Qualité", pair(quality, bg_box)), ("", pair(sound, alpha, False)),
+        ("", pair(loop, dither, False)), ("", blur_box)])), False, False, 0)
 
-    info = Gtk.Label(xalign=0.0)
-    info.set_line_wrap(True)
-    info.get_style_context().add_class("dim-label")
+    # ── résumé ──
+    summary = Gtk.Label(xalign=0.0)
+    summary.set_line_wrap(True)
+    summary.set_selectable(True)
+    box.pack_start(gframe("Résumé", summary), False, False, 0)
+
+    has_ff = ffmpeg_path() is not None
+
+    def update(*_a):
+        k = fmt.get_active_id()
+        video = k in VIDEO
+        loop.set_sensitive(k in ("gif", "webp", "apng"))
+        dither.set_sensitive(k == "gif")
+        alpha.set_sensitive(k == "webm" and has_ff)
+        bg.set_sensitive(video and not (k == "webm" and alpha.get_active()))
+        sound.set_sensitive(video and has_sound)
+        quality.set_sensitive(k == "webp" or video)
+        fit.set_sensitive(aspect.get_active_id() != "orig")
+        subs.set_sensitive(blur.get_active())
+        shutter.set_sensitive(blur.get_active())
+        info.set_text({
+            "gif": "256 couleurs (palette optimale calculée sur toutes les images), "
+                   "transparence tout ou rien ; lu partout.",
+            "webp": "Couleurs complètes et transparence ; navigateurs récents.",
+            "apng": "Sans perte, transparence complète ; navigateurs récents.",
+            "png": "Un fichier par image : nom_0001.png, nom_0002.png…",
+            "sheet": "Toutes les images en grille dans un PNG, et un JSON au format "
+                     "TexturePacker (Phaser, Pixi, Godot…).",
+            "mp4": "H.264 : lu par tous les lecteurs, téléphones et réseaux sociaux.",
+            "mp4av1": "AV1 : même qualité pour un fichier plus léger ; lecteurs récents.",
+            "webm": "VP9 : pour les pages web" + (", transparence possible." if has_ff
+                                                  else " (transparence : ffmpeg absent)."),
+            "webmav1": "AV1 en WebM : pour le web, fichier léger ; navigateurs récents.",
+        }[k])
+        # le résumé
+        choice = rng.get_active_id()
+        frames = frames_for(image, choice) if choice != "reel" else None
+        if use_cam.get_active() and has_cam:
+            c = camera(image, start)
+            w0, h0 = c[1], c[2]
+        else:
+            w0, h0 = image.get_width(), image.get_height()
+        a = dict((kk, v) for kk, _l, v in ASPECTS)[aspect.get_active_id()]
+        w, h = output_size(w0, h0, scale.get_value_as_int(), a, fit.get_active_id())
+        parts = [FMT[k][0], "%d × %d px" % (w, h), "%g i/s" % fps]
+        if frames is not None:
+            n = len(frames)
+            parts.append("%d images (%s s)" % (n, ("%.1f" % (n / fps)).replace(".", ",")))
+        else:
+            parts.append("montage de %d scènes" % len(reel(image) or ["."]))
+        with_sound = video and sound.get_active() and has_sound
+        if video:
+            parts.append("avec le son" if with_sound else "sans son")
+        if k == "webm" and alpha.get_active() and has_ff:
+            parts.append("transparente")
+        if blur.get_active():
+            parts.append("flou de mouvement ×%d" % subs.get_value_as_int())
+        text = " · ".join(parts) + " · brouillons non exportés"
+        if frames is not None:
+            est = estimate_size(k, w, h, len(frames), max(1, len(set(frames)) // 2 or 1), fps,
+                                quality.get_value_as_int(), with_sound)
+            text += "\nTaille estimée : ≈ %s (ordre de grandeur)" % human_size(est)
+        summary.set_text(text)
 
     def on_fmt(_w):
         k = fmt.get_active_id()
         root = os.path.splitext(name.get_text())[0] or base
         name.set_text(root + FMT[k][1])
-        video = k in VIDEO
-        loop.set_sensitive(k in ("gif", "webp", "apng"))
-        dither.set_sensitive(k == "gif")
-        bg.set_sensitive(video)
-        sound.set_sensitive(video and has_sound)
-        quality.set_sensitive(k == "webp" or video)
-        info.set_text({
-            "gif": "256 couleurs, transparence tout ou rien ; lu partout.",
-            "webp": "Couleurs complètes et transparence ; navigateurs récents.",
-            "apng": "Sans perte, transparence complète ; navigateurs récents.",
-            "png": "Un fichier par image : nom_0001.png, nom_0002.png…",
-            "sheet": "Toutes les images en grille dans un PNG, et un JSON (positions, durées) "
-                     "pour les moteurs de jeu.",
-            "mp4": "H.264 : lu par tous les lecteurs, téléphones et réseaux sociaux.",
-            "mp4av1": "AV1 : même qualité pour un fichier plus léger ; lecteurs récents.",
-            "webm": "VP9 : pour les pages web.",
-            "webmav1": "AV1 en WebM : pour le web, fichier léger ; navigateurs récents.",
-        }[k] + " Les calques de brouillon ne sont jamais exportés.")
-    fmt.connect("changed", on_fmt)
-    on_fmt(None)
+        if not busy[0]:
+            preset_btn["custom"].set_active(True)
+        update()
 
-    box.pack_start(form_grid([("Format", fmt), ("Nom", name), ("Dossier", where),
-                              ("Images", rng), ("Cadre", aspect), ("Taille (%)", scale),
-                              ("Qualité", quality), ("Fond (vidéo)", bg), ("", use_cam),
-                              ("", sound), ("", loop), ("", dither)]), False, False, 0)
-    box.pack_start(info, False, False, 0)
+    def on_user(_w):
+        if not busy[0]:
+            preset_btn["custom"].set_active(True)
+        update()
+
+    def on_preset(bt, key):
+        if not bt.get_active():
+            return
+        tip = next(t for kk, _l, t, _v in PRESETS if kk == key)
+        preset_tip.set_text(tip)
+        v = next(vv for kk, _l, _t, vv in PRESETS if kk == key)
+        if v is None:
+            return
+        busy[0] = True
+        fmt.set_active_id(v["fmt"])
+        aspect.set_active_id(v["aspect"])
+        fit.set_active_id(v["fit"])
+        scale.set_value(v["scale"])
+        quality.set_value(v["quality"])
+        sound.set_active(v["sound"] and has_sound)
+        busy[0] = False
+        update()
+
+    for key, bt in preset_btn.items():
+        bt.connect("toggled", on_preset, key)
+    fmt.connect("changed", on_fmt)
+    for w_, sig in ((aspect, "changed"), (fit, "changed"), (scale, "value-changed"),
+                    (quality, "value-changed")):
+        w_.connect(sig, on_user)
+    for w_, sig in ((rng, "changed"), (use_cam, "toggled"), (sound, "toggled"),
+                    (alpha, "toggled"), (blur, "toggled"), (subs, "value-changed")):
+        w_.connect(sig, update)
+    preset_btn["video"].set_active(True)
+    on_preset(preset_btn["video"], "video")
     d.show_all()
 
     while True:
@@ -750,9 +1258,95 @@ def export_dialog(image):
         a = dict((k, v) for k, _l, v in ASPECTS)[aspect.get_active_id()]
         args = (fmt.get_active_id(), path, rng.get_active_id(), scale.get_value_as_int(),
                 loop.get_active(), quality.get_value_as_int(), bg.get_color(), dither.get_active(),
-                a, use_cam.get_active(), sound.get_active())
+                a, use_cam.get_active(), sound.get_active() and has_sound, fit.get_active_id(),
+                subs.get_value_as_int() if blur.get_active() else 0,
+                shutter.get_value_as_int(), alpha.get_active() and fmt.get_active_id() == "webm")
         d.destroy()
         return args
+
+
+def reel_dialog(image, parent):
+    """10.4 : la liste des scènes du montage (fichiers XCF), dans l'ordre."""
+    GimpUi, Gtk = _ui()
+    d = Gtk.Dialog(title="Montage des scènes", transient_for=parent, modal=True)
+    d.add_button("_Annuler", Gtk.ResponseType.CANCEL)
+    d.add_button("_Valider", Gtk.ResponseType.OK)
+    box = d.get_content_area()
+    box.set_spacing(6)
+    box.set_border_width(8)
+    tip = Gtk.Label(label="Chaque scène est un fichier XCF ; sa plage de lecture est exportée, "
+                          "dans l'ordre de la liste. « Cette image » : l'image ouverte.",
+                    xalign=0.0)
+    tip.set_line_wrap(True)
+    tip.get_style_context().add_class("dim-label")
+    box.pack_start(tip, False, False, 0)
+
+    store = Gtk.ListStore(str)
+    for e in reel(image) or ["."]:
+        store.append([e])
+    view = Gtk.TreeView(model=store, headers_visible=False)
+    cell = Gtk.CellRendererText()
+    col = Gtk.TreeViewColumn("", cell)
+    col.set_cell_data_func(cell, lambda _c, r, m, it, _d:
+                           r.set_property("text", "Cette image" if m[it][0] == "."
+                                          else m[it][0]))
+    view.append_column(col)
+    sw = Gtk.ScrolledWindow()
+    sw.set_size_request(420, 180)
+    sw.add(view)
+    box.pack_start(sw, True, True, 0)
+
+    def selected():
+        m, it = view.get_selection().get_selected()
+        return it
+
+    def add_file(_b):
+        fc = Gtk.FileChooserDialog(title="Ajouter une scène (XCF)", transient_for=d,
+                                   action=Gtk.FileChooserAction.OPEN)
+        fc.add_button("_Annuler", Gtk.ResponseType.CANCEL)
+        fc.add_button("_Ajouter", Gtk.ResponseType.OK)
+        fc.set_select_multiple(True)
+        flt = Gtk.FileFilter()
+        flt.set_name("Images GIMP (XCF)")
+        flt.add_pattern("*.xcf")
+        flt.add_pattern("*.XCF")
+        fc.add_filter(flt)
+        f = image.get_file()
+        if f and f.get_parent():
+            fc.set_current_folder(f.get_parent().get_path())
+        if fc.run() == Gtk.ResponseType.OK:
+            for path in fc.get_filenames():
+                store.append([path])
+        fc.destroy()
+
+    def add_self(_b):
+        store.append(["."])
+
+    def remove(_b):
+        it = selected()
+        if it:
+            store.remove(it)
+
+    def move(delta):
+        it = selected()
+        if not it:
+            return
+        other = store.iter_previous(it) if delta < 0 else store.iter_next(it)
+        if other:
+            store.swap(it, other)
+
+    row = Gtk.Box(spacing=4)
+    for label, cb in (("Ajouter des fichiers…", add_file), ("Ajouter cette image", add_self),
+                      ("Retirer", remove), ("Monter", lambda b: move(-1)),
+                      ("Descendre", lambda b: move(1))):
+        b = Gtk.Button(label=label)
+        b.connect("clicked", cb)
+        row.pack_start(b, False, False, 0)
+    box.pack_start(row, False, False, 0)
+    d.show_all()
+    if d.run() == Gtk.ResponseType.OK:
+        set_reel(image, [r[0] for r in store])
+    d.destroy()
 
 
 # ─── import ─────────────────────────────────────────────────────────────
@@ -866,9 +1460,28 @@ def import_apng(path):
     return image, delays
 
 
-def import_files(paths, fps):
+def import_fps(delays):
+    """8.4 : la cadence qui respecte le mieux les durées des images (en
+    expositions entières) : la plus basse des cadences usuelles dont
+    l'écart reste sous 10 % pour chaque image, sinon la plus juste."""
+    def err(fps):
+        e = 0.0
+        for d in delays:
+            x = d * fps / 1000.0
+            e = max(e, abs(x - max(1, round(x))) / max(1, round(x)))
+        return e
+    cands = sorted(set([10, 12, 15, 20, 24, 25, 30, 50, 60,
+                        max(1, min(60, round(1000 / min(delays))))]))
+    for fps in cands:
+        if err(fps) <= 0.1:
+            return fps
+    return min(cands, key=err)
+
+
+def import_files(paths, fps, target=None):
     """Un GIF / WebP / PNG animé, ou une séquence d'images → nouvelle image
-    avec un calque animé."""
+    avec un calque animé ; 4.6.0 (R8) : target, le calque animé est ajouté
+    à cette image (durées converties à sa cadence)."""
     paths = sorted(paths, key=lambda p: [int(t) if t.isdigit() else t.lower()
                                          for t in re.split(r"(\d+)", os.path.basename(p))])
     image, apng_delays = (None, None)
@@ -920,7 +1533,7 @@ def import_files(paths, fps):
             delays.append(int(m.group(1)) if m else None)
     known = [d for d in delays if d]
     if known and len(paths) == 1:
-        fps = max(1, min(60, round(1000 / min(known))))
+        fps = import_fps(known)
     durations = [max(1, round((d or 1000 / fps) * fps / 1000)) for d in delays]
 
     group = Gimp.GroupLayer.new(image, os.path.splitext(os.path.basename(paths[0]))[0])
@@ -932,6 +1545,35 @@ def import_files(paths, fps):
         l.set_visible(True)
     image.undo_enable()
 
+    if target is not None and not os.environ.get("CHOPGIMP_NO_IMPORT_INTO"):
+        # 4.6.0 (R8) : dans l'image ouverte, à sa cadence
+        tfps = anim_info(target)[0] or fps
+        ms = [(d or 1000 / fps) for d in delays]
+        tdur, cum, prev = [], 0.0, 0
+        for d in ms:
+            cum += d
+            end = max(prev + 1, int(round(cum * tfps / 1000)))
+            tdur.append(end - prev)
+            prev = end
+        target.undo_group_start()
+        try:
+            ng = Gimp.Layer.new_from_drawable(group, target)
+            # 4.6.0 : le nom du groupe (celui du fichier), pas « Copie de … »
+            if not os.environ.get("CHOPGIMP_NO_IMPORT_INTO_NAME"):
+                ng.set_name(group.get_name())
+            target.insert_layer(ng, None, 0)
+            ox, oy = (target.get_width() - image.get_width()) // 2, \
+                     (target.get_height() - image.get_height()) // 2
+            for c in ng.get_children():
+                c.set_offsets(c.get_offsets()[1] + ox, c.get_offsets()[2] + oy)
+            anim(target, "from-layers:" + ",".join(str(d) for d in tdur), item=ng)
+            anim(target, "frame:%d" % anim_info(target)[4])
+            target.set_selected_layers([ng])
+        finally:
+            target.undo_group_end()
+            image.delete()
+        return target, None
+
     anim(image, "settings:%g:0:%d:0" % (fps, max(0, sum(durations) - 1)))
     anim(image, "from-layers:" + ",".join(str(d) for d in durations), item=group)
     anim(image, "frame:0")
@@ -939,7 +1581,30 @@ def import_files(paths, fps):
     return image, None
 
 
-def import_dialog():
+def _fit_to_screen(d):
+    """4.6.0 : un sélecteur de fichiers plus haut que l'écran (écran de
+    900 px) cachait ses options du bas : hauteur bornée à l'espace utile."""
+    from gi.repository import GLib
+
+    def clamp(*_):
+        try:
+            win = d.get_window()
+            mon = d.get_display().get_monitor_at_window(win) if win else None
+            if mon is None:
+                return False
+            wa = mon.get_workarea()
+            w, h = d.get_size()
+            if h > wa.height - 60:
+                d.resize(w, max(400, wa.height - 60))
+                d.move(max(wa.x, wa.x + (wa.width - w) // 2), wa.y + 20)
+        except Exception:
+            pass
+        return False
+
+    d.connect("map", lambda *_: GLib.idle_add(clamp))
+
+
+def import_dialog(image=None):
     GimpUi, Gtk = _ui()
     GimpUi.init("chopgimp_animation")
     d = Gtk.FileChooserDialog(title="Importer une animation", action=Gtk.FileChooserAction.OPEN)
@@ -964,14 +1629,23 @@ def import_dialog():
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     box.pack_start(extra, False, False, 0)
     box.pack_start(hint, False, False, 0)
+    into = None
+    if image is not None and not os.environ.get("CHOPGIMP_NO_IMPORT_INTO"):
+        # 4.6.0 (R8) : dans l'image ouverte (à sa cadence)
+        # sur la ligne de la cadence : visible même si le bas du dialogue est coupé
+        into = Gtk.CheckButton(label="Ajouter à l'image ouverte (calque animé, à sa cadence)")
+        into.set_margin_start(18)
+        extra.pack_start(into, False, False, 0)
     box.show_all()
     d.set_extra_widget(box)
+    _fit_to_screen(d)
 
     resp = d.run()
     files = d.get_filenames() if resp == Gtk.ResponseType.OK else []
     rate = fps.get_value_as_int()
+    target = image if into is not None and into.get_active() else None
     d.destroy()
-    return files, rate
+    return files, rate, target
 
 
 def sound_dialog():
@@ -1021,6 +1695,9 @@ class ChopGimpAnimation(Gimp.PlugIn):
             p.add_string_argument("files", "Fichiers", "Chemins séparés par « | » (non interactif)",
                                   "", _flags())
             p.add_int_argument("fps", "IPS", "Images par seconde (séquence)", 1, 60, 12, _flags())
+            p.add_boolean_argument("into-image", "Dans l'image ouverte",
+                                   "Ajouter le calque animé à l'image ouverte (4.6.0)", False,
+                                   _flags())
         elif name == "chopgimp-anim-sound-import":
             p.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.ALWAYS)
             p.add_string_argument("file", "Fichier", "Fichier son (non interactif)", "", _flags())
@@ -1031,9 +1708,19 @@ class ChopGimpAnimation(Gimp.PlugIn):
             p.add_boolean_argument("whole", "Toute l'animation", "Sinon la plage de lecture",
                                    False, _flags())
             p.add_int_argument("scale", "Taille (%)", "Taille (%)", 5, 400, 100, _flags())
-            p.add_string_argument("range", "Images", "play, all, scenes, scene:N (vide : whole)",
+            p.add_string_argument("range", "Images", "play, all, scenes, scene:N, reel (vide : whole)",
                                   "", _flags())
             p.add_string_argument("aspect", "Cadre", "orig 1:1 9:16 16:9 4:5", "orig", _flags())
+            # 4.6.0 (Lot 8)
+            p.add_string_argument("fit", "Remplissage", "fit (bandes) ou fill (recadré)", "fit",
+                                  _flags())
+            p.add_int_argument("motion-blur", "Flou de mouvement",
+                               "Sous-images par image (0 : sans flou)", 0, 32, 0, _flags())
+            p.add_int_argument("shutter", "Obturation", "Angle d'obturation (°)", 10, 360, 180,
+                               _flags())
+            p.add_boolean_argument("alpha", "Transparence", "WebM VP9 avec transparence (ffmpeg)",
+                                   False, _flags())
+            p.add_int_argument("quality", "Qualité", "Qualité (1 à 100)", 1, 100, 85, _flags())
         return p
 
     def run(self, procedure, run_mode, image, drawables, config, data):
@@ -1042,18 +1729,20 @@ class ChopGimpAnimation(Gimp.PlugIn):
 
         if name == "chopgimp-anim-import":
             if inter:
-                files, rate = import_dialog()
+                files, rate, target = import_dialog(image)
             else:
                 files = [f for f in config.get_property("files").split("|") if f]
                 rate = config.get_property("fps")
+                target = image if config.get_property("into-image") else None
             if not files:
                 return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
             Gimp.progress_init("Import de l'animation")
-            img, msg = import_files(files, rate)
+            img, msg = import_files(files, rate, target)
             if msg:
                 return fail(procedure, msg)
-            if inter:
+            if inter and target is None:
                 Gimp.Display.new(img)
+            if inter:
                 Gimp.displays_flush()
             r = procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
             return r
@@ -1077,8 +1766,10 @@ class ChopGimpAnimation(Gimp.PlugIn):
             choice = config.get_property("range") or ("all" if config.get_property("whole") else "play")
             a = dict((k, v) for k, _l, v in ASPECTS).get(config.get_property("aspect") or "orig")
             args = (config.get_property("format"), config.get_property("path"), choice,
-                    config.get_property("scale"), True, 85, Gegl.Color.new("white"), True,
-                    a, True, True)
+                    config.get_property("scale"), True, config.get_property("quality"),
+                    Gegl.Color.new("white"), True, a, True, True,
+                    config.get_property("fit") or "fit", config.get_property("motion-blur"),
+                    config.get_property("shutter"), config.get_property("alpha"))
             if args[0] not in FMT or not args[1]:
                 return fail(procedure, "Format ou fichier invalide.")
         msg = export(image, *args)

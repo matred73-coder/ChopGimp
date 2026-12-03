@@ -5,14 +5,14 @@ Subject: [PATCH 05/24] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/gimpoptionsbar.c       | 4539 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.c       | 4540 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   52 +
- app/display/meson.build            |   10 +
+ app/display/meson.build            |   11 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 5690 insertions(+), 31 deletions(-)
+ 7 files changed, 5692 insertions(+), 31 deletions(-)
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
@@ -20,10 +20,10 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..6146491
+index 0000000..94e0b18
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,4539 @@
+@@ -0,0 +1,4540 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -274,7 +274,8 @@ index 0000000..6146491
 +  /*  4.4.0: Cutter, gouttière des cases de BD  */
 +  { "gimp-vknife-tool",            { "knife-gap", NULL } },
 +  /*  4.4.0: Animation  */
-+  { "gimp-animation-tool",         { "anim-mode", "|", "anim-auto-key", "anim-pick", NULL } },
++  { "gimp-animation-tool",         { "anim-mode", "|", "anim-auto-key", "anim-pick", "|",
++                                     "anim-ik", "anim-ik-links", NULL } },
 +  /*  3.30.0: Pinceau goutte  */
 +  { "gimp-vblob-tool",             { "blob-size", "blob-fidelity", "|", "enable-stroke",
 +                                     "stroke-foreground", "@stroke-opacity", "|",
@@ -4622,10 +4623,10 @@ index 0000000..bb31c46
 +void        chopgimp_options_bar_set_global_hooks (GObject                        *options,
 +                                                   const ChopGimpGlobalColorHooks *hooks);
 diff --git a/app/display/meson.build b/app/display/meson.build
-index c8450bf..8858900 100644
+index c8450bf..7a653e9 100644
 --- a/app/display/meson.build
 +++ b/app/display/meson.build
-@@ -42,6 +42,14 @@ libappdisplay_sources = [
+@@ -42,6 +42,15 @@ libappdisplay_sources = [
    'gimpcanvasprogress.c',
    'gimpcanvasproxygroup.c',
    'gimpcanvasrectangle.c',
@@ -4636,11 +4637,12 @@ index c8450bf..8858900 100644
 +  'chopgimp-canvashighlight.c',
 +  'chopgimp-canvastrace.c',
 +  'chopgimp-statusbar-info.c',
++  'chopgimp-statusbar-memory.c',
 +  'chopgimp-popup-palette.c',
    'gimpcanvasrectangleguides.c',
    'gimpcanvassamplepoint.c',
    'gimpcanvastextcursor.c',
-@@ -86,6 +94,8 @@ libappdisplay_sources = [
+@@ -86,6 +95,8 @@ libappdisplay_sources = [
    'gimpdisplayshell.c',
    'gimpmodifiersmanager.c',
    'gimpimagewindow.c',

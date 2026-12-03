@@ -367,6 +367,23 @@ if not vanilla:
             {"type": "file", "path": "../tools/install_brush_packs.py"}],
         "build-commands": ["python3 install_brush_packs.py gps revoy ${FLATPAK_DEST}"],
     })
+    # 4.6.0 (6.3) : Rhubarb Lip Sync 1.13.0 (MIT), synchronisation labiale en
+    # local : binaire Linux x86_64 officiel et son modèle (res/sphinx), lus par
+    # app/core/chopgimp-animation-auto.c dans <préfixe>/lib/rhubarb/
+    m["modules"].append({
+        "name": "rhubarb-lip-sync",
+        "buildsystem": "simple",
+        "only-arches": ["x86_64"],
+        "sources": [{"type": "archive",
+                     "url": "https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/"
+                            "v1.13.0/Rhubarb-Lip-Sync-1.13.0-Linux.zip",
+                     "sha256": "bd260905e88d0bdadbd4d7b452cae3b78a880fe27d10d51586772f84aac69f71"}],
+        "build-commands": [
+            "install -Dm755 rhubarb ${FLATPAK_DEST}/lib/rhubarb/rhubarb",
+            "mkdir -p ${FLATPAK_DEST}/lib/rhubarb/res",
+            "cp -r res/sphinx ${FLATPAK_DEST}/lib/rhubarb/res/",
+            "install -Dm644 LICENSE.md ${FLATPAK_DEST}/share/licenses/rhubarb-lip-sync/LICENSE.md"],
+    })
     # Données ChopGimp, installées après GIMP (voir tools/install_data.sh)
     m["modules"].append({
         "name": "photogimp-data",

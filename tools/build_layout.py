@@ -164,12 +164,13 @@ def workspace_books(name):
                            dockable("gimp-path-list", tab="name", preview=32),
                            dockable("gimp-undo-history")]))
     if name == "animation":
-        # 4.4.0 : la ligne de temps en bas, grande ; calques et pelure au milieu
+        # 4.6.0 : la ligne de temps est dans la zone d'ancrage du bas, sur
+        # toute la largeur (voir BOTTOM) ; à droite couleurs, brosses, calques
         return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
                             dockable("gimp-brush-grid"), dockable("gimp-mypaint-brush-grid")]),
-                book(220, [dockable("gimp-layer-list", tab="name", preview=32),
+                book(300, [dockable("gimp-layer-list", tab="name", preview=32),
                            dockable("gimp-undo-history")]),
-                book(400, [dockable("chopgimp-animation")]))
+                "")
     if name == "bd":
         # 4.4.0 : mode BD : planches (plans de travail), encrage, lettrage
         return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
@@ -179,6 +180,18 @@ def workspace_books(name):
                 book(330, [dockable("gimp-layer-list", tab="name", preview=32),
                            dockable("gimp-navigation-view"), dockable("gimp-undo-history")]))
     return None
+
+
+# 4.6.0 : zone d'ancrage du bas (pleine largeur) : panneaux et hauteur
+BOTTOM = {"animation": ([dockable("chopgimp-animation")], 300)}
+
+
+def bottom_dock(workspace):
+    if workspace not in BOTTOM:
+        return "", ""
+    dockables, height = BOTTOM[workspace]
+    return ('\n        (bottom-docks-height "%d")' % height,
+            "\n    (gimp-dock\n        (side bottom)\n%s)" % book(None, dockables))
 
 
 WORKSPACES = ["essentiel", "photographie", "peinture", "typographie", "illustration",
@@ -214,7 +227,7 @@ def sessionrc(workspace="essentiel"):
     (open-on-exit)
     (aux-info
         (left-docks-width "46")
-        (right-docks-width "%s")
+        (right-docks-width "%s")%s
         (maximized "yes"))
     (gimp-toolbox
         (side left))
@@ -222,7 +235,7 @@ def sessionrc(workspace="essentiel"):
         (side right)
 %s
 %s
-%s))
+%s)%s)
 
 (hide-docks no)
 (single-window-mode yes)
@@ -232,7 +245,7 @@ def sessionrc(workspace="essentiel"):
 
 # end of sessionrc
 """ % ({"bd": "BD"}.get(workspace, workspace.capitalize()),
-       "560" if workspace == "animation" else "330", color, props, layers)
+       "330", bottom_dock(workspace)[0], color, props, layers, bottom_dock(workspace)[1])
 
 
 if __name__ == "__main__":

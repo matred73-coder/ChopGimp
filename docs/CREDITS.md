@@ -24,6 +24,20 @@ ChopGimp est un logiciel libre (GPL-3.0-ou-ultérieure) fondé sur :
 - **onnxruntime**, **numpy** (MIT / BSD) — IA locale ; modèles téléchargés à part,
   chacun sous sa propre licence.
 - **mimalloc** (Microsoft ; MIT) — allocateur mémoire.
+- **Rhubarb Lip Sync 1.13.0** (Daniel S. Wolf ; MIT) — synchronisation labiale de
+  l'animation (4.6.0), binaire officiel dans `lib/rhubarb/` avec son modèle de
+  reconnaissance vocale **PocketSphinx / CMU Sphinx** (`res/sphinx`, licence BSD) ;
+  licence copiée dans `share/licenses/rhubarb-lip-sync/`.
+  https://github.com/DanielSWolf/rhubarb-lip-sync
+- **FFmpeg** (GPL : version compilée avec x264) — export vidéo de l'animation (MP4,
+  WebM transparent). Sous Windows, `bin\ffmpeg.exe` de MSYS2 est livré avec ChopGimp
+  (`tools/windows_bundle_extras.py`) ; sous Linux, celui du runtime Flatpak.
+  https://ffmpeg.org
+- **x264** (VideoLAN ; GPL-2.0-ou-ultérieure), par le greffon GStreamer `x264enc`
+  (gst-plugins-ugly), avec `gst-libav` (LGPL, AAC) et `h264parse` (gst-plugins-bad,
+  LGPL) — encodage H.264 / AAC du MP4. https://www.videolan.org/developers/x264.html
+  Ces programmes sont lancés comme exécutables ou greffons séparés ; leurs sources
+  sont celles publiées par leurs projets (et par MSYS2 pour Windows).
 
 - **GIMP Paint Studio 2.0** (Ramon Miranda et contributeurs ; CC-BY-SA 3.0) et
   **Chaos & Evolutions brush kit** (David Revoy / Blender Foundation ; CC-BY 3.0) —

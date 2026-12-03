@@ -14,7 +14,9 @@
 # Ce script les copie, avec leurs dépendances (tools/lib_bundle.py de GIMP).
 # À lancer après la création du dossier autonome (ninja install), avant
 # l'installateur ou la version portable. Ne modifie rien d'autre.
-# Prérequis MSYS2 : hunspell, liblqr, gstreamer, gst-plugins-base, gst-plugins-good.
+#   - 4.6.0 (R8) : ffmpeg.exe (export vidéo, WebM transparent) dans bin\.
+# Prérequis MSYS2 : hunspell, liblqr, gstreamer, gst-plugins-base, gst-plugins-good,
+# gst-plugins-bad, gst-plugins-ugly, gst-libav, ffmpeg.
 # ═══════════════════════════════════════════════════════════════
 import os
 import shutil
@@ -22,11 +24,24 @@ import subprocess
 import sys
 
 DLLS = ["liblqr-1-0.dll", "libhunspell-1.7-0.dll", "libgs-10.dll"]
+# exécutables lancés par les greffons (chopgimp_animation : ffmpeg_path ())
+EXES = ["ffmpeg.exe"]
 TYPELIBS = ["Poppler", "Rsvg", "Gst"]
 # chaîne du timelapse (chopgimp_atelier) : multifilesrc ! pngdec ! videoconvert !
 # videoscale ! capsfilter ! vp8enc ! webmmux ! filesink
 GST_PLUGINS = ["libgstcoreelements.dll", "libgstmultifile.dll", "libgstpng.dll",
                "libgstvideoconvertscale.dll", "libgstvpx.dll", "libgstmatroska.dll"]
+# 4.6.0 (Lot 8) : export vidéo WebM VP9 + Opus, son de l'animation (lecture,
+# décodage WAV / MP3 / FLAC / OGG) ; paquets base et good déjà installés,
+# copiés s'ils existent
+GST_OPTIONAL = ["libgstapp.dll", "libgstaudioconvert.dll", "libgstaudioresample.dll",
+                "libgstopus.dll", "libgstplayback.dll", "libgsttypefindfunctions.dll",
+                "libgstogg.dll", "libgstvorbis.dll", "libgstisomp4.dll", "libgstwavparse.dll",
+                "libgstaudioparsers.dll", "libgstflac.dll", "libgstmpg123.dll",
+                "libgstautodetect.dll", "libgstwasapi.dll", "libgstdirectsound.dll"]
+# 4.6.0 (R8) : MP4 H.264 / AAC (x264enc : ugly, avenc_aac : libav, h264parse : bad) ;
+# obligatoires (paquets installés par la CI)
+GST_VIDEO = ["libgstx264.dll", "libgstlibav.dll", "libgstvideoparsersbad.dll"]
 
 
 def main(bundle, gimp_src, msys):
@@ -71,9 +86,19 @@ def main(bundle, gimp_src, msys):
         for t in typelib:
             copy(os.path.join(msys, "lib", "girepository-1.0", t), gir_dir)
 
-    print("== greffons GStreamer (timelapse)")
-    for p in GST_PLUGINS:
+    print("== exécutables")
+    for e in EXES:
+        to_scan.append(copy(os.path.join(msys, "bin", e), bin_dir))
+
+    print("== greffons GStreamer (timelapse, export vidéo)")
+    for p in GST_PLUGINS + GST_VIDEO:
         to_scan.append(copy(os.path.join(msys, "lib", "gstreamer-1.0", p), gst_dir))
+    for p in GST_OPTIONAL:
+        src = os.path.join(msys, "lib", "gstreamer-1.0", p)
+        if os.path.exists(src):
+            to_scan.append(copy(src, gst_dir))
+        else:
+            print(f"  - {p} absent (export / son réduits sous Windows)")
 
     print("== dépendances")
     for b in to_scan:

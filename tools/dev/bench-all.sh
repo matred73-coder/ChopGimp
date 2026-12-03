@@ -16,6 +16,8 @@
 #   defilement      à 100 %, Espace + glisser (deux fois 360 px)
 #   masquer/afficher  œil d'un calque avec effets (le calque actif)
 #   ctrl-vignette   Ctrl + clic sur sa vignette (sélection d'après l'alpha)
+#   curseur-fx      (BENCH_FX_SLIDER="x y") Flou gaussien sur le calque actif,
+#                   glisser du curseur « Taille X » de sa fenêtre (aperçu)
 #
 # Colonnes (voir tools/dev/bench_probe.py) : durée jusqu'à la fin du calcul,
 # CPU du fil principal, CPU total, plus longue occupation continue du fil
@@ -25,6 +27,8 @@
 #   BENCH_SHOTS=1 (captures après chaque geste dans $CHOPGIMP_DEV/bench-shots),
 #   BENCH_EYE="x y", BENCH_THUMB="x y" (œil / vignette du calque actif dans
 #   le panneau Calques, défaut : disposition d'usine 1600×900, user.xcf),
+#   BENCH_FX_SLIDER="x y" (poignée du curseur Taille X du Flou gaussien ;
+#   fichier lourd : tools/dev/make_heavy_xcf.py, BENCH_FX_SLIDER="740 323"),
 #   BENCH_GIMPRC (lignes de gimprc, ex. "(background-render yes)"),
 #   CHOPGIMP_GUITEST_FLATPAK_ARGS (ex. "--env=CHOPGIMP_NO_MIMALLOC=1").
 # Le banc a son propre dossier ($CHOPGIMP_GUITEST, défaut /tmp/claude-1000/cgb)
@@ -124,6 +128,10 @@ for FILE in "${FILES[@]}"; do
         settle
     done
     [ "${BENCH_SHOTS:-0}" = 1 ] && ui shot "$SHOTS/$FILE-ouverture.png"
+    # avertissement « filtres actifs » (une fois par calque) : un petit trait
+    # le fait paraître, Entrée le ferme, puis on annule le trait
+    ui action tools-eraser , sleep 1 , move 700 500 , down , rel 4 0 , up , sleep 2 , key Return , sleep 1
+    ui key Escape , action edit-undo; settle
 
     for i in $(seq "$REPEAT"); do
         ui action tools-eraser; settle
@@ -149,6 +157,14 @@ for FILE in "${FILES[@]}"; do
 
         measure ctrl-vignette keydown Control_L , click "$TX" "$TY" , keyup Control_L
         ui action select-none; settle
+
+        if [ -n "${BENCH_FX_SLIDER:-}" ]; then
+            read -r SX SY <<< "$BENCH_FX_SLIDER"
+            ui action filters-gaussian-blur; settle
+            measure curseur-fx move "$SX" "$SY" , down , rel 20 0 , rel 20 0 , rel 20 0 , \
+                    rel 20 0 , rel -20 0 , rel -20 0 , rel 20 0 , rel 20 0 , up
+            ui key Escape; settle
+        fi
     done
 done
 

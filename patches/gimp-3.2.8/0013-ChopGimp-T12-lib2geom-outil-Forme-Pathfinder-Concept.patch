@@ -8,18 +8,20 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
 ---
  app/display/gimpsinglewindowstrategy.c   |   34 +
  app/meson.build                          |    2 +
- app/path/chopgimp-geom.cc                | 4180 ++++++++++++++++++++++
- app/path/chopgimp-geom.h                 |  220 ++
+ app/path/chopgimp-geom.cc                | 4615 ++++++++++++++++++++++
+ app/path/chopgimp-geom.h                 |  237 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
- app/pdb/chopgimp-cmds.c                  | 3430 ++++++++++++++++++
+ app/pdb/chopgimp-cmds.c                  | 4241 ++++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
+ app/pdb/drawable-filter-cmds.c           |    9 +
  app/tools/chopgimp-shapebuildertool.c    |  939 +++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
- app/tools/chopgimp-shapetool.c           | 1296 +++++++
+ app/tools/chopgimp-shapetool.c           | 1296 ++++++
  app/tools/chopgimp-shapetool.h           |   85 +
- app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11441 insertions(+)
+ app/widgets/gimpsessioninfo-dock.c       |   22 +-
+ pdb/groups/drawable_filter.pdb           |    9 +
+ 15 files changed, 12727 insertions(+), 1 deletion(-)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -120,10 +122,10 @@ index 758ca45..23d5b14 100644
    drmingw,
 diff --git a/app/path/chopgimp-geom.cc b/app/path/chopgimp-geom.cc
 new file mode 100644
-index 0000000..746d0b9
+index 0000000..cf7b45d
 --- /dev/null
 +++ b/app/path/chopgimp-geom.cc
-@@ -0,0 +1,4180 @@
+@@ -0,0 +1,4615 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -4304,12 +4306,447 @@ index 0000000..746d0b9
 +      return NULL;
 +    }
 +}
++
++
++/* ─── 4.6.0 (Lot 4): vector animation ──────────────────────────────── */
++
++static void
++seg_split (const Seg &s, double t, Seg &a, Seg &b)
++{
++  Point p01  = Geom::lerp (t, s.p0, s.p1);
++  Point p12  = Geom::lerp (t, s.p1, s.p2);
++  Point p23  = Geom::lerp (t, s.p2, s.p3);
++  Point p012 = Geom::lerp (t, p01, p12);
++  Point p123 = Geom::lerp (t, p12, p23);
++  Point m    = Geom::lerp (t, p012, p123);
++
++  a = { s.p0, p01, p012, m };
++  b = { m, p123, p23, s.p3 };
++}
++
++static Point
++seg_at (const Seg &s, double t)
++{
++  double u = 1.0 - t;
++
++  return s.p0 * (u * u * u) + s.p1 * (3 * u * u * t) +
++         s.p2 * (3 * u * t * t) + s.p3 * (t * t * t);
++}
++
++#define SEG_SAMPLES 24
++
++/*  the length of @s, and the time at the length @target (< 0: none)  */
++static double
++vseg_length (const Seg &s, double target = -1.0, double *time = NULL)
++{
++  double L    = 0.0;
++  Point  prev = s.p0;
++
++  for (int i = 1; i <= SEG_SAMPLES; i++)
++    {
++      double t = (double) i / SEG_SAMPLES;
++      Point  q = seg_at (s, t);
++      double d = Geom::distance (prev, q);
++
++      if (time && target >= 0.0 && L + d >= target)
++        {
++          *time = (t - 1.0 / SEG_SAMPLES) + (d > 0 ? (target - L) / d : 0) / SEG_SAMPLES;
++          return L + d;
++        }
++      L   += d;
++      prev = q;
++    }
++
++  if (time)
++    *time = 1.0;
++
++  return L;
++}
++
++/*  the part of @s between the times @t0 and @t1  */
++static Seg
++seg_portion (const Seg &s, double t0, double t1)
++{
++  Seg a, b, c, d;
++
++  if (t1 < 1.0)
++    seg_split (s, t1, a, b);
++  else
++    a = s;
++
++  if (t0 <= 0.0 || t1 <= 0.0)
++    return a;
++
++  seg_split (a, CLAMP (t0 / t1, 0.0, 1.0), c, d);
++
++  return d;
++}
++
++static GimpPath *
++path_from_strokes (GimpPath                             *like,
++                   const std::vector<std::vector<Seg>>  &all,
++                   const std::vector<bool>              &closed)
++{
++  GimpImage *image = gimp_item_get_image (GIMP_ITEM (like));
++  GimpPath  *path  = gimp_path_new (image, gimp_object_get_name (like));
++  gboolean   any   = FALSE;
++
++  {
++    PathFreeze freeze (path);
++
++    for (size_t i = 0; i < all.size (); i++)
++      if (! all[i].empty ())
++        {
++          add_stroke (path, segs_to_stroke (all[i], closed[i]));
++          any = TRUE;
++        }
++  }
++
++  if (! any)
++    {
++      g_object_unref (path);
++      return NULL;
++    }
++
++  return path;
++}
++
++extern "C" GimpPath *
++chopgimp_geom_trim (GimpPath *path,
++                    gdouble   start,
++                    gdouble   end)
++{
++  try
++    {
++      std::vector<std::vector<Seg>> all;
++      std::vector<bool>             closed;
++
++      start = CLAMP (start, 0.0, 1.0);
++      end   = CLAMP (end, 0.0, 1.0);
++      if (start > end)
++        std::swap (start, end);
++
++      for (const Geom::Path &p : to_pv (path))
++        {
++          std::vector<Seg>    segs = path_to_segs (p);
++          std::vector<double> len;
++          std::vector<Seg>    out;
++          double              total = 0, acc = 0, a, b;
++
++          for (const Seg &s : segs)
++            {
++              len.push_back (vseg_length (s));
++              total += len.back ();
++            }
++
++          if (total <= 0.0 || end - start < 1e-6)
++            continue;
++
++          if (start <= 0.0 && end >= 1.0)
++            {
++              all.push_back (segs);
++              closed.push_back (p.closed ());
++              continue;
++            }
++
++          a = start * total;
++          b = end * total;
++
++          for (size_t i = 0; i < segs.size (); i++)
++            {
++              double c0 = acc, c1 = acc + len[i];
++
++              acc = c1;
++              if (c1 <= a || c0 >= b || len[i] <= 0.0)
++                continue;
++
++              {
++                double t0 = 0.0, t1 = 1.0;
++
++                if (a > c0)
++                  vseg_length (segs[i], a - c0, &t0);
++                if (b < c1)
++                  vseg_length (segs[i], b - c0, &t1);
++
++                out.push_back (seg_portion (segs[i], t0, t1));
++              }
++            }
++
++          if (! out.empty ())
++            {
++              all.push_back (out);
++              closed.push_back (false);
++            }
++        }
++
++      return path_from_strokes (path, all, closed);
++    }
++  catch (...)
++    {
++      g_warning ("ChopGimp %s: lib2geom error", G_STRFUNC);
++      return NULL;
++    }
++}
++
++/*  @segs gets @n segments: the longest ones are cut in half  */
++static void
++segs_equalize (std::vector<Seg> &segs, size_t n)
++{
++  while (! segs.empty () && segs.size () < n)
++    {
++      size_t best = 0;
++      double bl   = -1;
++
++      for (size_t i = 0; i < segs.size (); i++)
++        {
++          double l = vseg_length (segs[i]);
++
++          if (l > bl)
++            {
++              bl   = l;
++              best = i;
++            }
++        }
++
++      Seg a, b;
++
++      seg_split (segs[best], 0.5, a, b);
++      segs[best] = a;
++      segs.insert (segs.begin () + best + 1, b);
++    }
++}
++
++static std::vector<Seg>
++segs_reversed (const std::vector<Seg> &segs)
++{
++  std::vector<Seg> r;
++
++  for (auto it = segs.rbegin (); it != segs.rend (); ++it)
++    r.push_back ({ it->p3, it->p2, it->p1, it->p0 });
++
++  return r;
++}
++
++static std::vector<Seg>
++segs_rotated (const std::vector<Seg> &segs, size_t k)
++{
++  std::vector<Seg> r;
++
++  for (size_t i = 0; i < segs.size (); i++)
++    r.push_back (segs[(i + k) % segs.size ()]);
++
++  return r;
++}
++
++static size_t
++segs_nearest (const std::vector<Seg> &segs, Point p)
++{
++  size_t best = 0;
++  double bd   = G_MAXDOUBLE;
++
++  for (size_t i = 0; i < segs.size (); i++)
++    {
++      double d = Geom::distanceSq (segs[i].p0, p);
++
++      if (d < bd)
++        {
++          bd   = d;
++          best = i;
++        }
++    }
++
++  return best;
++}
++
++static double
++segs_cost (const std::vector<Seg> &a, const std::vector<Seg> &b)
++{
++  double c = 0;
++
++  for (size_t i = 0; i < a.size () && i < b.size (); i++)
++    c += Geom::distanceSq (a[i].p0, b[i].p0) + Geom::distanceSq (a[i].p3, b[i].p3);
++
++  return c;
++}
++
++static std::vector<Seg>
++segs_point (Point c, size_t n)
++{
++  return std::vector<Seg> (MAX (n, (size_t) 1), Seg { c, c, c, c });
++}
++
++static Point
++segs_center (const std::vector<Seg> &segs)
++{
++  Point c (0, 0);
++
++  for (const Seg &s : segs)
++    c += s.p0;
++
++  return segs.empty () ? c : c / (double) segs.size ();
++}
++
++extern "C" GimpPath *
++chopgimp_geom_morph (GimpPath      *path_a,
++                     GimpPath      *path_b,
++                     gdouble        t,
++                     const gdouble *hints,
++                     gint           n_hints)
++{
++  try
++    {
++      Geom::PathVector              pa = to_pv (path_a);
++      Geom::PathVector              pb = to_pv (path_b);
++      size_t                        n  = MAX (pa.size (), pb.size ());
++      std::vector<std::vector<Seg>> all;
++      std::vector<bool>             closed;
++
++      for (size_t i = 0; i < n; i++)
++        {
++          std::vector<Seg> sa, sb, best;
++          bool             ca = false, cb = false, cl;
++          size_t           m;
++          double           bc = G_MAXDOUBLE;
++
++          if (i < pa.size ())
++            {
++              sa = path_to_segs (pa[i]);
++              ca = pa[i].closed ();
++            }
++          if (i < pb.size ())
++            {
++              sb = path_to_segs (pb[i]);
++              cb = pb[i].closed ();
++            }
++
++          /*  a sub-path missing on one side grows from (shrinks to) the
++           *  centre of the other one
++           */
++          if (sa.empty () && sb.empty ())
++            continue;
++          if (sa.empty ())
++            {
++              sa = segs_point (segs_center (sb), sb.size ());
++              ca = cb;
++            }
++          if (sb.empty ())
++            {
++              sb = segs_point (segs_center (sa), sa.size ());
++              cb = ca;
++            }
++
++          /*  an open and a closed one: the open one gets its closing line  */
++          cl = ca || cb;
++          if (cl && ! ca)
++            sa.push_back ({ sa.back ().p3, Geom::lerp (1.0 / 3, sa.back ().p3, sa.front ().p0),
++                            Geom::lerp (2.0 / 3, sa.back ().p3, sa.front ().p0), sa.front ().p0 });
++          if (cl && ! cb)
++            sb.push_back ({ sb.back ().p3, Geom::lerp (1.0 / 3, sb.back ().p3, sb.front ().p0),
++                            Geom::lerp (2.0 / 3, sb.back ().p3, sb.front ().p0), sb.front ().p0 });
++
++          /*  the same number of nodes  */
++          m = MAX (sa.size (), sb.size ());
++          segs_equalize (sa, m);
++          segs_equalize (sb, m);
++          if (sa.size () != sb.size ())
++            continue;
++
++          /*  the start node and the direction: the nearest arrangement,
++           *  or the one bringing the hint of A on the hint of B
++           */
++          for (int dir = 0; dir < 2; dir++)
++            {
++              std::vector<Seg> cand = dir ? segs_reversed (sb) : sb;
++
++              if (! cl)
++                {
++                  double c = segs_cost (sa, cand);
++
++                  if (c < bc)
++                    {
++                      bc   = c;
++                      best = cand;
++                    }
++                  continue;
++                }
++
++              if (hints && n_hints > 0)
++                {
++                  /*  the hint nearest to this sub-path  */
++                  int    h  = -1;
++                  double hd = G_MAXDOUBLE;
++
++                  for (int k = 0; k < n_hints; k++)
++                    {
++                      Point  ha (hints[4 * k], hints[4 * k + 1]);
++                      double d = Geom::distanceSq (sa[segs_nearest (sa, ha)].p0, ha);
++
++                      if (d < hd)
++                        {
++                          hd = d;
++                          h  = k;
++                        }
++                    }
++
++                  if (h >= 0)
++                    {
++                      size_t ia = segs_nearest (sa, Point (hints[4 * h], hints[4 * h + 1]));
++                      size_t ib = segs_nearest (cand, Point (hints[4 * h + 2], hints[4 * h + 3]));
++                      size_t k  = (ib + m - ia) % m;
++                      std::vector<Seg> r = segs_rotated (cand, k);
++                      double c = segs_cost (sa, r);
++
++                      if (c < bc)
++                        {
++                          bc   = c;
++                          best = r;
++                        }
++                      continue;
++                    }
++                }
++
++              for (size_t k = 0; k < m; k++)
++                {
++                  std::vector<Seg> r = segs_rotated (cand, k);
++                  double           c = segs_cost (sa, r);
++
++                  if (c < bc)
++                    {
++                      bc   = c;
++                      best = r;
++                    }
++                }
++            }
++
++          {
++            std::vector<Seg> out;
++
++            for (size_t k = 0; k < m; k++)
++              out.push_back ({ Geom::lerp (t, sa[k].p0, best[k].p0),
++                               Geom::lerp (t, sa[k].p1, best[k].p1),
++                               Geom::lerp (t, sa[k].p2, best[k].p2),
++                               Geom::lerp (t, sa[k].p3, best[k].p3) });
++
++            /*  a closed path ends where it starts  */
++            all.push_back (out);
++            closed.push_back (cl);
++          }
++        }
++
++      return path_from_strokes (path_a, all, closed);
++    }
++  catch (...)
++    {
++      g_warning ("ChopGimp %s: lib2geom error", G_STRFUNC);
++      return NULL;
++    }
++}
 diff --git a/app/path/chopgimp-geom.h b/app/path/chopgimp-geom.h
 new file mode 100644
-index 0000000..a54a98c
+index 0000000..ae8a75b
 --- /dev/null
 +++ b/app/path/chopgimp-geom.h
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,237 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-geom.h — ChopGimp: advanced vector operations on GimpPath,
 + * computed with lib2geom, the geometry library of Inkscape.
@@ -4528,6 +4965,23 @@ index 0000000..a54a98c
 +                                         GimpPath       *b,
 +                                         gint            sub_b,
 +                                         gint            end_b);
++
++/*  4.6.0 (Lot 4) « Tracé progressif »: each sub-path from @start to @end
++ *  (fractions of its length, 0..1), open; NULL when nothing is left
++ */
++GimpPath  * chopgimp_geom_trim          (GimpPath       *path,
++                                         gdouble         start,
++                                         gdouble         end);
++/*  4.6.0 (Lot 4) shape morph from @a (t = 0) to @b (t = 1): the sub-paths
++ *  in pairs, cut to the same number of nodes, start node and direction
++ *  aligned (the nearest arrangement, or the one bringing a hint on its
++ *  pair); @hints: @n_hints × (ax, ay, bx, by), may be NULL
++ */
++GimpPath  * chopgimp_geom_morph         (GimpPath       *a,
++                                         GimpPath       *b,
++                                         gdouble         t,
++                                         const gdouble  *hints,
++                                         gint            n_hints);
 +
 +G_END_DECLS
 diff --git a/app/path/chopgimp-inkscape-pathstroke.cc b/app/path/chopgimp-inkscape-pathstroke.cc
@@ -5748,10 +6202,10 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..c62f5bd
+index 0000000..07e9746
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
-@@ -0,0 +1,3430 @@
+@@ -0,0 +1,4241 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5795,6 +6249,7 @@ index 0000000..c62f5bd
 +#include "core/gimpcontext.h"
 +#include "core/gimpgrouplayer.h"
 +#include "core/gimpimage.h"
++#include "core/gimpimage-duplicate.h"
 +#include "core/gimpimage-undo.h"
 +#include "core/gimpimage-undo-push.h"
 +#include "core/gimpparamspecs.h"
@@ -5805,6 +6260,7 @@ index 0000000..c62f5bd
 +#include "path/chopgimp-geom.h"
 +#include "path/gimpvectorlayer.h"
 +#include "path/chopgimp-vobject.h"
++#include "path/chopgimp-vanim.h"
 +#include "path/chopgimp-vfx.h"
 +#include "path/chopgimp-vobject-ops.h"
 +#include "path/chopgimp-vdistort.h"
@@ -5839,6 +6295,9 @@ index 0000000..c62f5bd
 +#include "gimpprocedure.h"
 +#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-animation-rig.h"
++#include "core/chopgimp-animation-ik.h"
++#include "core/chopgimp-animation-deform.h"
++#include "core/chopgimp-animation-auto.h"
 +#include "core/gimpprojection.h"
 +#include "chopgimp-cmds.h"
 +
@@ -6690,6 +7149,97 @@ index 0000000..c62f5bd
 +      cmd   = NULL;
 +    }
 +
++  /*  4.6.0 (Lot 4) vector animation (tests), on the selected layer:
++   *  « anim-key:id:frame:props » (clé ici), « anim-set:id:frame:prop:v… »
++   *  (a value: x y | rotation | scale sx sy | opacity | r g b a | width |
++   *  start end), « anim-hints:id:frame:x:y[:x:y…] », « anim-record:dx:dy[:deg] »
++   *  (a recorded gesture on the selected objects), « anim-clear »
++   */
++  if (image && cmd && layer && g_str_has_prefix (cmd, "anim-"))
++    {
++      gchar  **v = g_strsplit (strchr (cmd, ':') ? strchr (cmd, ':') + 1 : "", ":", 16);
++      gint     n = g_strv_length (v);
++      gdouble  a[16] = { 0, };
++      GimpLayer *l = GIMP_LAYER (layer);
++
++      for (gint i = 0; i < MIN (n, 16); i++)
++        a[i] = g_ascii_strtod (v[i], NULL);
++
++      if (g_str_has_prefix (cmd, "anim-key:") && n >= 3)
++        {
++          chopgimp_vanim_key_here (image, l, (guint) a[0], (gint) a[1], (guint) a[2]);
++          done = chopgimp_vanim_has (l);
++        }
++      else if (g_str_has_prefix (cmd, "anim-set:") && n >= 4)
++        {
++          ChopGimpTweenKey k;
++          guint            prop = (guint) a[2];
++          const gdouble   *x    = a + 3;
++
++          done = chopgimp_vanim_eval (l, (guint) a[0], (gint) a[1], &k);
++          k.frame = (gint) a[1];
++          k.props = prop;
++          k.ease  = CHOPGIMP_EASE_LINEAR;
++          switch (prop)
++            {
++            case CHOPGIMP_PROP_POSITION: k.x = x[0]; k.y = x[1];                   break;
++            case CHOPGIMP_PROP_ROTATION: k.rotation = x[0];                        break;
++            case CHOPGIMP_PROP_SCALE:    k.scale = 1.0; k.sx = x[0]; k.sy = n > 4 ? x[1] : x[0]; break;
++            case CHOPGIMP_PROP_OPACITY:  k.opacity = x[0];                         break;
++            case CHOPGIMP_PROP_FILL:     memcpy (k.fill, x, sizeof k.fill);        break;
++            case CHOPGIMP_PROP_STROKE:   memcpy (k.stroke, x, sizeof k.stroke);    break;
++            case CHOPGIMP_PROP_WIDTH:    k.width = x[0];                           break;
++            case CHOPGIMP_PROP_TRIM:     k.trim[0] = x[0]; k.trim[1] = x[1];       break;
++            default:                     done = FALSE;                             break;
++            }
++          if (done)
++            chopgimp_vanim_set_props (image, l, (guint) a[0], &k, NULL);
++        }
++      else if (g_str_has_prefix (cmd, "anim-hints:") && n >= 2)
++        done = chopgimp_vanim_set_hints (image, l, (guint) a[0], (gint) a[1],
++                                         a + 2, (n - 2) / 2);
++      else if (g_str_has_prefix (cmd, "anim-record:") && n >= 2)
++        {
++          gint         ns;
++          const guint *ids = chopgimp_vlayer_get_selection (layer, &ns);
++          guint       *own = ns ? g_memdup2 (ids, sizeof (guint) * ns) : NULL;
++          GimpMatrix3  m;
++          gdouble      x1, y1, x2, y2;
++          gboolean     was = chopgimp_anim_get_record (image);
++
++          gimp_matrix3_identity (&m);
++          if (n >= 3 && ns &&
++              chopgimp_vlayer_get_shown_bounds (layer, own, ns, FALSE, &x1, &y1, &x2, &y2))
++            {
++              gimp_matrix3_translate (&m, -(x1 + x2) / 2, -(y1 + y2) / 2);
++              gimp_matrix3_rotate (&m, a[2] * G_PI / 180.0);
++              gimp_matrix3_translate (&m, (x1 + x2) / 2, (y1 + y2) / 2);
++            }
++          gimp_matrix3_translate (&m, a[0], a[1]);
++
++          /*  as the tool with « Enreg. » on: one undo step  */
++          chopgimp_anim_set_record (image, TRUE);
++          gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, "anim-record");
++          if (ns)
++            {
++              chopgimp_vlayer_push_undo (layer, "anim-record");
++              chopgimp_vlayer_transform (layer, own, ns, &m, FALSE, FALSE);
++              done = chopgimp_vanim_record (image, l, own, ns, &m) != 0;
++            }
++          gimp_image_undo_group_end (image);
++          chopgimp_anim_set_record (image, was);
++          g_free (own);
++        }
++      else if (! strcmp (cmd, "anim-clear"))
++        {
++          chopgimp_vanim_clear (image, l, 0, -1, CHOPGIMP_PROP_VECTOR, NULL);
++          done = ! chopgimp_vanim_has (l);
++        }
++
++      g_strfreev (v);
++      cmd = NULL;
++    }
++
 +  /*  4.5.0: « new-empty-layer » (Calque > Nouveau calque vectoriel)  */
 +  if (image && cmd && ! strcmp (cmd, "new-empty-layer"))
 +    {
@@ -7090,6 +7640,56 @@ index 0000000..c62f5bd
 +    answer = chopgimp_vobjects_isolation_label (image);
 +  else if (image && query && ! strcmp (query, "primary"))
 +    answer = layer ? g_strdup (gimp_object_get_name (layer)) : NULL;
++  /*  4.6.0 (Lot 4): « anim-eval:id:frame » (« props x y rotation sx sy
++   *  opacity fill(4) stroke(4) width start end »), « anim-objects » (the
++   *  animated ids), « anim-shown:id » (its box as shown: x1 y1 x2 y2)
++   */
++  else if (layer && query && g_str_has_prefix (query, "anim-eval:"))
++    {
++      ChopGimpTweenKey k;
++      gint             id = 0, f = 0;
++
++      sscanf (query + 10, "%d:%d", &id, &f);
++      chopgimp_vanim_eval (GIMP_LAYER (layer), id, f, &k);
++      {
++        const gdouble v[17] = { k.x, k.y, k.rotation, k.scale * k.sx, k.scale * k.sy,
++                                k.opacity, k.fill[0], k.fill[1], k.fill[2], k.fill[3],
++                                k.stroke[0], k.stroke[1], k.stroke[2], k.stroke[3],
++                                k.width, k.trim[0], k.trim[1] };
++        GString      *s = g_string_new (NULL);
++
++        g_string_append_printf (s, "%u", k.props);
++        for (gint i = 0; i < 17; i++)
++          {
++            gchar b[G_ASCII_DTOSTR_BUF_SIZE];
++
++            g_string_append_c (s, ' ');
++            g_string_append (s, g_ascii_formatd (b, sizeof b, "%.4f", v[i]));
++          }
++        answer = g_string_free (s, FALSE);
++      }
++    }
++  else if (layer && query && ! strcmp (query, "anim-objects"))
++    {
++      GArray  *ids = chopgimp_vanim_get_objects (GIMP_LAYER (layer));
++      GString *s   = g_string_new (NULL);
++
++      for (guint i = 0; i < ids->len; i++)
++        g_string_append_printf (s, "%s%u", i ? " " : "", g_array_index (ids, guint, i));
++      g_array_unref (ids);
++      answer = g_string_free (s, FALSE);
++    }
++  else if (layer && query && g_str_has_prefix (query, "anim-shown:"))
++    {
++      guint   id = (guint) atoi (query + 11);
++      gdouble b[4];
++
++      answer = chopgimp_vlayer_get_shown_bounds (layer, &id, 1, FALSE,
++                                                 &b[0], &b[1], &b[2], &b[3]) ?
++               g_strdup_printf ("%d %d %d %d", (gint) floor (b[0] * 100 + 0.5),
++                                (gint) floor (b[1] * 100 + 0.5), (gint) floor (b[2] * 100 + 0.5),
++                                (gint) floor (b[3] * 100 + 0.5)) : NULL;
++    }
 +  else
 +    answer = chopgimp_vfx_query (layer, query);
 +
@@ -8341,6 +8941,14 @@ index 0000000..c62f5bd
 +  return return_vals;
 +}
 +
++static void
++chopgimp_store_result (GObject       *source,
++                       GAsyncResult  *result,
++                       GAsyncResult **out)
++{
++  *out = g_object_ref (result);
++}
++
 +/*  ChopGimp 4.4.0: animation (core/chopgimp-animation.c), for the export /
 + *  import plug-in. Commands: « info » (fps start end length frame),
 + *  « frame:N », « settings:fps:start:end:mode », « layers » (ids of the
@@ -8384,11 +8992,53 @@ index 0000000..c62f5bd
 +                              chopgimp_anim_get_frame (image));
 +      done = TRUE;
 +    }
++  /*  4.6.0 (R6): « shift-frames:FROM:DELTA », frames inserted (> 0) or
++   *  removed (< 0) after FROM, every layer
++   */
++  else if (n >= 3 && ! strcmp (v[0], "shift-frames"))
++    {
++      chopgimp_anim_shift_frames (image, NULL, atoi (v[1]), atoi (v[2]));
++      done = TRUE;
++    }
 +  else if (n >= 2 && ! strcmp (v[0], "frame"))
 +    {
++      /*  4.6.0 (8.2): « frame:N:FRACTION », a sub-frame (motion blur)  */
++      chopgimp_anim_set_subframe (n >= 3 ? g_ascii_strtod (v[2], NULL) : 0.0);
 +      chopgimp_anim_set_frame (image, atoi (v[1]));
 +      /*  rendered now: the plug-in reads the pixels right after  */
 +      gimp_projection_flush_now (gimp_image_get_projection (image), TRUE);
++      chopgimp_anim_set_subframe (0.0);
++      done = TRUE;
++    }
++  else if (n >= 1 && ! strcmp (v[0], "export-copy"))
++    {
++      /*  4.6.0 (10.3): a copy to render the export from, in the
++       *  background: the user goes on working on the image.  The items
++       *  keep their tattoos (the animation's parasites name layers and
++       *  paths by them: substitution, parents, paths).
++       */
++      GimpImage *copy = gimp_image_duplicate (image);
++      GList     *lists[3][2];
++
++      lists[0][0] = gimp_image_get_layer_list (image);
++      lists[0][1] = gimp_image_get_layer_list (copy);
++      lists[1][0] = gimp_image_get_channel_list (image);
++      lists[1][1] = gimp_image_get_channel_list (copy);
++      lists[2][0] = gimp_image_get_path_list (image);
++      lists[2][1] = gimp_image_get_path_list (copy);
++
++      for (gint i = 0; i < 3; i++)
++        {
++          for (GList *a = lists[i][0], *b = lists[i][1]; a && b; a = a->next, b = b->next)
++            gimp_item_set_tattoo (b->data, gimp_item_get_tattoo (a->data));
++          g_list_free (lists[i][0]);
++          g_list_free (lists[i][1]);
++        }
++      gimp_image_set_tattoo_state (copy, gimp_image_get_tattoo_state (image));
++      gimp_image_undo_disable (copy);
++      chopgimp_anim_set_frame (copy, chopgimp_anim_get_frame (image));
++
++      out  = g_strdup_printf ("%d", gimp_image_get_id (copy));
 +      done = TRUE;
 +    }
 +  else if (n >= 4 && ! strcmp (v[0], "settings"))
@@ -8474,6 +9124,69 @@ index 0000000..c62f5bd
 +        k.smooth = atoi (v[10]) != 0;
 +      chopgimp_anim_tween_set (image, GIMP_LAYER (item), &k);
 +      gimp_projection_flush_now (gimp_image_get_projection (image), TRUE);
++      done = TRUE;
++    }
++  /*  4.6.0: « tween-prop:frame:props:ease:x:y:rot:scale:opacity[:pvx:pvy:mode] »:
++   *  a key of the properties @props (ChopGimpTweenProp bits) only
++   */
++  else if (n >= 9 && ! strcmp (v[0], "tween-prop") && GIMP_IS_LAYER (item) &&
++           ! chopgimp_anim_is_animated (GIMP_LAYER (item)))
++    {
++      ChopGimpTweenKey k;
++      gint             frame = atoi (v[1]);
++
++      chopgimp_anim_tween_eval (GIMP_LAYER (item), frame, &k);
++      k.frame    = frame;
++      k.props    = (guint) atoi (v[2]) & CHOPGIMP_PROP_ALL;
++      k.x        = g_ascii_strtod (v[4], NULL);
++      k.y        = g_ascii_strtod (v[5], NULL);
++      k.rotation = g_ascii_strtod (v[6], NULL);
++      k.scale    = g_ascii_strtod (v[7], NULL);
++      k.opacity  = g_ascii_strtod (v[8], NULL);
++      if (n >= 11)
++        {
++          k.pivot[0] = g_ascii_strtod (v[9], NULL);
++          k.pivot[1] = g_ascii_strtod (v[10], NULL);
++        }
++      if (n >= 12)
++        k.mode = atoi (v[11]);
++      /*  the passage given here, not the one kept by set_props  */
++      {
++        GArray *keys = chopgimp_anim_tween_get_keys (GIMP_LAYER (item));
++
++        k.ease = CLAMP (atoi (v[3]), CHOPGIMP_EASE_LINEAR, CHOPGIMP_EASE_ELASTIC);
++        chopgimp_anim_tween_put (keys, &k);
++        chopgimp_anim_tween_set_keys (image, GIMP_LAYER (item), keys, _("Clé de propriété"));
++        g_array_unref (keys);
++      }
++      gimp_projection_flush_now (gimp_image_get_projection (image), TRUE);
++      done = k.props != 0;
++    }
++  /*  4.6.0: « record-affine:frame:a:b:c:d:e:f » → the properties keyed  */
++  /*  4.6.0 (tour): « record-check » → « items vanim target »: a move of
++   *  the item keys it (« ● Enreg. » or its ⏱ on), its vector objects
++   *  record, the tattoo of the layer a gesture on it keys (a cell: its
++   *  animated layer)
++   */
++  else if (n >= 1 && ! strcmp (v[0], "record-check") && GIMP_IS_LAYER (item))
++    {
++      GList      one    = { item, NULL, NULL };
++      GimpLayer *target = chopgimp_anim_record_target (GIMP_LAYER (item));
++
++      out  = g_strdup_printf ("%d %d %u",
++                              chopgimp_anim_record_items (image, &one),
++                              chopgimp_vanim_recording (GIMP_LAYER (item)),
++                              target ? gimp_item_get_tattoo (GIMP_ITEM (target)) : 0);
++      done = TRUE;
++    }
++  else if (n >= 8 && ! strcmp (v[0], "record-affine") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpAffine m = { g_ascii_strtod (v[2], NULL), g_ascii_strtod (v[3], NULL),
++                           g_ascii_strtod (v[4], NULL), g_ascii_strtod (v[5], NULL),
++                           g_ascii_strtod (v[6], NULL), g_ascii_strtod (v[7], NULL) };
++
++      out  = g_strdup_printf ("%u", chopgimp_rig_record_affine (image, GIMP_LAYER (item),
++                                                                atoi (v[1]), &m));
 +      done = TRUE;
 +    }
 +  /*  ── 4.4.0 rig, effects, substitution, camera, frames…  ──  */
@@ -8607,7 +9320,12 @@ index 0000000..c62f5bd
 +      ChopGimpAffine m;
 +      gint           w, h;
 +      gchar          b[6][G_ASCII_DTOSTR_BUF_SIZE];
-+      gboolean       has = chopgimp_camera_matrix (image, atoi (v[1]), &m, &w, &h);
++      gboolean       has;
++
++      /*  4.6.0 (8.2): « camera-matrix:N:FRACTION », a sub-frame  */
++      chopgimp_anim_set_subframe (n >= 3 ? g_ascii_strtod (v[2], NULL) : 0.0);
++      has = chopgimp_camera_matrix (image, atoi (v[1]), &m, &w, &h);
++      chopgimp_anim_set_subframe (0.0);
 +
 +      out  = has ? g_strdup_printf ("%s %s %s %s %s %s %d %d",
 +                                    g_ascii_formatd (b[0], sizeof b[0], "%.8f", m.a),
@@ -8617,6 +9335,27 @@ index 0000000..c62f5bd
 +                                    g_ascii_formatd (b[4], sizeof b[4], "%.4f", m.e),
 +                                    g_ascii_formatd (b[5], sizeof b[5], "%.4f", m.f), w, h) : NULL;
 +      done = TRUE;
++    }
++  /*  4.6.0 (10.5): « crop-keys » the keys of the animated layer @item
++   *  cropped to their drawing (one undo step) → the number cropped;
++   *  « key-empty:frame » → 1 if the key there is a blank cell
++   */
++  else if (n >= 1 && ! strcmp (v[0], "crop-keys") && GIMP_IS_LAYER (item) &&
++           chopgimp_anim_is_animated (GIMP_LAYER (item)))
++    {
++      GList *keys = chopgimp_anim_get_keys (GIMP_LAYER (item));
++
++      out  = g_strdup_printf ("%d", chopgimp_anim_crop_keys (image, keys, context, TRUE));
++      done = TRUE;
++      g_list_free (keys);
++    }
++  else if (n >= 2 && ! strcmp (v[0], "key-empty") && GIMP_IS_LAYER (item) &&
++           chopgimp_anim_is_animated (GIMP_LAYER (item)))
++    {
++      GimpLayer *key = chopgimp_anim_key_at (GIMP_LAYER (item), atoi (v[1]), FALSE);
++
++      out  = g_strdup (key && chopgimp_anim_key_is_empty (key) ? "1" : "0");
++      done = key != NULL;
 +    }
 +  else if (n >= 3 && ! strcmp (v[0], "key-type") && GIMP_IS_LAYER (item) &&
 +           chopgimp_anim_is_animated (GIMP_LAYER (item)))
@@ -8682,6 +9421,523 @@ index 0000000..c62f5bd
 +    {
 +      done = chopgimp_anim_scene_move (image, atoi (v[1]), atoi (v[2]));
 +    }
++  /*  ── 4.6.0 (Lot 5): IK, pins, limits, constraints, pose library ──  */
++  else if (n >= 2 && ! strcmp (v[0], "pivot-at") && GIMP_IS_LAYER (item))
++    {
++      gdouble x, y;
++      gchar   b[2][G_ASCII_DTOSTR_BUF_SIZE];
++
++      chopgimp_rig_pivot_at (GIMP_LAYER (item), atoi (v[1]), &x, &y);
++      out  = g_strdup_printf ("%s %s", g_ascii_formatd (b[0], sizeof b[0], "%.3f", x),
++                              g_ascii_formatd (b[1], sizeof b[1], "%.3f", y));
++      done = TRUE;
++    }
++  /*  « ik:frame:tx:ty:links » (the pivot of the layer pulled) and
++   *  « ik-bones:frame:tx:ty » (the end of its bones)
++   */
++  else if (n >= 4 && (! strcmp (v[0], "ik") || ! strcmp (v[0], "ik-bones")) && GIMP_IS_LAYER (item))
++    {
++      GimpLayer *l     = GIMP_LAYER (item);
++      gint       frame = atoi (v[1]);
++      gdouble    ex, ey;
++      GArray    *chain;
++
++      if (! strcmp (v[0], "ik"))
++        {
++          chain = chopgimp_ik_chain (l, frame, n >= 5 ? atoi (v[4]) : 2, NULL);
++          chopgimp_rig_pivot_at (l, frame, &ex, &ey);
++        }
++      else
++        {
++          gdouble        xy[2 * (CHOPGIMP_ANIM_MAX_JOINTS + 1)];
++          gint           nb = chopgimp_rig_get_bones (l, xy, NULL);
++          ChopGimpAffine m;
++          gint           ox, oy;
++
++          chain = chopgimp_ik_bone_chain (l, frame, nb - 2);
++          gimp_item_get_offset (item, &ox, &oy);
++          chopgimp_rig_segment_world (l, frame, MAX (0, nb - 2), &m);
++          chopgimp_affine_apply (&m, ox + xy[2 * MAX (0, nb - 1)], oy + xy[2 * MAX (0, nb - 1) + 1],
++                                 &ex, &ey);
++        }
++      if (chain->len)
++        {
++          GString *d = g_string_new (NULL);
++
++          chopgimp_ik_solve (chain, ex, ey, g_ascii_strtod (v[2], NULL), g_ascii_strtod (v[3], NULL));
++          gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, "ik");
++          chopgimp_ik_apply (image, chain, frame, NULL, NULL);
++          gimp_image_undo_group_end (image);
++          for (guint i = 0; i < chain->len; i++)
++            {
++              ChopGimpIkLink *k = &g_array_index (chain, ChopGimpIkLink, i);
++              gchar           b[G_ASCII_DTOSTR_BUF_SIZE];
++
++              g_string_append_printf (d, "%s%s", i ? " " : "",
++                                      g_ascii_formatd (b, sizeof b, "%.3f", k->base + k->delta));
++            }
++          out  = g_string_free (d, FALSE);
++          done = TRUE;
++        }
++      g_array_unref (chain);
++    }
++  else if (n >= 3 && ! strcmp (v[0], "pin") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_rig_set_pin (image, GIMP_LAYER (item), TRUE,
++                            g_ascii_strtod (v[1], NULL), g_ascii_strtod (v[2], NULL));
++      done = TRUE;
++    }
++  else if (n >= 1 && ! strcmp (v[0], "unpin") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_rig_set_pin (image, GIMP_LAYER (item), FALSE, 0, 0);
++      done = TRUE;
++    }
++  /*  « hold-pins:frame:links[:moved tattoo] »  */
++  else if (n >= 3 && ! strcmp (v[0], "hold-pins"))
++    {
++      GimpLayer *moved = n >= 4 ? gimp_image_get_layer_by_tattoo (image, strtoul (v[3], NULL, 10)) : NULL;
++      gint       c;
++
++      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, "hold-pins");
++      c = chopgimp_ik_hold_pins (image, atoi (v[1]), moved, atoi (v[2]), NULL, NULL);
++      gimp_image_undo_group_end (image);
++      out  = g_strdup_printf ("%d", c);
++      done = TRUE;
++    }
++  /*  « limit:joint:min:max », « limit:joint:off »  */
++  else if (n >= 3 && ! strcmp (v[0], "limit") && GIMP_IS_LAYER (item))
++    {
++      gboolean set = n >= 4 && strcmp (v[2], "off");
++
++      chopgimp_rig_set_limit (image, GIMP_LAYER (item), atoi (v[1]), set,
++                              set ? g_ascii_strtod (v[2], NULL) : 0, set ? g_ascii_strtod (v[3], NULL) : 0);
++      done = TRUE;
++    }
++  /*  « rig-set:what:value » a header line (value « - »: removed)  */
++  else if (n >= 3 && ! strcmp (v[0], "rig-set") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_anim_tween_set_header (image, GIMP_LAYER (item), v[1],
++                                      strcmp (v[2], "-") ? v[2] : NULL, "rig-set");
++      done = TRUE;
++    }
++  /*  ── 4.6.0 (Lot 5, 2nd half) ──  */
++  /*  « mesh:rows:cols:bezier » (rows 0: none)  */
++  else if (n >= 4 && ! strcmp (v[0], "mesh") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_mesh_set (image, GIMP_LAYER (item), atoi (v[1]), atoi (v[2]), atoi (v[3]));
++      done = TRUE;
++    }
++  /*  « mesh-key:frame:index:dx:dy » one point moved (the others as now)  */
++  else if (n >= 5 && ! strcmp (v[0], "mesh-key") && GIMP_IS_LAYER (item))
++    {
++      gdouble d[2 * CHOPGIMP_MESH_MAX * CHOPGIMP_MESH_MAX];
++      gint    rows, cols, i = atoi (v[2]);
++
++      if (chopgimp_mesh_get (GIMP_LAYER (item), &rows, &cols, NULL) && i >= 0 && i < rows * cols)
++        {
++          chopgimp_mesh_eval (GIMP_LAYER (item), atoi (v[1]), FALSE, d);
++          d[2 * i]     = g_ascii_strtod (v[3], NULL);
++          d[2 * i + 1] = g_ascii_strtod (v[4], NULL);
++          chopgimp_mesh_set_key (image, GIMP_LAYER (item), atoi (v[1]), d);
++          done = TRUE;
++        }
++    }
++  /*  « mesh-points:frame » image coordinates  */
++  else if (n >= 2 && ! strcmp (v[0], "mesh-points") && GIMP_IS_LAYER (item))
++    {
++      gdouble  xy[2 * CHOPGIMP_MESH_MAX * CHOPGIMP_MESH_MAX];
++      gint     np = chopgimp_mesh_points (GIMP_LAYER (item), atoi (v[1]), xy);
++      GString *d  = g_string_new (NULL);
++
++      for (gint i = 0; i < 2 * np; i++)
++        {
++          gchar b[G_ASCII_DTOSTR_BUF_SIZE];
++
++          g_string_append_printf (d, "%s%s", i ? " " : "", g_ascii_formatd (b, sizeof b, "%.2f", xy[i]));
++        }
++      out  = g_string_free (d, FALSE);
++      done = np > 0;
++    }
++  /*  « smart:driver tattoo:joint », « smart-store:frame »  */
++  else if (n >= 3 && ! strcmp (v[0], "smart") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_smart_set_driver (image, GIMP_LAYER (item),
++                                 gimp_image_get_layer_by_tattoo (image, strtoul (v[1], NULL, 10)),
++                                 atoi (v[2]));
++      done = TRUE;
++    }
++  else if (n >= 2 && ! strcmp (v[0], "smart-store") && GIMP_IS_LAYER (item))
++    {
++      gint c = chopgimp_smart_store_shape (image, GIMP_LAYER (item), atoi (v[1]));
++
++      out  = g_strdup_printf ("%d", c);
++      done = c > 0;
++    }
++  /*  « weights-paint:segment:x:y:radius:strength[:erase] » (layer px)  */
++  else if (n >= 6 && ! strcmp (v[0], "weights-paint") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_bone_weights_paint (image, GIMP_LAYER (item), atoi (v[1]),
++                                   g_ascii_strtod (v[2], NULL), g_ascii_strtod (v[3], NULL),
++                                   g_ascii_strtod (v[4], NULL), g_ascii_strtod (v[5], NULL),
++                                   n >= 7 && atoi (v[6]), TRUE);
++      done = chopgimp_bone_weights_has (GIMP_LAYER (item));
++    }
++  /*  « weights-at:segment:x:y »  */
++  else if (n >= 4 && ! strcmp (v[0], "weights-at") && GIMP_IS_LAYER (item))
++    {
++      gchar b[G_ASCII_DTOSTR_BUF_SIZE];
++
++      out  = g_strdup (g_ascii_formatd (b, sizeof b, "%.3f",
++                                        chopgimp_bone_weights_at (GIMP_LAYER (item), atoi (v[1]),
++                                                                  g_ascii_strtod (v[2], NULL),
++                                                                  g_ascii_strtod (v[3], NULL))));
++      done = TRUE;
++    }
++  /*  controllers: « ctrl-add:name », « ctrl-target:name:prop:min:max »
++   *  (the item), « ctrl-value:name:frame:value[:key] », « ctrl-get:name:frame »
++   */
++  else if (n >= 2 && ! strcmp (v[0], "ctrl-add"))
++    {
++      done = chopgimp_ctrl_add (image, v[1]);
++    }
++  else if (n >= 5 && ! strcmp (v[0], "ctrl-target") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_ctrl_set_target (image, v[1], GIMP_LAYER (item), v[2],
++                                g_ascii_strtod (v[3], NULL), g_ascii_strtod (v[4], NULL), TRUE);
++      done = TRUE;
++    }
++  else if (n >= 4 && ! strcmp (v[0], "ctrl-value"))
++    {
++      chopgimp_ctrl_set_value (image, v[1], atoi (v[2]), g_ascii_strtod (v[3], NULL),
++                               n >= 5 && atoi (v[4]));
++      done = TRUE;
++    }
++  else if (n >= 3 && ! strcmp (v[0], "ctrl-get"))
++    {
++      gchar b[G_ASCII_DTOSTR_BUF_SIZE];
++
++      out  = g_strdup (g_ascii_formatd (b, sizeof b, "%.4f",
++                                        chopgimp_ctrl_value (image, v[1], atoi (v[2]))));
++      done = TRUE;
++    }
++  /*  « view-drive:ctrl:NAME », « view-drive:bone:tattoo:joint »,
++   *  « view-drive:off » on a substitution group; « switch-at:frame »
++   */
++  else if (n >= 2 && ! strcmp (v[0], "view-drive") && GIMP_IS_LAYER (item))
++    {
++      if (n >= 3 && ! strcmp (v[1], "ctrl"))
++        chopgimp_switch_set_drive (image, GIMP_LAYER (item), v[2], NULL, 0);
++      else if (n >= 4 && ! strcmp (v[1], "bone"))
++        chopgimp_switch_set_drive (image, GIMP_LAYER (item), NULL,
++                                   gimp_image_get_layer_by_tattoo (image, strtoul (v[2], NULL, 10)),
++                                   atoi (v[3]));
++      else
++        chopgimp_switch_set_drive (image, GIMP_LAYER (item), NULL, NULL, 0);
++      done = TRUE;
++    }
++  else if (n >= 2 && ! strcmp (v[0], "switch-at") && GIMP_IS_LAYER (item))
++    {
++      GimpLayer *shown = chopgimp_switch_at (GIMP_LAYER (item), atoi (v[1]));
++
++      out  = g_strdup (shown ? gimp_object_get_name (shown) : "");
++      done = TRUE;
++    }
++  /*  « depth:D », « turn:A »  */
++  else if (n >= 2 && ! strcmp (v[0], "depth") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_rig_set_depth (image, GIMP_LAYER (item), g_ascii_strtod (v[1], NULL));
++      done = TRUE;
++    }
++  else if (n >= 2 && ! strcmp (v[0], "turn") && GIMP_IS_LAYER (item))
++    {
++      chopgimp_rig_set_turn (image, GIMP_LAYER (item), g_ascii_strtod (v[1], NULL));
++      done = TRUE;
++    }
++  /*  4.6.0 (Lots 6, 7)
++   *  « cycle:kind:frame[:frames:cycles:energy:stride:sway:travel:left:view] »
++   *  (view: 0 automatic, 1 profile, 2 front)
++   */
++  else if (n >= 3 && ! strcmp (v[0], "cycle") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpCycle c;
++      gint          r;
++
++      chopgimp_cycle_defaults (atoi (v[1]), s.fps, &c);
++      if (n >= 4)  c.frames = MAX (2, atoi (v[3]));
++      if (n >= 5)  c.cycles = MAX (1, atoi (v[4]));
++      if (n >= 6)  c.energy = g_ascii_strtod (v[5], NULL);
++      if (n >= 7)  c.stride = g_ascii_strtod (v[6], NULL);
++      if (n >= 8)  c.sway   = g_ascii_strtod (v[7], NULL);
++      if (n >= 9)  c.travel = atoi (v[8]) != 0;
++      if (n >= 10) c.left   = atoi (v[9]) != 0;
++      if (n >= 11) c.view   = CLAMP (atoi (v[10]), 0, 2);
++      r    = chopgimp_cycle_apply (image, GIMP_LAYER (item), atoi (v[2]), &c);
++      out  = g_strdup_printf ("%d", r);
++      done = r > 0;
++    }
++  /*  « physics:start:end:vx:vy:spin:gravity:bounce:friction:ground:every »  */
++  else if (n >= 11 && ! strcmp (v[0], "physics") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpPhysics ph;
++      gint            r;
++
++      chopgimp_physics_defaults (image, GIMP_LAYER (item), &ph);
++      ph.start    = atoi (v[1]);
++      ph.end      = atoi (v[2]);
++      ph.vx       = g_ascii_strtod (v[3], NULL);
++      ph.vy       = g_ascii_strtod (v[4], NULL);
++      ph.spin     = g_ascii_strtod (v[5], NULL);
++      ph.gravity  = g_ascii_strtod (v[6], NULL);
++      ph.bounce   = g_ascii_strtod (v[7], NULL);
++      ph.friction = g_ascii_strtod (v[8], NULL);
++      ph.ground   = g_ascii_strtod (v[9], NULL);
++      ph.every    = atoi (v[10]);
++      r    = chopgimp_physics_bake (image, GIMP_LAYER (item), &ph);
++      out  = g_strdup_printf ("%d", r);
++      done = r > 0;
++    }
++  /*  « tween-eval:frame » → x y rotation scale opacity (controllers and
++   *  wiggle included)
++   */
++  else if (n >= 2 && ! strcmp (v[0], "tween-eval") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpTweenKey k;
++      gchar            b[5][G_ASCII_DTOSTR_BUF_SIZE];
++
++      chopgimp_anim_tween_eval (GIMP_LAYER (item), atoi (v[1]), &k);
++      chopgimp_ctrl_apply_key (GIMP_LAYER (item), atoi (v[1]), &k);
++      chopgimp_wiggle_apply_key (GIMP_LAYER (item), atoi (v[1]), &k);
++      out  = g_strdup_printf ("%s %s %s %s %s",
++                              g_ascii_formatd (b[0], sizeof b[0], "%.4f", k.x),
++                              g_ascii_formatd (b[1], sizeof b[1], "%.4f", k.y),
++                              g_ascii_formatd (b[2], sizeof b[2], "%.4f", k.rotation),
++                              g_ascii_formatd (b[3], sizeof b[3], "%.5f", k.scale),
++                              g_ascii_formatd (b[4], sizeof b[4], "%.5f", k.opacity));
++      done = TRUE;
++    }
++  /*  « wiggle:position|rotation|scale|opacity:n|s:amp:freq:seed » (amp 0: removed)  */
++  else if (n >= 6 && ! strcmp (v[0], "wiggle") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpWiggle w = { 0 };
++
++      w.prop = ! strcmp (v[1], "position") ? CHOPGIMP_PROP_POSITION :
++               ! strcmp (v[1], "rotation") ? CHOPGIMP_PROP_ROTATION :
++               ! strcmp (v[1], "scale")    ? CHOPGIMP_PROP_SCALE    :
++               ! strcmp (v[1], "opacity")  ? CHOPGIMP_PROP_OPACITY  : 0;
++      w.sine = v[2][0] == 's';
++      w.amp  = g_ascii_strtod (v[3], NULL);
++      w.freq = g_ascii_strtod (v[4], NULL);
++      w.seed = strtoul (v[5], NULL, 10);
++      if (w.prop)
++        chopgimp_wiggle_set (image, GIMP_LAYER (item), &w, w.amp == 0.0);
++      done = w.prop != 0;
++    }
++  /*  « lipsync-guess » → the child name for A…H X  */
++  else if (n >= 1 && ! strcmp (v[0], "lipsync-guess") && GIMP_IS_LAYER (item))
++    {
++      guint32  t[9];
++      GString *d = g_string_new (NULL);
++
++      chopgimp_lipsync_guess (GIMP_LAYER (item), t);
++      for (gint i = 0; i < 9; i++)
++        {
++          GimpLayer *l = t[i] ? gimp_image_get_layer_by_tattoo (image, t[i]) : NULL;
++
++          g_string_append_printf (d, "%s%s", i ? "|" : "", l ? gimp_object_get_name (l) : "");
++        }
++      out  = g_string_free (d, FALSE);
++      done = TRUE;
++    }
++  /*  « lipsync-cues:start:T=S,T=S… » (cues given), « lipsync-run:start:file »
++   *  (Rhubarb, phonetic, waits for it)
++   */
++  else if (n >= 3 && (! strcmp (v[0], "lipsync-cues") || ! strcmp (v[0], "lipsync-run")) &&
++           GIMP_IS_LAYER (item))
++    {
++      GArray  *cues = NULL;
++      guint32  t[9];
++      gint     r    = 0;
++
++      if (! strcmp (v[0], "lipsync-cues"))
++        {
++          gchar **pairs = g_strsplit (v[2], ",", -1);
++          GString *tsv  = g_string_new (NULL);
++
++          for (gint i = 0; pairs[i]; i++)
++            {
++              gchar *eq = strchr (pairs[i], '=');
++
++              if (eq)
++                g_string_append_printf (tsv, "%.*s\t%s\n", (gint) (eq - pairs[i]), pairs[i], eq + 1);
++            }
++          cues = chopgimp_lipsync_parse (tsv->str);
++          g_string_free (tsv, TRUE);
++          g_strfreev (pairs);
++        }
++      else
++        {
++          GAsyncResult *res  = NULL;
++          GError       *err2 = NULL;
++          gchar        *file = g_strjoinv (":", v + 2);
++
++          chopgimp_lipsync_run_async (file, TRUE, NULL, NULL,
++                                      (GAsyncReadyCallback) chopgimp_store_result, &res);
++          while (! res)
++            g_main_context_iteration (NULL, TRUE);
++          cues = chopgimp_lipsync_run_finish (res, &err2);
++          g_object_unref (res);
++          g_free (file);
++          if (err2)
++            {
++              out = g_strdup (err2->message);
++              g_clear_error (&err2);
++            }
++        }
++
++      if (cues)
++        {
++          chopgimp_lipsync_guess (GIMP_LAYER (item), t);
++          r = chopgimp_lipsync_apply (image, GIMP_LAYER (item), cues, atoi (v[1]), s.fps, t);
++          if (! out)
++            out = g_strdup_printf ("%d %u", r, cues->len);
++          g_array_unref (cues);
++        }
++      done = r > 0;
++    }
++  /*  « preset:id:frame:duration », « preset-save:name:start:end »,
++   *  « preset-list », « preset-delete:id »
++   */
++  else if (n >= 4 && ! strcmp (v[0], "preset") && GIMP_IS_LAYER (item))
++    {
++      gchar *id = n >= 5 ? g_strdup_printf ("%s:%s", v[1], v[2]) : g_strdup (v[1]);
++
++      /*  « user:NAME » holds a « : »  */
++      done = chopgimp_preset_apply (image, GIMP_LAYER (item), id,
++                                    atoi (v[n >= 5 ? 3 : 2]), atoi (v[n >= 5 ? 4 : 3]));
++      g_free (id);
++    }
++  else if (n >= 4 && ! strcmp (v[0], "preset-save") && GIMP_IS_LAYER (item))
++    {
++      done = chopgimp_preset_save (GIMP_LAYER (item), atoi (v[2]), atoi (v[3]), v[1],
++                                   n < 5 || atoi (v[4]) != 0, NULL);
++    }
++  else if (n >= 1 && ! strcmp (v[0], "preset-list"))
++    {
++      GList   *all = chopgimp_preset_list ();
++      GString *d   = g_string_new (NULL);
++
++      for (GList *l = all; l; l = l->next)
++        g_string_append_printf (d, "%s%s", d->len ? "," : "", ((ChopGimpPreset *) l->data)->id);
++      g_list_free_full (all, (GDestroyNotify) chopgimp_preset_free);
++      out  = g_string_free (d, FALSE);
++      done = TRUE;
++    }
++  else if (n >= 3 && ! strcmp (v[0], "preset-delete"))
++    {
++      gchar *id = g_strdup_printf ("%s:%s", v[1], v[2]);
++
++      done = chopgimp_preset_delete (id);
++      g_free (id);
++    }
++  /*  « textanim:mode:start:duration », « textanim-visible:frame »  */
++  else if (n >= 4 && ! strcmp (v[0], "textanim") && GIMP_IS_TEXT_LAYER (item))
++    {
++      chopgimp_textanim_set (image, GIMP_LAYER (item), atoi (v[1]), atoi (v[2]), atoi (v[3]));
++      done = TRUE;
++    }
++  else if (n >= 2 && ! strcmp (v[0], "textanim-visible") && GIMP_IS_TEXT_LAYER (item))
++    {
++      out  = g_strdup_printf ("%d", chopgimp_textanim_visible (GIMP_LAYER (item), atoi (v[1])));
++      done = TRUE;
++    }
++  /*  « instance-make:offset » (@item: the animated layer) → tattoo,
++   *  « instance:offset:loop:length », « instance-frame:frame »
++   */
++  else if (n >= 2 && ! strcmp (v[0], "instance-make") && GIMP_IS_LAYER (item))
++    {
++      GimpLayer *l = chopgimp_instance_make (image, GIMP_LAYER (item), atoi (v[1]));
++
++      gimp_projection_flush_now (gimp_image_get_projection (image), TRUE);
++      out  = l ? g_strdup_printf ("%u", gimp_item_get_tattoo (GIMP_ITEM (l))) : NULL;
++      done = l != NULL;
++    }
++  else if (n >= 4 && ! strcmp (v[0], "instance") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpInstance i;
++
++      if (chopgimp_instance_get (GIMP_LAYER (item), &i))
++        {
++          i.offset = atoi (v[1]);
++          i.loop   = atoi (v[2]) != 0;
++          i.length = MAX (1, atoi (v[3]));
++          chopgimp_instance_set (image, GIMP_LAYER (item), &i);
++          done = TRUE;
++        }
++    }
++  else if (n >= 2 && ! strcmp (v[0], "instance-frame") && GIMP_IS_LAYER (item))
++    {
++      ChopGimpInstance i;
++      GimpLayer       *src;
++
++      if (chopgimp_instance_get (GIMP_LAYER (item), &i) &&
++          (src = gimp_image_get_layer_by_tattoo (image, i.source)))
++        {
++          out  = g_strdup_printf ("%d", chopgimp_instance_source_frame (&i, src, atoi (v[1])));
++          done = TRUE;
++        }
++    }
++  /*  « puppet:kind » (0 human, 1 quadruped, 2 bird, 3 face) → group tattoo  */
++  else if (n >= 2 && ! strcmp (v[0], "puppet"))
++    {
++      GimpLayer *g = chopgimp_puppet_insert (image, atoi (v[1]));
++
++      out  = g ? g_strdup_printf ("%u", gimp_item_get_tattoo (GIMP_ITEM (g))) : NULL;
++      done = g != NULL;
++    }
++  /*  « retarget:from tattoo » on the target group  */
++  else if (n >= 2 && ! strcmp (v[0], "retarget") && GIMP_IS_LAYER (item))
++    {
++      gint c = chopgimp_rig_retarget (image,
++                                      gimp_image_get_layer_by_tattoo (image, strtoul (v[1], NULL, 10)),
++                                      GIMP_LAYER (item));
++
++      out  = g_strdup_printf ("%d", c);
++      done = c > 0;
++    }
++  else if (n >= 3 && ! strcmp (v[0], "pose-save"))
++    {
++      gint c = chopgimp_pose_save (image, item && GIMP_IS_LAYER (item) ? GIMP_LAYER (item) : NULL,
++                                   atoi (v[1]), v[2], NULL);
++
++      out  = g_strdup_printf ("%d", c);
++      done = c > 0;
++    }
++  /*  « pose-apply:frame:a:b:t » (b « - »: none)  */
++  else if (n >= 3 && ! strcmp (v[0], "pose-apply"))
++    {
++      gint c = chopgimp_pose_apply (image, item && GIMP_IS_LAYER (item) ? GIMP_LAYER (item) : NULL,
++                                    atoi (v[1]), v[2],
++                                    n >= 4 && strcmp (v[3], "-") ? v[3] : NULL,
++                                    n >= 5 ? g_ascii_strtod (v[4], NULL) : 0.0);
++
++      out  = g_strdup_printf ("%d", c);
++      done = c > 0;
++    }
++  else if (n >= 1 && ! strcmp (v[0], "pose-list"))
++    {
++      GList   *names = chopgimp_pose_list ();
++      GString *d     = g_string_new (NULL);
++
++      for (GList *l = names; l; l = l->next)
++        g_string_append_printf (d, "%s%s", d->len ? "|" : "", (gchar *) l->data);
++      g_list_free_full (names, g_free);
++      out  = g_string_free (d, FALSE);
++      done = TRUE;
++    }
++  else if (n >= 2 && ! strcmp (v[0], "pose-delete"))
++    {
++      done = chopgimp_pose_delete (v[1]);
++    }
 +  else if (n >= 2 && ! strcmp (v[0], "pose-copy"))
 +    {
 +      gint c = chopgimp_rig_pose_copy (image, item && GIMP_IS_LAYER (item) ? GIMP_LAYER (item) : NULL,
@@ -8716,6 +9972,12 @@ index 0000000..c62f5bd
 +      chopgimp_sound_set_start (image, atoi (v[1]));
 +      done = TRUE;
 +    }
++  /*  4.6.0 (8.1): « sound-volume:VOLUME:MUET »  */
++  else if (n >= 2 && ! strcmp (v[0], "sound-volume"))
++    {
++      chopgimp_sound_set_volume (image, g_ascii_strtod (v[1], NULL), n >= 3 && atoi (v[2]));
++      done = TRUE;
++    }
 +  else if (n >= 1 && ! strcmp (v[0], "sound-remove"))
 +    {
 +      chopgimp_sound_remove (image);
@@ -8744,6 +10006,9 @@ index 0000000..c62f5bd
 +          else if (! strcmp (kv[i], "rig"))   s.show_rig     = atoi (eq) != 0;
 +          else if (! strcmp (kv[i], "safe"))  s.show_safe    = atoi (eq) != 0;
 +          else if (! strcmp (kv[i], "cache")) s.cache        = atoi (eq) != 0;
++          else if (! strcmp (kv[i], "before")) s.before      = CLAMP (atoi (eq), 0, 10);
++          else if (! strcmp (kv[i], "after")) s.after        = CLAMP (atoi (eq), 0, 10);
++          else if (! strcmp (kv[i], "prev"))  s.preview      = CLAMP (atoi (eq), 0, 2);
 +        }
 +      g_strfreev (kv);
 +      chopgimp_anim_set_settings (image, &s);
@@ -9196,6 +10461,26 @@ index 0000000..75e28ba
 +#pragma once
 +
 +void   register_chopgimp_procs (GimpPDB *pdb);
+diff --git a/app/pdb/drawable-filter-cmds.c b/app/pdb/drawable-filter-cmds.c
+index f083a5f..f92a07c 100644
+--- a/app/pdb/drawable-filter-cmds.c
++++ b/app/pdb/drawable-filter-cmds.c
+@@ -257,6 +257,15 @@ drawable_filter_set_visible_invoker (GimpProcedure         *procedure,
+   if (success)
+     {
+       gimp_filter_set_active (GIMP_FILTER (filter), visible);
++
++      /* ChopGimp: refresh the display like the Layers dialog eye does */
++      if (! g_getenv ("CHOPGIMP_NO_PDB_FILTER_REFRESH"))
++        {
++          GimpDrawable *drawable = gimp_drawable_filter_get_drawable (filter);
++
++          if (drawable)
++            gimp_drawable_update (drawable, 0, 0, -1, -1);
++        }
+     }
+ 
+   return gimp_procedure_get_return_values (procedure, success,
 diff --git a/app/tools/chopgimp-shapebuildertool.c b/app/tools/chopgimp-shapebuildertool.c
 new file mode 100644
 index 0000000..11779b1
@@ -11568,10 +12853,30 @@ index 0000000..20faf79
 +void    gimp_shape_tool_register    (GimpToolRegisterCallback  callback,
 +                                     gpointer                  data);
 diff --git a/app/widgets/gimpsessioninfo-dock.c b/app/widgets/gimpsessioninfo-dock.c
-index 159ebd9..0e7f282 100644
+index 159ebd9..82ec5f3 100644
 --- a/app/widgets/gimpsessioninfo-dock.c
 +++ b/app/widgets/gimpsessioninfo-dock.c
-@@ -236,6 +236,7 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
+@@ -114,7 +114,8 @@ gimp_session_info_dock_serialize (GimpConfigWriter    *writer,
+   if (dock_info->side != -1)
+     {
+       const char *side_text =
+-        dock_info->side == GIMP_ALIGN_LEFT ? "left" : "right";
++        dock_info->side == GIMP_ALIGN_LEFT   ? "left"   :
++        dock_info->side == GIMP_ALIGN_BOTTOM ? "bottom" : "right";
+ 
+       gimp_config_writer_open (writer, "side");
+       gimp_config_writer_print (writer, side_text, strlen (side_text));
+@@ -184,6 +185,9 @@ gimp_session_info_dock_deserialize (GScanner             *scanner,
+ 
+               if (strcmp ("left", scanner->value.v_identifier) == 0)
+                 (*dock_info)->side = GIMP_ALIGN_LEFT;
++              /*  ChopGimp 4.6.0: the dock area along the bottom  */
++              else if (strcmp ("bottom", scanner->value.v_identifier) == 0)
++                (*dock_info)->side = GIMP_ALIGN_BOTTOM;
+               else
+                 (*dock_info)->side = GIMP_ALIGN_RIGHT;
+               break;
+@@ -236,6 +240,7 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
  {
    GimpSessionInfoDock *dock_info;
    GList               *list;
@@ -11579,7 +12884,7 @@ index 159ebd9..0e7f282 100644
    GtkWidget           *parent;
  
    g_return_val_if_fail (GIMP_IS_DOCK (dock), NULL);
-@@ -244,6 +245,17 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
+@@ -244,6 +249,17 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
                                            "gimp-toolbox" :
                                            "gimp-dock");
  
@@ -11597,7 +12902,7 @@ index 159ebd9..0e7f282 100644
    for (list = gimp_dock_get_dockbooks (dock); list; list = g_list_next (list))
      {
        GimpSessionInfoBook *book;
-@@ -266,6 +278,10 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
+@@ -266,6 +282,10 @@ gimp_session_info_dock_from_widget (GimpDock *dock)
          dock_info->position = gtk_paned_get_position (paned);
      }
  
@@ -11608,3 +12913,23 @@ index 159ebd9..0e7f282 100644
    return dock_info;
  }
  
+diff --git a/pdb/groups/drawable_filter.pdb b/pdb/groups/drawable_filter.pdb
+index cc643cf..5ee5835 100644
+--- a/pdb/groups/drawable_filter.pdb
++++ b/pdb/groups/drawable_filter.pdb
+@@ -223,6 +223,15 @@ HELP
+ 	code => <<'CODE'
+ {
+   gimp_filter_set_active (GIMP_FILTER (filter), visible);
++
++  /* ChopGimp: refresh the display like the Layers dialog eye does */
++  if (! g_getenv ("CHOPGIMP_NO_PDB_FILTER_REFRESH"))
++    {
++      GimpDrawable *drawable = gimp_drawable_filter_get_drawable (filter);
++
++      if (drawable)
++        gimp_drawable_update (drawable, 0, 0, -1, -1);
++    }
+ }
+ CODE
+     );

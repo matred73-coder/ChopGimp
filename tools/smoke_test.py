@@ -3452,8 +3452,8 @@ try:
         ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
         tops = re.findall(r'^    <submenu>\n      <attribute name="label" translatable="no">([^<]+)<', ui, re.M)
         stray = []
-        for proc in ("chopgimp-bd-new-page", "chopgimp-comic-balloon", "chopgimp-screentone",
-                     "chopgimp-anim-export", "chopgimp-anim-import"):
+        # 4.6.0 : le menu Animation est de retour ; seule la BD reste masquée
+        for proc in ("chopgimp-bd-new-page", "chopgimp-comic-balloon", "chopgimp-screentone"):
             pr = pdb.lookup_procedure(proc)
             if pr is not None:
                 stray += [p_ for p_ in (pr.get_menu_paths() or []) if p_.startswith("<Image>")]
@@ -3463,8 +3463,8 @@ try:
                              if pdb.lookup_procedure(n) is None and n not in
                              ("chopgimp-cmyk-convert-profile", "plug-in-reset-all")))  # actions du cœur
         report(not missing, "4.4.0 Menus : chaque entrée de greffon existe", ", ".join(missing))
-        report("_Animation" not in tops and "_BD" not in tops and not stray,
-               "4.4.0 Menus Animation et BD masqués (pour l'instant)", " ".join(stray))
+        report("_BD" not in tops and not stray,
+               "4.6.0 Menu BD masqué (pour l'instant)", " ".join(stray))
     except Exception:
         report(False, "4.4.0 menus", traceback.format_exc().replace("\n", " | ")[:400])
 
@@ -4275,6 +4275,1786 @@ try:
                "4.5.0 Menus : Calque > Nouveau calque vectoriel (et clic droit du panneau)")
     except Exception:
         report(False, "4.5.0 Magnétisme / menus", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.6.0 — animation (lot 1 : ligne de temps en bas, menu Animation)
+    try:
+        ws = open(os.path.join(Gimp.sysconf_directory(), "workspaces", "animation.sessionrc"),
+                  encoding="utf-8").read()
+        bottom = ws.split("(side bottom)", 1)
+        report(len(bottom) == 2 and "chopgimp-animation" in bottom[1] and "bottom-docks-height" in ws,
+               "4.6.0 Espace Animation : ligne de temps dans la zone d'ancrage du bas",
+               "side bottom=%s" % (len(bottom) == 2))
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report(">_Animation<" in ui and ">_BD<" not in ui,
+               "4.6.0 Menus : Animation affiché, BD masqué",
+               "animation=%s bd=%s" % (">_Animation<" in ui, ">_BD<" in ui))
+    except Exception:
+        report(False, "4.6.0 Espace Animation / menus", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.6.0 — lot 2 : images clés par propriété (2.7 : les clés 4.4 donnent
+    # exactement le même mouvement ; valeurs relevées avec le binaire 4.4/lot 1)
+    try:
+        def acmd3(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def tween_text(layer):
+            p = layer.get_parasite("chopgimp-anim-tween")
+            return bytes(b & 0xFF for b in p.get_data()).decode() if p else ""
+
+        legacy = ("pivot 20.00 10.00\n"
+                  "key 0 0.00 0.00 0.000 1.0000 1.0000 1\n"
+                  "key 5 40.00 10.00 30.000 1.5000 0.5000 0 sm=1\n"
+                  "key 9 60.00 -20.00 -45.000 0.8000 0.8000 6 bez=0.2000,1.4000,0.4000,1.0000 sm=1 "
+                  "tin=-5.00,3.00 tout=8.00,-2.00\n"
+                  "key 14 10.00 30.00 90.000 1.2000 0.3000 4 sx=-1.0000 sy=1.3000\n"
+                  "key 18 0.00 0.00 0.000 1.0000 1.0000 5\n"
+                  "key 22 5.00 5.00 10.000 1.0000 0.6000 2\n"
+                  "key 25 0.00 0.00 0.000 1.0000 1.0000 3\n")
+        ref44 = {
+            0: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            1: ("1.050441 0.057258 -0.057258 1.050441 4.734 -6.305", 94.8),
+            2: ("1.156083 0.215520 -0.215520 1.156083 19.043 -20.886", 82.4),
+            3: ("1.248519 0.440653 -0.440653 1.248519 40.847 -38.806", 67.6),
+            4: ("1.291551 0.654675 -0.654675 1.291551 62.094 -55.606", 55.2),
+            5: ("1.299038 0.750000 -0.750000 1.299038 71.567 -63.433", 50.0),
+            6: ("1.299540 0.258495 -0.258495 1.299540 43.767 -34.734", 57.5),
+            7: ("1.140162 -0.150105 0.150105 1.140162 31.556 -4.429", 65.0),
+            8: ("0.874451 -0.431231 0.431231 0.874451 34.774 24.459", 72.5),
+            9: ("0.565685 -0.565685 0.565685 0.565685 50.804 50.000", 80.0),
+            10: ("-0.273609 -0.757519 -1.347915 0.486854 200.088 114.838", 37.355),
+            11: ("0.135121 -1.316164 -1.590078 -0.163241 180.767 203.728", 27.829),
+            12: ("0.134732 -1.315874 -1.590020 -0.162802 180.792 203.678", 27.829),
+            13: ("0.039529 -1.237464 -1.571147 -0.050188 186.828 190.246", 29.322),
+            14: ("-0.000000 -1.200000 -1.560000 0.000000 189.200 184.000", 30.0),
+            15: ("-0.040873 -0.044544 -0.943389 0.865640 144.172 28.344", 63.086),
+            16: ("0.518886 0.200156 -0.403256 1.045403 64.250 -10.158", 83.594),
+            17: ("0.949606 0.040812 -0.043527 1.012782 6.848 -2.931", 98.086),
+            18: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            19: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            20: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            21: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            22: ("0.984808 0.173648 -0.173648 0.984808 18.219 -6.092", 60.0),
+            23: ("0.987990 0.154519 -0.154519 0.987990 16.101 -5.531", 64.444),
+            24: ("0.995303 0.096811 -0.096811 0.995303 9.883 -3.670", 77.778),
+            25: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            26: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+            27: ("1.000000 0.000000 0.000000 1.000000 0.000 0.000", 100.0),
+        }
+        iml = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        ll = Gimp.Layer.new(iml, "L", 40, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        iml.insert_layer(ll, None, 0)
+        ll.set_offsets(50, 60)
+        ll.attach_parasite(Gimp.Parasite.new("chopgimp-anim-tween", 1, list(legacy.encode())))
+        bad = []
+        for f, (w, o) in sorted(ref44.items()):
+            acmd3(iml, "frame:%d" % f)
+            got = acmd3(iml, "world:%d" % f, ll)
+            if got != w or abs(round(ll.get_opacity(), 3) - o) > 1e-6:
+                bad.append("%d:%s/%s" % (f, got, round(ll.get_opacity(), 3)))
+        report(not bad, "4.6.0 Clés 4.4 : mouvement identique (28 images, courbes, trajectoire, miroir)",
+               " ".join(bad[:3]))
+
+        # une clé complète posée sur un ancien calque reste au format 4.4 (pas de « p= »)
+        acmd3(iml, "tween:3:12:0:0:1:1:1", ll)
+        report(" p=" not in tween_text(ll) and "key 3 12.00" in tween_text(ll),
+               "4.6.0 Clé complète : format 4.4 conservé", tween_text(ll)[:80].replace("\n", " | "))
+
+        # pistes séparées : position 0→10 (linéaire), rotation 0→20 (linéaire)
+        L, ROT, POS, PIV, MODE = 0, 4, 1, 32, 64
+        imp = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        lp = Gimp.Layer.new(imp, "P", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imp.insert_layer(lp, None, 0)
+        acmd3(imp, "settings:10:0:30:0")
+        ok1 = acmd3(imp, "tween-prop:0:%d:%d:0:0:0:1:1" % (POS, L), lp) is not None and \
+            acmd3(imp, "tween-prop:10:%d:%d:100:0:0:1:1" % (POS, L), lp) is not None and \
+            acmd3(imp, "tween-prop:0:%d:%d:0:0:0:1:1" % (ROT, L), lp) is not None and \
+            acmd3(imp, "tween-prop:20:%d:%d:0:0:90:1:1" % (ROT, L), lp) is not None
+        import math
+        def wv(f):
+            return [float(x) for x in (acmd3(imp, "world:%d" % f, lp) or "1 0 0 1 0 0").split()]
+        w5, w15 = wv(5), wv(15)
+        a5 = math.degrees(math.atan2(w5[1], w5[0]))
+        a15 = math.degrees(math.atan2(w15[1], w15[0]))
+        # position : translation du pivot (10, 10) = x de la clé
+        px5 = w5[0] * 10 + w5[2] * 10 + w5[4]
+        px15 = w15[0] * 10 + w15[2] * 10 + w15[4]
+        txt = tween_text(lp)
+        report(ok1 and abs(a5 - 22.5) < 0.01 and abs(a15 - 67.5) < 0.01 and
+               abs(px5 - 60) < 0.01 and abs(px15 - 110) < 0.01 and " p=1" in txt and " p=4" in txt,
+               "4.6.0 Pistes par propriété : position et rotation indépendantes",
+               "rot5=%.2f rot15=%.2f x5=%.2f x15=%.2f" % (a5, a15, px5, px15))
+
+        # pivot animé : la rotation tourne autour du pivot de l'image
+        acmd3(imp, "tween-prop:0:%d:%d:0:0:0:1:1:0:0" % (PIV, L), lp)
+        acmd3(imp, "tween-prop:20:%d:%d:0:0:0:1:1:20:20" % (PIV, L), lp)
+        w20 = wv(20)
+        # à l'image 20 : rotation 90° autour de (20, 20) + décalage 100 → le coin (0,0) va en (140, 0)
+        report(abs(w20[4] - 140) < 0.05 and abs(w20[5] - 0) < 0.05 and " pv=20.00,20.00" in tween_text(lp),
+               "4.6.0 Pivot animé (clés de pivot)", "e=%.2f f=%.2f" % (w20[4], w20[5]))
+
+        # mode de fusion maintenu : Normal puis Produit à l'image 8
+        mult = int(Gimp.LayerMode.MULTIPLY)
+        acmd3(imp, "tween-prop:0:%d:%d:0:0:0:1:1:0:0:%d" % (MODE, L, int(Gimp.LayerMode.NORMAL)), lp)
+        acmd3(imp, "tween-prop:8:%d:%d:0:0:0:1:1:0:0:%d" % (MODE, L, mult), lp)
+        acmd3(imp, "frame:7")
+        m7 = lp.get_mode()
+        acmd3(imp, "frame:8")
+        m8 = lp.get_mode()
+        report(m7 == Gimp.LayerMode.NORMAL and m8 == Gimp.LayerMode.MULTIPLY,
+               "4.6.0 Mode de fusion animé (maintenu d'une clé à l'autre)", "%s / %s" % (m7, m8))
+
+        # enregistrement : une translation = une clé de position seule ;
+        # une rotation pure = une clé de rotation seule
+        imr2 = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        lr = Gimp.Layer.new(imr2, "R", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imr2.insert_layer(lr, None, 0)
+        lr.set_offsets(40, 40)
+        r1 = acmd3(imr2, "record-affine:4:1:0:0:1:15:-5", lr)
+        t1 = tween_text(lr)
+        c, s_ = math.cos(math.radians(30)), math.sin(math.radians(30))
+        cx, cy = 65.0, 45.0   # le pivot à l'image 9 : centre + décalage + clé (15, -5)
+        r2 = acmd3(imr2, "record-affine:9:%f:%f:%f:%f:%f:%f" % (c, s_, -s_, c, cx - (c * cx - s_ * cy),
+                                                              cy - (s_ * cx + c * cy)), lr)
+        t2 = tween_text(lr)
+        wr = [float(x) for x in acmd3(imr2, "world:9", lr).split()]
+        report(r1 == "1" and "key 4 15.00 -5.00" in t1 and " p=1" in t1 and r2 == "4" and " p=4" in t2 and
+               abs(math.degrees(math.atan2(wr[1], wr[0])) - 30) < 0.01,
+               "4.6.0 Enregistrement : la clé de la propriété touchée (position, rotation)",
+               "r1=%s r2=%s" % (r1, r2))
+    except Exception:
+        report(False, "4.6.0 Clés par propriété", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.0 — lot 3 (image par image) et lot 10 (animations longues)
+    try:
+        def acmd10(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def ptext(it, name):
+            p = it.get_parasite(name)
+            return bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0") if p else ""
+
+        def starts(group):
+            return sorted(int(ptext(k, "chopgimp-anim-start") or -1) for k in group.get_children())
+
+        def shown(im, f):
+            acmd10(im, "frame:%d" % f)
+            tmp = Gimp.Image.new(im.get_width(), im.get_height(), Gimp.ImageBaseType.RGB)
+            l = Gimp.Layer.new_from_visible(im, tmp, "v")
+            tmp.insert_layer(l, None, 0)
+            data = bytes(l.get_buffer().get(Gegl.Rectangle.new(0, 0, im.get_width(), im.get_height()),
+                                            1.0, "R'G'B'A u8", Gegl.AbyssPolicy.NONE))
+            tmp.delete()
+            return data
+
+        im3 = Gimp.Image.new(200, 150, Gimp.ImageBaseType.RGB)
+        bg3 = Gimp.Layer.new(im3, "Fond", 200, 150, Gimp.ImageType.RGBA_IMAGE, 100,
+                             Gimp.LayerMode.NORMAL)
+        im3.insert_layer(bg3, None, 0)
+        bg3.fill(Gimp.FillType.WHITE)
+        g3 = Gimp.Item.get_by_id(int(acmd10(im3, "new")))
+        k0 = g3.get_children()[0]
+        Gimp.context_push()
+        Gimp.context_set_foreground(color(200, 30, 30))
+        im3.select_rectangle(Gimp.ChannelOps.REPLACE, 20, 30, 40, 25)
+        k0.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im3)
+        k8 = Gimp.Item.get_by_id(int(acmd10(im3, "key:8:1", g3)))   # Maj+Alt+N : dupliquer
+        acmd10(im3, "key:4", g3)                       # Alt+N : image vide
+        e0, e4, e8 = (acmd10(im3, "key-empty:%d" % f, g3) for f in (0, 4, 8))
+        report(starts(g3) == [0, 4, 8] and (e0, e4, e8) == ("0", "1", "0"),
+               "4.6.0 Image par image : nouvelle image, dupliquer, cellule vide détectée",
+               "%s %s" % (starts(g3), (e0, e4, e8)))
+
+        # exposition en 2 (aux deux images), inverser, répéter en aller-retour
+        acmd10(im3, "expose:0:11:2", g3)
+        s_exp = starts(g3)
+        acmd10(im3, "reverse:0:11", g3)
+        s_rev = starts(g3)
+        acmd10(im3, "repeat:0:11:2:1", g3)
+        s_rep = starts(g3)
+        # inverser : chaque cellule garde sa durée (l'image 4 tenue 8 images
+        # passe en tête), l'image 12 montre toujours le même dessin
+        report(s_exp == [0, 2, 4] and s_rev == [0, 8, 10, 12] and len(s_rep) > len(s_rev),
+               "4.6.0 Exposition en 2, inverser, répéter (aller-retour)",
+               "%s / %s / %s" % (s_exp, s_rev, s_rep))
+        acmd10(im3, "key-type:0:2", g3)
+        kt = [k for k in g3.get_children() if ptext(k, "chopgimp-anim-start") == "0"][0]
+        report(ptext(kt, "chopgimp-anim-type").strip("\0 ") in ("2", "breakdown"),
+               "4.6.0 Type d'image (rupture)", ptext(kt, "chopgimp-anim-type"))
+
+        # 10.5 : rognage au dessin, rendu identique, la peinture agrandit
+        im5 = Gimp.Image.new(240, 160, Gimp.ImageBaseType.RGB)
+        g5 = Gimp.Item.get_by_id(int(acmd10(im5, "new")))
+        a0 = g5.get_children()[0]
+        im5.select_rectangle(Gimp.ChannelOps.REPLACE, 100, 60, 30, 20)
+        a0.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im5)
+        ref0 = shown(im5, 0)
+        acmd10(im5, "key:6:1", g5)     # l'image quittée (0) est rognée, la copie aussi
+        acmd10(im5, "key:3", g5)       # image vide
+        blank = shown(im5, 3)
+        n_crop = acmd10(im5, "crop-keys", g5)                        # l'image 3 (vide)
+        after = [shown(im5, f) for f in (0, 3, 6)]
+        by_start = {int(ptext(k, "chopgimp-anim-start")): k for k in g5.get_children()}
+        sz = {f: (k.get_width(), k.get_height()) for f, k in by_start.items()}
+        report(after == [ref0, blank, ref0] and n_crop == "1" and sz.get(0) == (30, 20) and
+               sz.get(3) == (1, 1) and sz.get(6) == (30, 20),
+               "4.6.0 Images économes : rognées à leur dessin, rendu identique",
+               "n=%s %s" % (n_crop, sz))
+        Gimp.pencil(by_start[0], [5.0, 5.0, 230.0, 150.0])
+        report(by_start[0].get_width() > 30 and by_start[0].get_height() > 20,
+               "4.6.0 Images économes : peindre hors du dessin agrandit l'image",
+               "%dx%d" % (by_start[0].get_width(), by_start[0].get_height()))
+        Gimp.context_pop()
+
+        # 10.1 : réglage d'aperçu ½ / ¼ enregistré dans l'image
+        acmd10(im5, "set:prev=2")
+        report("prev=2" in ptext(im5, "chopgimp-animation"),
+               "4.6.0 Aperçu de lecture ¼ enregistré", ptext(im5, "chopgimp-animation")[-40:])
+
+        # 10.3 : copie d'export fidèle (mêmes tatouages)
+        cp = Gimp.Image.get_by_id(int(acmd10(im3, "export-copy") or 0))
+        t_a = [l.get_tattoo() for l in all_layers(im3.get_layers())]
+        t_b = [l.get_tattoo() for l in all_layers(cp.get_layers())] if cp else []
+        report(cp is not None and t_a == t_b and acmd10(cp, "layers") not in (None, ""),
+               "4.6.0 Export en arrière-plan : copie fidèle (tatouages, calques animés)",
+               "%s / %s" % (t_a[:4], t_b[:4]))
+        if cp:
+            cp.delete()
+
+        # 10.4 : montage de scènes en fichiers séparés, assemblées à l'export
+        repo10 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        for d in (os.path.join(repo10, "plug-ins", "_common"),
+                  os.path.join(repo10, "plug-ins", "chopgimp_animation")):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+        import chopgimp_animation as cga
+        acmd10(im3, "settings:12:0:5:0")
+        sc2 = os.path.join(TMP, "scene-2.xcf")
+        acmd10(im5, "settings:12:0:6:0")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im5, Gio.File.new_for_path(sc2), None)
+        cga.set_reel(im3, [".", sc2])
+        apng = os.path.join(TMP, "montage.png")
+        msg = cga.export(im3, "apng", apng, "reel", 100, True, 85, Gegl.Color.new("white"), False,
+                         None, True, False)
+        fr = (cga.apng_frames(apng) or []) if os.path.exists(apng) else []
+        n_fr = round(sum(f[3] for f in fr) * 12 / 1000)
+        report(msg is None and n_fr == 13 and cga.reel(im3) == [".", sc2] and len(im3.get_layers()) == 2,
+               "4.6.0 Montage : scènes en fichiers séparés assemblées à l'export",
+               "msg=%s images=%s" % (msg, n_fr))
+        # R3 : une scène à 24 i/s dans un montage à 12 i/s garde sa durée
+        acmd10(im5, "settings:24:0:5:0")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im5, Gio.File.new_for_path(sc2), None)
+        msg = cga.export(im3, "apng", apng, "reel", 100, True, 85, Gegl.Color.new("white"), False,
+                         None, True, False)
+        fr = (cga.apng_frames(apng) or []) if os.path.exists(apng) else []
+        n_fr = round(sum(f[3] for f in fr) * 12 / 1000)
+        report(msg is None and n_fr == 9,
+               "4.6.0 R3 Montage : cadence propre à chaque scène (24 → 12 i/s)",
+               "msg=%s images=%s" % (msg, n_fr))
+        im3.delete()
+        im5.delete()
+    except Exception:
+        report(False, "4.6.0 Image par image / animations longues",
+               traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.0 — lot 4 : animation vectorielle (objets, forme, tracé progressif,
+    # netteté du mouvement d'un calque vectoriel)
+    try:
+        import re as _re4
+
+        def acmd4(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def vq46(im, q):
+            r = run("chopgimp-vobjects-query", image=im, query=q)
+            return r.index(1) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else ""
+
+        def ev46(im, oid, f):
+            return [float(x) for x in vq46(im, "anim-eval:%d:%d" % (oid, f)).split()]
+
+        def shown46(im, oid):
+            t = vq46(im, "anim-shown:%d" % oid)
+            return [int(x) / 100.0 for x in t.split()] if t else [0, 0, 0, 0]
+
+        def ids46(layer):
+            return [int(x) for x in _re4.findall(r'<path id="(\d+)"', vxml(layer))]
+
+        POS, SCA, ROT, OPA, FIL, STR, WID, TRI, SHA = 1, 2, 4, 8, 128, 256, 512, 1024, 2048
+
+        im4, vl4, c4 = scene(240, 120, [square(20, 30, 40), square(140, 30, 40)], sw=4)
+        b0 = layer_bytes(vl4)
+        x0 = vxml(vl4)
+        A, B = ids46(vl4)[:2]
+        acmd4(im4, "frame:0")
+        ok = c4("anim-set:%d:0:%d:0:0" % (A, POS)) and c4("anim-set:%d:10:%d:60:0" % (A, POS))
+        e5 = ev46(im4, A, 5)
+        acmd4(im4, "frame:10")
+        sb = shown46(im4, A)
+        a_old, a_new = alpha_at(vl4, 40, 50), alpha_at(vl4, 100, 50)
+        report(ok and abs(e5[1] - 30) < 0.01 and abs(sb[0] - 80) < 1 and a_old == 0 and a_new > 200 and
+               vxml(vl4) == x0 and vq46(im4, "anim-objects") == str(A),
+               "4.6.0 Objet vectoriel animé : position par objet, objets de base intacts",
+               "x5=%.2f shown=%s alpha=%d/%d" % (e5[1], sb, a_old, a_new))
+
+        # rotation et opacité de B ; couleur de fond de A
+        c4("anim-set:%d:0:%d:0" % (B, ROT)); c4("anim-set:%d:10:%d:90" % (B, ROT))
+        c4("anim-set:%d:0:%d:1" % (B, OPA)); c4("anim-set:%d:10:%d:0.5" % (B, OPA))
+        c4("anim-set:%d:0:%d:1:0:0:1" % (A, FIL)); c4("anim-set:%d:10:%d:0:0:1:1" % (A, FIL))
+        acmd4(im4, "frame:5")
+        # à 45° le carré B devient un losange : un coin du carré est vide,
+        # la pointe gauche du losange est pleine
+        corner, tip = alpha_at(vl4, 142, 32), alpha_at(vl4, 133, 50)
+        px = rgba_at(vl4, 70, 50)
+        acmd4(im4, "frame:10")
+        ab = alpha_at(vl4, 160, 50)
+        report(corner == 0 and tip > 100 and abs(ab - 128) < 6 and
+               abs(px[0] - 128) < 12 and abs(px[2] - 128) < 12 and px[1] < 10,
+               "4.6.0 Objet vectoriel : rotation, opacité, couleur de fond animées",
+               "coin=%d pointe=%d alpha10=%d fond5=%s" % (corner, tip, ab, px))
+
+        # tracé progressif : la moitié du contour (haut et droite) seulement
+        acmd4(im4, "frame:0")
+        c4("anim-set:%d:0:%d:0:0.5" % (A, TRI))
+        bl, tr = alpha_at(vl4, 24, 66), alpha_at(vl4, 56, 34)
+        report(bl == 0 and tr > 200, "4.6.0 Tracé progressif (début / fin du contour)",
+               "bas-gauche=%d haut-droite=%d" % (bl, tr))
+
+        # tout retirer : le calque redevient identique au pixel près
+        c4("anim-clear")
+        acmd4(im4, "frame:3")
+        report(layer_bytes(vl4) == b0 and vxml(vl4) == x0 and not vq46(im4, "anim-objects"),
+               "4.6.0 Sans animation : calque vectoriel inchangé (pixels, objets)")
+
+        # interpolation de forme : carré (image 0) → rectangle large (image 10)
+        im5, vl5, c5 = scene(200, 120, [square(20, 30, 40)], sw=2)
+        S = ids46(vl5)[0]
+        acmd4(im5, "frame:0")
+        k0 = c5("anim-key:%d:0:%d" % (S, SHA))
+        xs = vxml(vl5)
+        xs2 = _re4.sub(r'(<path id="%d"[^>]*? d=")[^"]*"' % S, r'\1M 20 30 L 100 30 L 100 70 L 20 70 Z"', xs, 1)
+        run("chopgimp-vobjects-set-xml", layer=vl5, xml=xs2)
+        k1 = c5("anim-key:%d:10:%d" % (S, SHA))
+        widths = []
+        for f in (0, 5, 10):
+            acmd4(im5, "frame:%d" % f)
+            b = shown46(im5, S)
+            widths.append(round(b[2] - b[0], 1))
+        h1 = c5("anim-hints:%d:0:20:30" % S) and c5("anim-hints:%d:10:20:30" % S)
+        acmd4(im5, "frame:4")
+        acmd4(im5, "frame:5")
+        wh = shown46(im5, S)
+        report(k0 and k1 and xs2 != xs and abs(widths[0] - 40) < 1 and abs(widths[1] - 60) < 2 and
+               abs(widths[2] - 80) < 1 and h1 and abs((wh[2] - wh[0]) - 60) < 2,
+               "4.6.0 Interpolation de forme entre deux clés (+ indices de forme)",
+               "largeurs=%s indices=%s" % (widths, h1))
+
+        # enregistrement automatique : un geste = la clé, l'objet de base reste
+        im6, vl6, c6 = scene(200, 120, [square(20, 30, 40)], sw=2)
+        R = ids46(vl6)[0]
+        x6 = vxml(vl6)
+        acmd4(im6, "frame:4")
+        c6("vsel-click:40:50")
+        r1 = c6("anim-record:30:0")
+        e = ev46(im6, R, 4)
+        r2 = c6("anim-record:0:0:90")
+        e2 = ev46(im6, R, 4)
+        sb6 = shown46(im6, R)
+        report(r1 and r2 and vxml(vl6) == x6 and abs(e[1] - 30) < 0.01 and int(e[0]) & POS and
+               abs(e2[3] - 90) < 0.01 and abs(e2[1] - 30) < 0.01 and abs(sb6[0] - 50) < 1,
+               "4.6.0 Enregistrement : un geste de Sélection d'objets crée la clé",
+               "e=%s e2=%s" % (e[:4], e2[:4]))
+
+        # XCF : les clés des objets sont gardées, l'image 0 affichée à l'ouverture
+        im8, vl8, c8 = scene(200, 120, [square(20, 30, 40)], sw=2)
+        Q = ids46(vl8)[0]
+        c8("anim-set:%d:0:%d:10:0" % (Q, POS)); c8("anim-set:%d:8:%d:50:0" % (Q, POS))
+        acmd4(im8, "frame:8")
+        f8 = os.path.join(TMP, "vanim.xcf")
+        run("gimp-xcf-save", image=im8, file=Gio.File.new_for_path(f8))
+        r8 = run("gimp-xcf-load", file=Gio.File.new_for_path(f8))
+        im9 = r8.index(1)
+        vl9 = im9.get_layers()[0]
+        im9.set_selected_layers([vl9])
+        e9 = ev46(im9, Q, 4)
+        report(vq46(im9, "anim-objects") == str(Q) and abs(e9[1] - 30) < 0.01 and
+               alpha_at(vl9, 70, 50) > 200 and alpha_at(vl9, 25, 35) == 0,
+               "4.6.0 XCF : clés des objets conservées, image 0 affichée à l'ouverture",
+               "x4=%.2f" % e9[1])
+
+        # 4.4 : un calque vectoriel en mouvement (×3) reste net, pas rééchantillonné
+        im7, vl7, c7 = scene(200, 200, [square(20, 20, 20)], sw=2)
+        acmd4(im7, "tween-prop:0:2:0:0:0:0:1:1", vl7)
+        acmd4(im7, "tween-prop:10:2:0:0:0:0:3:1", vl7)
+        acmd4(im7, "frame:10")
+        w7 = vl7.get_width()
+        ox7, oy7 = vl7.get_offsets()[1:]
+        row = [alpha_at(vl7, x, oy7 + vl7.get_height() // 2) for x in range(ox7, ox7 + 12)]
+        soft = sum(1 for a in row if 0 < a < 255)
+        report(w7 > 60 and soft <= 2 and acmd4(im7, "frame:0") is not None and vl7.get_width() < 30,
+               "4.6.0 Calque vectoriel en mouvement : rendu net (vectoriel), pas de pixellisation",
+               "largeur=%d bord=%s" % (w7, row))
+    except Exception:
+        report(False, "4.6.0 Animation vectorielle", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.0 — lot 5 (1re moitié) : cinématique inverse, points fixes, limites,
+    # contraintes, mouvements secondaires, étirement, bibliothèque de poses,
+    # pantin 4.4 (pivot, parents, os, poses, substitution, automatique)
+    try:
+        def acmd5(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def lay5(im, name, w, h, x, y, parent=None):
+            l = Gimp.Layer.new(im, name, w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, parent, 0)
+            l.set_offsets(x, y)
+            l.fill(Gimp.FillType.WHITE)
+            return l
+
+        def piv5(im, l, f=0):
+            return [float(v) for v in acmd5(im, "pivot-at:%d" % f, l).split()]
+
+        def world5(im, l, f=0):
+            return [float(v) for v in acmd5(im, "world:%d" % f, l).split()]
+
+        def ang5(im, l, f=0):
+            w = world5(im, l, f)
+            return math.degrees(math.atan2(w[1], w[0]))
+
+        def tt5(l):
+            p = l.get_parasite("chopgimp-anim-tween")
+            return bytes(b & 0xFF for b in p.get_data()).decode() if p else ""
+
+        im5 = Gimp.Image.new(500, 500, Gimp.ImageBaseType.RGB)
+        corps = lay5(im5, "corps", 40, 40, 80, 180)
+        bras = lay5(im5, "bras", 100, 20, 100, 190)
+        avb = lay5(im5, "avant-bras", 100, 20, 200, 190)
+        main = lay5(im5, "main", 30, 20, 300, 190)
+        acmd5(im5, "pivot:20:20", corps)
+        for l in (bras, avb, main):
+            acmd5(im5, "pivot:0:10", l)
+        acmd5(im5, "parent:%d" % corps.get_tattoo(), bras)
+        acmd5(im5, "parent:%d" % bras.get_tattoo(), avb)
+        acmd5(im5, "parent:%d" % avb.get_tattoo(), main)
+
+        # 5.1 : tirer la main, l'avant-bras et le bras suivent (clés de rotation seules)
+        r1 = acmd5(im5, "ik:0:250:300:2", main)
+        p1 = piv5(im5, main)
+        report(r1 is not None and math.hypot(p1[0] - 250, p1[1] - 300) < 0.5 and
+               "p=4" in tt5(bras) and "p=4" in tt5(avb) and "key" not in tt5(main),
+               "4.6.0 Cinématique inverse : la main tirée, la chaîne suit (clés de rotation)",
+               "angles=%s main=(%.1f, %.1f)" % (r1, p1[0], p1[1]))
+
+        # 5.3 : limite de l'avant-bras respectée par l'IK
+        acmd5(im5, "limit:0:-10:10", avb)
+        r3 = acmd5(im5, "ik:0:160:330:2", main)
+        a3 = [float(x) for x in (r3 or "99 99").split()]
+        report(r3 is not None and -10.001 <= a3[0] <= 10.001 and "limits r=-10.000,10.000" in tt5(avb),
+               "4.6.0 Limites d'angle : l'IK reste entre min et max", "angles=%s" % r3)
+        acmd5(im5, "limit:0:off", avb)
+        acmd5(im5, "ik:0:250:300:2", main)
+
+        # 5.2 : main épinglée ; le corps bouge, l'IK la garde en place
+        pm = piv5(im5, main)
+        acmd5(im5, "pin:%f:%f" % (pm[0], pm[1]), main)
+        acmd5(im5, "tween-prop:0:1:0:30:-10:0:1:1", corps)
+        moved = piv5(im5, main)
+        held = acmd5(im5, "hold-pins:0:2:%d" % corps.get_tattoo())
+        ph = piv5(im5, main)
+        report(held == "1" and math.hypot(moved[0] - pm[0], moved[1] - pm[1]) > 20 and
+               math.hypot(ph[0] - pm[0], ph[1] - pm[1]) < 0.5 and "pin " in tt5(main),
+               "4.6.0 Point fixe : la main épinglée reste en place quand le corps bouge",
+               "avant=(%.1f, %.1f) après=(%.1f, %.1f)" % (moved[0], moved[1], ph[0], ph[1]))
+
+        # 5.12 : bibliothèque de poses (enregistrer, appliquer, mélanger)
+        rot_a = ang5(im5, bras)
+        n_a = acmd5(im5, "pose-save:0:lot5_a", main)
+        acmd5(im5, "tween-prop:0:4:0:0:0:%f:1:1" % (rot_a + 40), bras)
+        n_b = acmd5(im5, "pose-save:0:lot5_b", main)
+        lst = (acmd5(im5, "pose-list") or "").split("|")
+        acmd5(im5, "pose-apply:0:lot5_a", main)
+        back = ang5(im5, bras)
+        acmd5(im5, "pose-apply:0:lot5_a:lot5_b:0.5", main)
+        mid = ang5(im5, bras)
+        dl = acmd5(im5, "pose-delete:lot5_a") is not None and acmd5(im5, "pose-delete:lot5_b") is not None
+        report(n_a == "4" and n_b == "4" and "lot5_a" in lst and "lot5_b" in lst and
+               abs(back - rot_a) < 0.01 and abs(mid - (rot_a + 20)) < 0.01 and dl,
+               "4.6.0 Bibliothèque de poses : enregistrer, appliquer, mélanger 50 %",
+               "a=%.2f retour=%.2f mélange=%.2f" % (rot_a, back, mid))
+
+        # 5.1 : os d'un calque, tirer le bout plie toutes les articulations
+        tige = lay5(im5, "tige", 150, 20, 100, 400)
+        acmd5(im5, "pivot:0:10", tige)
+        acmd5(im5, "bones:0.35:0:10:50:10:100:10:150:10", tige)
+        rb = acmd5(im5, "ik-bones:0:180:470", tige)
+        ab = [float(x) for x in (rb or "0 0").split()]   # [articulation 2, articulation 1]
+        j1x, j1y = 150.0, 410.0
+        a1 = math.radians(ab[1])
+        j2x, j2y = j1x + 50 * math.cos(a1), j1y + 50 * math.sin(a1)
+        a12 = math.radians(ab[1] + ab[0])
+        ex, ey = j2x + 50 * math.cos(a12), j2y + 50 * math.sin(a12)
+        report(rb is not None and math.hypot(ex - 180, ey - 470) < 0.5 and " j=" in tt5(tige),
+               "4.6.0 Cinématique inverse des os : le bout atteint la cible",
+               "angles=%s bout=(%.1f, %.1f)" % (rb, ex, ey))
+
+        # 5.4 : contraintes (regarder vers, entre deux objets, distance fixe)
+        im6 = Gimp.Image.new(500, 500, Gimp.ImageBaseType.RGB)
+        cible = lay5(im6, "cible", 20, 20, 300, 30)      # pivot (310, 40)
+        cible2 = lay5(im6, "cible2", 20, 20, 10, 410)    # pivot (20, 420)
+        oeil = lay5(im6, "oeil", 20, 10, 40, 40)         # pivot (50, 45)
+        milieu = lay5(im6, "milieu", 10, 10, 0, 0)
+        sat = lay5(im6, "satellite", 10, 10, 200, 200)
+        acmd5(im6, "rig-set:look:0 50 345 0", oeil)
+        a_pt = ang5(im6, oeil)
+        acmd5(im6, "rig-set:look:%d 0 0 0" % cible.get_tattoo(), oeil)
+        a_ly = ang5(im6, oeil)
+        acmd5(im6, "rig-set:between:%d %d 0.25" % (cible.get_tattoo(), cible2.get_tattoo()), milieu)
+        pmid = piv5(im6, milieu)
+        acmd5(im6, "rig-set:distance:%d 50" % cible.get_tattoo(), sat)
+        psat = piv5(im6, sat)
+        # boucle : deux calques qui se regardent, sans blocage
+        acmd5(im6, "rig-set:look:%d 0 0 0" % oeil.get_tattoo(), cible)
+        loop_ok = acmd5(im6, "world:0", oeil) is not None and acmd5(im6, "world:0", cible) is not None
+        report(abs(a_pt - 90) < 0.01 and abs(a_ly - math.degrees(math.atan2(-5, 260))) < 0.01 and
+               math.hypot(pmid[0] - 237.5, pmid[1] - 135) < 0.01 and
+               abs(math.hypot(psat[0] - 310, psat[1] - 40) - 50) < 0.01 and loop_ok,
+               "4.6.0 Contraintes : regarder vers (point, calque), entre deux, distance fixe",
+               "%.2f° %.2f° entre=(%.1f, %.1f) dist=%.2f" %
+               (a_pt, a_ly, pmid[0], pmid[1], math.hypot(psat[0] - 310, psat[1] - 40)))
+
+        # 5.5 : retard et rebond (ressort), déterministe, sans clés
+        im7 = Gimp.Image.new(500, 500, Gimp.ImageBaseType.RGB)
+        tete = lay5(im7, "tete", 40, 40, 100, 100)
+        queue = lay5(im7, "queue", 10, 60, 115, 140)
+        acmd5(im7, "tween-prop:0:1:0:0:0:0:1:1", tete)
+        acmd5(im7, "tween-prop:10:1:0:150:0:0:1:1", tete)
+        acmd5(im7, "tween-prop:40:1:0:150:0:0:1:1", tete)
+        acmd5(im7, "pivot:5:0", queue)
+        acmd5(im7, "parent:%d" % tete.get_tattoo(), queue)
+        acmd5(im7, "rig-set:spring:0.3 0.2", queue)
+        q5 = ang5(im7, queue, 5)
+        w20 = world5(im7, queue, 20)
+        q90 = ang5(im7, queue, 90)
+        w20b = world5(im7, queue, 20)
+        pq = piv5(im7, queue, 5)
+        pt = piv5(im7, tete, 5)
+        report(abs(q5) > 2 and abs(q90) < 0.5 and w20 == w20b and
+               abs(pq[0] - pt[0]) < 0.01 and abs(pq[1] - (pt[1] + 20)) < 0.01 and "key" not in tt5(queue),
+               "4.6.0 Mouvement secondaire : retard et rebond, attaché, déterministe",
+               "image5=%.2f° image90=%.3f°" % (q5, q90))
+
+        # 5.11 : étirement selon la vitesse, volume conservé
+        balle = lay5(im7, "balle", 20, 20, 0, 300)
+        acmd5(im7, "tween-prop:0:1:0:0:0:0:1:1", balle)
+        acmd5(im7, "tween-prop:10:1:0:200:0:0:1:1", balle)
+        acmd5(im7, "rig-set:squash:1", balle)
+        wb = world5(im7, balle, 5)
+        wst = world5(im7, balle, 30)
+        report(abs(wb[0] * wb[3] - wb[1] * wb[2] - 1) < 1e-3 and abs(wb[0] - 1.5) < 0.01 and
+               abs(wst[0] - 1) < 1e-6,
+               "4.6.0 Étirement / écrasement : selon la vitesse, sx·sy = 1",
+               "a=%.3f d=%.3f arrêt=%.3f" % (wb[0], wb[3], wst[0]))
+
+        # 5.16 : pantin 4.4 (pivot, os, pose copier/miroir, pantin automatique)
+        im9 = Gimp.Image.new(400, 400, Gimp.ImageBaseType.RGB)
+        g9 = Gimp.GroupLayer.new(im9, "perso")
+        im9.insert_layer(g9, None, 0)
+        tronc = lay5(im9, "tronc", 60, 120, 170, 100, g9)
+        bg_ = lay5(im9, "bras gauche", 80, 20, 100, 120, g9)
+        bd_ = lay5(im9, "bras droit", 80, 20, 220, 120, g9)
+        n_auto = acmd5(im9, "auto-rig", g9)
+        par_ok = "parent %d" % tronc.get_tattoo() in tt5(bg_)
+        acmd5(im9, "tween-prop:3:4:0:0:0:30:1:1", bg_)
+        acmd5(im9, "pose-copy:3", bg_)
+        np_ = acmd5(im9, "pose-paste:6:1")
+        a_m = ang5(im9, bd_, 6) - ang5(im9, tronc, 6)
+        # os : une articulation pliée de 90° tourne le segment suivant
+        os9 = lay5(im9, "os", 100, 10, 50, 300)
+        acmd5(im9, "pivot:0:5", os9)
+        acmd5(im9, "bones:0.35:0:5:50:5:100:5", os9)
+        acmd5(im9, "joints:0:90", os9)
+        jt = "j=90.000" in tt5(os9)
+        # pivot : une rotation de 90° autour du pivot (0, 5) → (50, 305) fixe
+        acmd5(im9, "tween-prop:0:4:0:0:0:90:1:1", os9)
+        po = piv5(im9, os9)
+        report(n_auto is not None and int(n_auto) >= 2 and par_ok and np_ is not None and
+               abs(a_m + 30) < 0.5 and jt and math.hypot(po[0] - 50, po[1] - 305) < 0.01,
+               "4.6.0 Pantin 4.4 : automatique, pose en miroir, os, pivot",
+               "auto=%s miroir=%.1f° pivot=(%.1f, %.1f)" % (n_auto, a_m, po[0], po[1]))
+        for im_ in (im5, im6, im7, im9):
+            im_.delete()
+    except Exception:
+        report(False, "4.6.0 Pantin avancé (lot 5)", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.0 — lot 5 (2de moitié) : maillage, os intelligents, influence peinte,
+    # vues automatiques, contrôleurs, pantins, profondeur, reprise
+    try:
+        def acmd6(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def lay6(im, name, w, h, x, y, parent=None, fill=True):
+            l = Gimp.Layer.new(im, name, w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, parent, 0)
+            l.set_offsets(x, y)
+            if fill:
+                l.fill(Gimp.FillType.WHITE)
+            return l
+
+        def world6(im, l, f=0):
+            return [float(v) for v in acmd6(im, "world:%d" % f, l).split()]
+
+        def flat6(im, x, y):
+            acmd6(im, "frame:0")
+            vis = Gimp.Layer.new_from_visible(im, im, "v")
+            im.insert_layer(vis, None, 0)
+            c = vis.get_pixel(x, y).get_rgba()
+            im.remove_layer(vis)
+            return round(c[0] * 255), round(c[3] * 255)
+
+        # 5.6 : maillage 3×3, point central déplacé de 20 px → la bande noire suit
+        im6 = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        toile = lay6(im6, "toile", 101, 101, 50, 50)
+        im6.select_rectangle(Gimp.ChannelOps.REPLACE, 98, 50, 5, 101)
+        Gimp.context_set_foreground(Gegl.Color.new("black"))
+        toile.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im6)
+        acmd6(im6, "mesh:3:3:0", toile)
+        k1 = acmd6(im6, "mesh-key:0:4:20:0", toile)
+        pts = [float(v) for v in (acmd6(im6, "mesh-points:0", toile) or "").split()]
+        moved = flat6(im6, 120, 100)
+        before = flat6(im6, 100, 100)
+        report(k1 is not None and len(pts) == 18 and abs(pts[8] - 120.5) < 0.6 and moved[0] < 60 and before[0] > 200,
+               "4.6.0 Maillage : le point déplacé déforme le dessin (rendu)",
+               "pt4=(%.1f,%.1f) px120=%s px100=%s" % (pts[8] if pts else -1, pts[9] if pts else -1, moved, before))
+        acmd6(im6, "mesh-key:10:4:0:0", toile)
+        p5 = [float(v) for v in acmd6(im6, "mesh-points:5", toile).split()]
+        report(abs(p5[8] - 110.5) < 0.6, "4.6.0 Maillage : points animés par clés (interpolés)", "x5=%.2f" % p5[8])
+        acmd6(im6, "mesh:3:3:1", toile)
+        moved_b = flat6(im6, 120, 100)
+        report(moved_b[0] < 60, "4.6.0 Maillage en courbes (Bézier)", "px120=%s" % (moved_b,))
+
+        # 5.7 : os intelligent — forme corrective mémorisée à 90°, mélangée à 45°
+        bras6 = lay6(im6, "bras", 20, 20, 0, 0)
+        acmd6(im6, "tween-prop:0:4:0:0:0:0:1:1", bras6)
+        acmd6(im6, "tween-prop:20:4:0:0:0:90:1:1", bras6)
+        coude = lay6(im6, "coude", 41, 41, 150, 150)
+        acmd6(im6, "mesh:2:2:0", coude)
+        acmd6(im6, "smart:%d:0" % bras6.get_tattoo(), coude)
+        acmd6(im6, "mesh-key:20:0:16:0", coude)
+        ns = acmd6(im6, "smart-store:20", coude)
+        q20 = [float(v) for v in acmd6(im6, "mesh-points:20", coude).split()]
+        q10 = [float(v) for v in acmd6(im6, "mesh-points:10", coude).split()]
+        q0 = [float(v) for v in acmd6(im6, "mesh-points:0", coude).split()]
+        report(ns == "1" and abs(q20[0] - 166) < 0.1 and abs(q10[0] - 158) < 0.1 and abs(q0[0] - 150) < 0.1,
+               "4.6.0 Os intelligent : forme corrective selon l'angle (0° / 45° / 90°)",
+               "x0=%.2f x10=%.2f x20=%.2f" % (q0[0], q10[0], q20[0]))
+
+        # 5.8 : influence des os peinte
+        os6 = lay6(im6, "queue", 100, 20, 0, 170)
+        acmd6(im6, "rig-set:bones:3 0 10 50 10 100 10", os6)
+        acmd6(im6, "weights-paint:1:25:10:15:1", os6)
+        w1 = float(acmd6(im6, "weights-at:1:25:10", os6))
+        w0 = float(acmd6(im6, "weights-at:0:25:10", os6))
+        wf = float(acmd6(im6, "weights-at:1:80:10", os6))
+        report(w1 > 0.9 and w0 < 0.1 and wf > 0.99 and
+               os6.get_parasite("chopgimp-bone-weights") is not None,
+               "4.6.0 Influence des os peinte (carte de poids par os)", "w1=%.2f w0=%.2f loin=%.2f" % (w1, w0, wf))
+
+        # l'opération os utilise la carte : tout peint sur le 1er os → pas de pliure
+        acmd6(im6, "joints:0:90", os6)
+        bent_auto = flat6(im6, 80, 180)
+        for xx in range(0, 101, 20):
+            acmd6(im6, "weights-paint:0:%d:10:60:1" % xx, os6)
+        bent_w = flat6(im6, 80, 180)
+        report(bent_auto[1] < 128 and bent_w[1] > 200,
+               "4.6.0 Influence peinte : utilisée par l'opération os (rendu)",
+               "auto=%s peinte=%s" % (bent_auto, bent_w))
+
+        # 5.10 : contrôleur « sourire » : rotation 0…40°, animé
+        acmd6(im6, "ctrl-add:sourire")
+        bouche = lay6(im6, "bouche", 20, 10, 80, 120)
+        acmd6(im6, "ctrl-target:sourire:rotation:0:40", bouche)
+        acmd6(im6, "ctrl-target:sourire:y:0:-10", bouche)
+        acmd6(im6, "ctrl-value:sourire:0:0.5")
+        a_half = math.degrees(math.atan2(world6(im6, bouche)[1], world6(im6, bouche)[0]))
+        acmd6(im6, "ctrl-value:sourire:0:0:1")
+        acmd6(im6, "ctrl-value:sourire:10:1:1")
+        v5 = float(acmd6(im6, "ctrl-get:sourire:5"))
+        w10 = world6(im6, bouche, 10)
+        a10 = math.degrees(math.atan2(w10[1], w10[0]))
+        report(abs(a_half - 20) < 0.01 and abs(v5 - 0.5) < 1e-3 and abs(a10 - 40) < 0.01,
+               "4.6.0 Contrôleur : plusieurs propriétés, valeur animée par clés",
+               "50%%=%.2f° v5=%.3f a10=%.2f°" % (a_half, v5, a10))
+
+        # 5.9 : changement de vue par le contrôleur, puis par l'angle d'un os
+        tete = Gimp.GroupLayer.new(im6, "tête")
+        im6.insert_layer(tete, None, 0)
+        for nm in ("profil", "trois-quarts", "face"):
+            lay6(im6, nm, 10, 10, 0, 0, tete)
+        acmd6(im6, "switch-make", tete)
+        acmd6(im6, "view-drive:ctrl:sourire", tete)
+        s0, s5, s10 = [acmd6(im6, "switch-at:%d" % f, tete) for f in (0, 5, 10)]
+        acmd6(im6, "view-drive:bone:%d:0" % bras6.get_tattoo(), tete)
+        b0, b20 = acmd6(im6, "switch-at:0", tete), acmd6(im6, "switch-at:20", tete)
+        report((s0, s5, s10) == ("face", "trois-quarts", "profil") and (b0, b20) == ("trois-quarts", "profil"),
+               "4.6.0 Changement de vue automatique (curseur, angle d'os)",
+               "%s/%s/%s %s/%s" % (s0, s5, s10, b0, b20))
+
+        # 5.14 : profondeur — parallaxe de caméra, tête tournée
+        im7 = Gimp.Image.new(400, 400, Gimp.ImageBaseType.RGB)
+        decor = lay6(im7, "décor", 50, 50, 0, 0)
+        acmd6(im7, "depth:1000", decor)
+        acmd6(im7, "camera-size:400:400")
+        acmd6(im7, "camera-key:0:200:200:1:0:0")
+        acmd6(im7, "camera-key:10:300:200:1:0:0")
+        e10 = world6(im7, decor, 10)[4]
+        tt = lay6(im7, "tête", 40, 40, 100, 100)
+        nez = lay6(im7, "nez", 10, 10, 115, 120)
+        acmd6(im7, "pivot:20:20", tt)
+        acmd6(im7, "parent:%d" % tt.get_tattoo(), nez)
+        acmd6(im7, "depth:-20", nez)
+        acmd6(im7, "turn:30", tt)
+        en = world6(im7, nez, 0)[4]
+        report(abs(e10 - 50) < 0.01 and abs(en - 10) < 0.01,
+               "4.6.0 Profondeur 2,5D : parallaxe de caméra, tête tournée",
+               "décor=%.2f nez=%.2f" % (e10, en))
+
+        # 5.13 : bibliothèque de pantins
+        g1 = acmd6(im7, "puppet:0")
+        names = [l.get_name() for l in im7.get_layer_by_tattoo(int(g1)).get_children()] if g1 else []
+        main = [l for l in im7.get_layer_by_tattoo(int(g1)).get_children() if l.get_name() == "Main gauche"][0]
+        pm = main.get_parasite("chopgimp-anim-tween")
+        tm = bytes(b & 0xFF for b in pm.get_data()).decode() if pm else ""
+        report(len(names) == 14 and "parent " in tm and "limits r=" in tm,
+               "4.6.0 Bibliothèque de pantins : humain (14 parties, parents, limites)",
+               "%d parties" % len(names))
+        others = [acmd6(im7, "puppet:%d" % k) for k in (1, 2, 3)]
+        report(all(others), "4.6.0 Pantins quadrupède, oiseau, visage", str(others))
+
+        # 5.15 : reprise d'animation entre deux pantins humains
+        g2 = acmd6(im7, "puppet:0")
+        t1 = [l for l in im7.get_layer_by_tattoo(int(g1)).get_children() if l.get_name() == "Tête"][0]
+        t2 = [l for l in im7.get_layer_by_tattoo(int(g2)).get_children() if l.get_name().startswith("Tête")][0]
+        acmd6(im7, "tween-prop:5:4:0:0:0:30:1:1", t1)
+        nr = acmd6(im7, "retarget:%s" % g1, im7.get_layer_by_tattoo(int(g2)))
+        w2 = world6(im7, t2, 5)
+        a2 = math.degrees(math.atan2(w2[1], w2[0]))
+        report(nr is not None and int(nr) >= 1 and abs(a2 - 30) < 0.01,
+               "4.6.0 Reprise d'animation d'un pantin à l'autre (par nom)", "n=%s angle=%.2f" % (nr, a2))
+
+    except Exception:
+        report(False, "4.6.0 Pantin avancé (2de moitié)", traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — lots 6 et 7 : cycles, physique, synchro labiale, tremblement,
+    # préréglages, texte animé, symboles animés (occurrences)
+    try:
+        def acmd7(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        def ev7(im, l, f):
+            return [float(v) for v in acmd7(im, "tween-eval:%d" % f, l).split()]
+
+        def lay7(im, name, w, h, x, y, rgb=(1, 1, 1), parent=None):
+            l = Gimp.Layer.new(im, name, w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, parent, 0)
+            l.set_offsets(x, y)
+            Gimp.context_set_foreground(color(*rgb))
+            l.fill(Gimp.FillType.FOREGROUND)
+            return l
+
+        def vis7(im, f, x, y):
+            acmd7(im, "frame:%d" % f)
+            v = Gimp.Layer.new_from_visible(im, im, "v")
+            im.insert_layer(v, None, 0)
+            c = v.get_pixel(x, y).get_rgba()
+            im.remove_layer(v)
+            return [round(c[i] * 255) for i in range(4)]
+
+        def cover7(im, f, l):
+            # part des pixels opaques du calque (rendu, filtres compris)
+            acmd7(im, "frame:%d" % f)
+            v = Gimp.Layer.new_from_visible(im, im, "v")
+            im.insert_layer(v, None, 0)
+            r = v.histogram(Gimp.HistogramChannel.ALPHA, 0.5, 1.0)
+            im.remove_layer(v)
+            return r[6]
+
+        # 6.1 : cycle de marche sur le pantin humain (14 parties), une boucle
+        im8 = Gimp.Image.new(400, 400, Gimp.ImageBaseType.RGB)
+        acmd7(im8, "settings:24:0:47:0")
+        g8 = im8.get_layer_by_tattoo(int(acmd7(im8, "puppet:0")))
+        parts = {l.get_name(): l for l in g8.get_children()}
+        n8 = acmd7(im8, "cycle:0:0:24:1:1:25:20:0:0:1", g8)
+        th = parts["Cuisse gauche"]
+        r6, r18, r0, r24 = (ev7(im8, th, f)[2] for f in (6, 18, 0, 24))
+        ar6 = ev7(im8, parts["Bras gauche"], 6)[2]
+        report(n8 == "14" and abs(r6 + 25) < 0.5 and abs(r18 - 25) < 0.5 and abs(r0) < 0.01 and
+               abs(r24) < 0.01 and ar6 * r6 < 0,
+               "4.6.0 Cycle de marche : 14 parties, jambes en opposition, boucle fermée",
+               "n=%s cuisse 0/6/18/24=%.1f/%.1f/%.1f/%.1f bras6=%.1f" % (n8, r0, r6, r18, r24, ar6))
+        tk = parts["Torse"].get_parasite("chopgimp-anim-tween")
+        ttxt = bytes(b & 0xFF for b in tk.get_data()).decode() if tk else ""
+        report(ttxt.count("\n") >= 9, "4.6.0 Cycle : clés posées (retouchables) sur le torse",
+               "%d lignes" % ttxt.count("\n"))
+        # R6 : le pantin humain est de face → vue de face automatique :
+        # pas de ciseaux (cuisses presque verticales), jambe levée raccourcie,
+        # pied de taille constante
+        imf = Gimp.Image.new(400, 400, Gimp.ImageBaseType.RGB)
+        acmd7(imf, "settings:24:0:47:0")
+        gf = imf.get_layer_by_tattoo(int(acmd7(imf, "puppet:0")))
+        pf = {l.get_name(): l for l in gf.get_children()}
+        nf = acmd7(imf, "cycle:0:0:24:1:1:25:20", gf)
+        rot_f = max(abs(ev7(imf, pf[n], f)[2]) for n in ("Cuisse gauche", "Cuisse droite") for f in range(0, 25, 3))
+        shin_d = [world6(imf, pf["Jambe gauche"], f)[3] for f in range(0, 25, 3)]
+        foot_d = [world6(imf, pf["Pied gauche"], f)[3] for f in range(0, 25, 3)]
+        report(nf == "14" and rot_f < 3.0 and min(shin_d) < 0.9 and max(shin_d) > 0.97 and
+               all(abs(d - 1) < 0.02 for d in foot_d),
+               "4.6.0 R6 Cycle de marche de face : sans ciseaux, jambes raccourcies, pieds intacts",
+               "n=%s rot=%.2f jambe=%.2f..%.2f pied=%.3f..%.3f" % (nf, rot_f, min(shin_d), max(shin_d),
+                                                                  min(foot_d), max(foot_d)))
+        ok_kinds = [acmd7(im8, "cycle:%d:%d:12:1" % (k, 24 * k), g8) for k in (1, 2, 3)]
+        y_jump = min(ev7(im8, parts["Torse"], f)[1] for f in range(48, 61))
+        report(all(o == "14" for o in ok_kinds) and y_jump < -10,
+               "4.6.0 Cycles course, saut (le corps monte), respiration", "%s saut=%.1f" % (ok_kinds, y_jump))
+        solo = lay7(im8, "ballon", 20, 20, 10, 10)
+        acmd7(im8, "cycle:3:0:24:1", solo)
+        sy = ev7(im8, solo, 6)
+        report(abs(sy[1]) > 0.01, "4.6.0 Cycle sur un calque seul (respiration)", "dy=%.3f" % sy[1])
+
+        # 6.2 : physique, chute et rebonds sur le sol (y = 200)
+        im9 = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        acmd7(im9, "settings:24:0:47:0")
+        ball = lay7(im9, "balle", 20, 20, 90, 0)
+        nk = acmd7(im9, "physics:0:48:0:0:0:2000:0.5:0:200:1", ball)
+        ys = [ev7(im9, ball, f)[1] for f in range(49)]
+        low = max(ys)
+        hit = next(i for i in range(48) if ys[i + 1] < ys[i])      # premier contact
+        report(nk == "49" and abs(low - 180) < 1e-3 and ys[hit] > 170 and min(ys[hit:hit + 8]) < ys[hit] - 30,
+               "4.6.0 Physique : chute, contact avec le sol, rebond",
+               "n=%s bas=%.1f contact image %d remontée=%.1f" % (nk, low, hit, ys[hit] - min(ys[hit:hit + 8])))
+
+        # 6.4 : tremblement (déterministe, sans clés)
+        wl = lay7(im9, "trembleur", 10, 10, 10, 10)
+        acmd7(im9, "wiggle:position:n:10:2:7", wl)
+        a = [ev7(im9, wl, f)[:2] for f in range(24)]
+        b = [ev7(im9, wl, f)[:2] for f in range(24)]
+        moved = max(abs(x) + abs(y) for x, y in a)
+        inside = all(abs(x) <= 10.001 and abs(y) <= 10.001 for x, y in a)
+        acmd7(im9, "wiggle:rotation:s:30:1:0", wl)
+        rot = [ev7(im9, wl, f)[2] for f in (0, 6, 12)]
+        acmd7(im9, "wiggle:position:n:0:2:7", wl)
+        gone = ev7(im9, wl, 5)[:2]
+        report(a == b and moved > 1 and inside and abs(rot[1] - 30) < 0.01 and abs(rot[2]) < 0.01 and
+               gone == [0.0, 0.0],
+               "4.6.0 Tremblement / oscillation sans clés (déterministe, retirable)",
+               "max=%.2f rot=%s retiré=%s" % (moved, rot, gone))
+
+        # 6.3 : synchronisation labiale → clés de la substitution « Bouche »
+        im10 = Gimp.Image.new(100, 100, Gimp.ImageBaseType.RGB)
+        acmd7(im10, "settings:24:0:95:0")
+        mouth = Gimp.GroupLayer.new(im10, "Bouche")
+        im10.insert_layer(mouth, None, 0)
+        for nm in ("Bouche X", "MBP", "B", "C", "D", "E", "F"):
+            lay7(im10, nm, 10, 10, 0, 0, parent=mouth)
+        acmd7(im10, "switch-make", mouth)
+        guess = (acmd7(im10, "lipsync-guess", mouth) or "").split("|")
+        nl = acmd7(im10, "lipsync-cues:10:0.00=X,0.50=A,1.00=D,1.25=G", mouth)
+        at = [acmd7(im10, "switch-at:%d" % f, mouth) for f in (10, 22, 34, 40)]
+        report(guess[0] == "MBP" and guess[8] == "Bouche X" and guess[6] == "" and
+               at == ["Bouche X", "MBP", "D", "B"],
+               "4.6.0 Synchro labiale : bouches trouvées par nom, clés posées (G → B)",
+               "%s %s %s" % (guess, nl, at))
+        # une « voix » synthétique (voyelles, souffles, silences) pour Rhubarb
+        import random
+        import struct
+        import wave
+        rnd = random.Random(1)
+        voice, rate = [], 16000
+
+        def vowel7(f1, f2, dur, f0=120):
+            n = int(dur * rate)
+            for i in range(n):
+                t, s = i / rate, 0.0
+                for h in range(1, 30):
+                    f = h * f0
+                    s += (math.exp(-((f - f1) / 150) ** 2) * 3 + math.exp(-((f - f2) / 200) ** 2) * 2 +
+                          0.05) / h * math.sin(2 * math.pi * f * t)
+                voice.append(min(1, i / 400, (n - i) / 400) * s * 0.15)
+        voice += [0.0] * int(0.4 * rate)
+        for f1, f2, d in ((730, 1090, .25), (270, 2290, .2), (570, 840, .3), (300, 870, .2),
+                          (660, 1720, .25), (390, 1990, .2), (730, 1090, .3), (440, 1020, .2)):
+            vowel7(f1, f2, d)
+            n = int(0.08 * rate)
+            voice += [rnd.uniform(-.2, .2) * min(1, i / 200, (n - i) / 200) for i in range(n)]
+        voice += [0.0] * int(0.4 * rate)
+        wav = os.path.join(TMP, "voix-4.6.wav")
+        w = wave.open(wav, "wb")
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 32000)) for v in voice))
+        w.close()
+        has_rh = bool(os.environ.get("CHOPGIMP_RHUBARB")) or os.path.exists("/app/lib/rhubarb/rhubarb")
+        rh = acmd7(im10, "lipsync-run:0:" + wav, mouth) if has_rh else None
+        report(rh is not None and int(rh.split()[0]) >= 5,
+               "4.6.0 Synchro labiale : Rhubarb Lip Sync (voix WAV → phonèmes → clés)",
+               str(rh) if has_rh else "Rhubarb absent (/app/lib/rhubarb, CHOPGIMP_RHUBARB)")
+
+        # 7.1 : préréglages
+        im11 = Gimp.Image.new(200, 100, Gimp.ImageBaseType.RGB)
+        acmd7(im11, "settings:24:0:47:0")
+        pl = lay7(im11, "logo", 40, 20, 80, 40)
+        acmd7(im11, "preset:fade-in:0:10", pl)
+        acmd7(im11, "preset:slide-left:0:12", pl)
+        acmd7(im11, "preset:spin:20:10", pl)
+        e0, e10, e12, e25, e30 = (ev7(im11, pl, f) for f in (0, 10, 12, 25, 30))
+        report(e0[4] < 0.01 and abs(e10[4] - 1) < 0.01 and e0[0] < -110 and abs(e12[0]) < 0.01 and
+               abs(e25[2] - 180) < 0.5 and abs(e30[2] - 360) < 0.01,
+               "4.6.0 Préréglages : fondu, glissement, rotation (clés retouchables)",
+               "op=%.2f/%.2f x=%.1f/%.1f rot=%.1f/%.1f" % (e0[4], e10[4], e0[0], e12[0], e25[2], e30[2]))
+        sh = lay7(im11, "secoue", 20, 20, 10, 10)
+        acmd7(im11, "preset:shake:0:12", sh)
+        sx = [ev7(im11, sh, f)[0] for f in range(13)]
+        okp = [acmd7(im11, "preset:%s:0:0" % p, lay7(im11, p, 10, 10, 5, 5)) is not None
+               for p in ("fade-out", "slide-right", "slide-top", "slide-bottom", "slide-out-left",
+                         "slide-out-right", "zoom-in", "zoom-out", "pop", "bounce-in", "pulse",
+                         "wobble", "blink")]
+        report(max(map(abs, sx)) > 1 and abs(sx[0]) < 0.01 and abs(sx[12]) < 0.01 and all(okp),
+               "4.6.0 Préréglages : secousse amortie, les 17 préréglages s'appliquent",
+               "max=%.1f %s" % (max(map(abs, sx)), okp))
+        acmd7(im11, "preset-save:smoke-test:0:12", pl)
+        lst = acmd7(im11, "preset-list") or ""
+        pu = lay7(im11, "copie", 40, 20, 80, 40)
+        okv = acmd7(im11, "preset:user:smoke-test:0:24", pu) is not None
+        u0, u24 = ev7(im11, pu, 0), ev7(im11, pu, 24)
+        dele = acmd7(im11, "preset-delete:user:smoke-test") is not None
+        report("user:smoke-test" in lst and okv and u0[4] < 0.01 and abs(u24[0]) < 0.01 and u0[0] < -110 and dele,
+               "4.6.0 Préréglages enregistrés (bibliothèque) : enregistrer, appliquer étiré, supprimer",
+               "%s op0=%.2f x0=%.1f" % (okv, u0[4], u0[0]))
+
+        # 7.2 : texte animé (lettre par lettre, machine à écrire)
+        im12 = Gimp.Image.new(400, 100, Gimp.ImageBaseType.RGB)
+        acmd7(im12, "settings:24:0:47:0")
+        font = Gimp.Font.get_by_name("Sans-serif") or Gimp.context_get_font()
+        Gimp.context_set_foreground(color(0, 0, 0))
+        tl = Gimp.TextLayer.new(im12, "Bonjour le monde", font, 40.0, Gimp.Unit.pixel())
+        im12.insert_layer(tl, None, 0)
+        acmd7(im12, "textanim:1:0:14", tl)
+        v0, v5, v40 = (int(acmd7(im12, "textanim-visible:%d" % f, tl)) for f in (0, 5, 40))
+        c0, c40 = cover7(im12, 0, tl), cover7(im12, 40, tl)
+        acmd7(im12, "textanim:3:0:14", tl)
+        w7 = int(acmd7(im12, "textanim-visible:7", tl))
+        c7 = cover7(im12, 7, tl)
+        acmd7(im12, "textanim:4:0:14", tl)
+        d40 = cover7(im12, 40, tl)
+        report(v0 == 0 and 0 < v5 < 14 and v40 == 14 and c0 < 1e-4 and c40 > 0.01 and w7 == 8 and
+               0 < c7 < c40 and abs(d40 - c40) < 1e-4 and tl.is_text_layer(),
+               "4.6.0 Texte animé : lettre par lettre, machine à écrire, chute (calque texte intact)",
+               "visibles 0/5/40=%d/%d/%d couverture 0/7/40=%.4f/%.4f/%.4f chute=%.4f" % (v0, v5, v40, c0, c7, c40, d40))
+        acmd7(im12, "textanim:0:0:14", tl)
+        report(abs(cover7(im12, 0, tl) - c40) < 1e-4, "4.6.0 Texte animé : retiré, texte entier", "")
+
+        # 7.3 : symboles animés (occurrences d'un calque animé)
+        im13 = Gimp.Image.new(100, 100, Gimp.ImageBaseType.RGB)
+        acmd7(im13, "settings:24:0:23:0")
+        src = Gimp.Item.get_by_id(int(acmd7(im13, "new")))
+        # images pleines (une image vide serait rognée à 1 px)
+        for f, rgb in ((0, (1, 0, 0)), (2, (0, 1, 0)), (4, (0, 0, 1))):
+            if f:
+                acmd7(im13, "key:%d:1" % f, src)
+            acmd7(im13, "frame:%d" % f)
+            Gimp.context_set_foreground(color(*rgb))
+            [k for k in src.get_children() if k.get_visible()][0].edit_fill(Gimp.FillType.FOREGROUND)
+        ks = src.get_children()                 # du haut : image 4, 2, 0
+        src.set_visible(False)
+        it = acmd7(im13, "instance-make:0", src)
+        inst = im13.get_layer_by_tattoo(int(it)) if it else None
+        ox, oy = inst.get_offsets()[1:] if inst else (0, 0)
+        p0, p2, p7 = (vis7(im13, f, ox + 5, oy + 5) for f in (0, 2, 7))
+        acmd7(im13, "instance:2:1:6", inst)
+        q2 = vis7(im13, 2, ox + 5, oy + 5)
+        sf = acmd7(im13, "instance-frame:9", inst)
+        Gimp.context_set_foreground(color(1, 1, 0))
+        ks[2].edit_fill(Gimp.FillType.FOREGROUND)
+        q2b = vis7(im13, 2, ox + 5, oy + 5)
+        report(inst is not None and p0[:3] == [255, 0, 0] and p2[:3] == [0, 255, 0] and p7[:3] == [255, 0, 0] and
+               q2[:3] == [255, 0, 0] and sf == "1" and q2b[:3] == [255, 255, 0],
+               "4.6.0 Symboles animés : occurrence en boucle, décalage, la source modifiée suit",
+               "%s %s %s décalée=%s src(9)=%s modifiée=%s" % (p0, p2, p7, q2, sf, q2b))
+        acmd7(im13, "tween:0:30:0:0:1:1:0", inst)
+        r0 = vis7(im13, 2, ox + 35, oy + 5)
+        report(r0[:3] == [255, 255, 0], "4.6.0 Symboles animés : mouvement propre de l'occurrence", str(r0))
+
+    except Exception:
+        report(False, "4.6.0 Lots 6 et 7", traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — lot 8 : son et export (exports réels relus par ffprobe)
+    try:
+        import subprocess as _sp
+        import wave as _wave
+        import struct as _st
+
+        def acmd8(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def probe(path):
+            try:
+                out = _sp.run(["ffprobe", "-v", "error", "-count_frames", "-show_streams",
+                               "-show_format", "-of", "json", path],
+                              capture_output=True, timeout=60).stdout
+                return json.loads(out or b"{}")
+            except Exception:
+                return {}
+
+        def vstream(info):
+            return next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+
+        def has_audio(info):
+            return any(s.get("codec_type") == "audio" for s in info.get("streams", []))
+
+        repo8 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        for d in (os.path.join(repo8, "plug-ins", "_common"),
+                  os.path.join(repo8, "plug-ins", "chopgimp_animation")):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+        import chopgimp_animation as cga8
+        white = Gegl.Color.new("white")
+
+        # une balle rouge qui traverse l'image en 12 images (12 i/s)
+        im8 = Gimp.Image.new(96, 64, Gimp.ImageBaseType.RGB)
+        bg8 = Gimp.Layer.new(im8, "Fond", 96, 64, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im8.insert_layer(bg8, None, 0)
+        bg8.fill(Gimp.FillType.TRANSPARENT)
+        ball = Gimp.Layer.new(im8, "Balle", 16, 16, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im8.insert_layer(ball, None, 0)
+        Gimp.context_push()
+        Gimp.context_set_foreground(Gegl.Color.new("red"))
+        ball.fill(Gimp.FillType.FOREGROUND)
+        Gimp.context_pop()
+        ball.set_offsets(0, 24)
+        acmd8(im8, "settings:12:0:11:0")
+        acmd8(im8, "tween:0:0:0:0:1:1:0", ball)
+        acmd8(im8, "tween:11:77:0:0:1:1:0", ball)
+
+        # 8.1 : un son d'une seconde (440 Hz), décalé, volume, muet
+        wav = os.path.join(TMP, "la440.wav")
+        w = _wave.open(wav, "wb")
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(22050)
+        w.writeframes(b"".join(_st.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / 22050)))
+                               for i in range(22050)))
+        w.close()
+        msg = cga8.sound_import(im8, wav)
+        si = cga8.sound_info(im8)
+        p8 = im8.get_parasite("chopgimp-anim-sound")
+        txt8 = bytes(b & 0xFF for b in p8.get_data()).decode() if p8 else ""
+        report(msg is None and si is not None and "peaks " in txt8 and len(txt8) > 150,
+               "4.6.0 Son : import WAV, forme d'onde enregistrée", "msg=%s %d car." % (msg, len(txt8)))
+        acmd8(im8, "sound-start:-3")
+        acmd8(im8, "sound-volume:0.5:0")
+        si = cga8.sound_info(im8)
+        report(si is not None and si[1] == -3 and abs(si[2] - 0.5) < 1e-3 and not si[3],
+               "4.6.0 Son : décalage (avant l'image 1) et volume", str(si))
+        acmd8(im8, "sound-start:0")
+        acmd8(im8, "sound-volume:1:0")
+
+        # 8.3 : MP4 H.264 avec le son
+        mp4 = os.path.join(TMP, "lot8.mp4")
+        msg = cga8.export(im8, "mp4", mp4, "play", 100, True, 85, white, False, None, True, True)
+        inf = probe(mp4)
+        vs = vstream(inf)
+        dur = float(inf.get("format", {}).get("duration", 0) or 0)
+        report(msg is None and vs.get("codec_name") == "h264" and (vs.get("width"), vs.get("height")) == (96, 64)
+               and vs.get("nb_read_frames") == "12" and has_audio(inf) and abs(dur - 1.0) < 0.15,
+               "4.6.0 Export MP4 H.264 : 12 images, 96×64, 1 s, piste audio",
+               "msg=%s %s %sx%s n=%s audio=%s d=%.2f" % (msg, vs.get("codec_name"), vs.get("width"),
+                                                         vs.get("height"), vs.get("nb_read_frames"),
+                                                         has_audio(inf), dur))
+
+        # muet : pas de piste audio
+        acmd8(im8, "sound-volume:1:1")
+        mp4m = os.path.join(TMP, "lot8-muet.mp4")
+        msg = cga8.export(im8, "mp4", mp4m, "play", 100, True, 85, white, False, None, True, True)
+        inf = probe(mp4m)
+        report(msg is None and vstream(inf) and not has_audio(inf), "4.6.0 Son muet : non exporté",
+               "msg=%s" % msg)
+        acmd8(im8, "sound-volume:1:0")
+
+        # WebM VP9 avec transparence (ffmpeg)
+        webm = os.path.join(TMP, "lot8.webm")
+        msg = cga8.export(im8, "webm", webm, "play", 100, True, 85, white, False, None, True, True,
+                          alpha=True)
+        inf = probe(webm)
+        vs = vstream(inf)
+        alpha = str(vs.get("tags", {}).get("alpha_mode", vs.get("tags", {}).get("ALPHA_MODE", "")))
+        report(msg is None and vs.get("codec_name") == "vp9" and alpha == "1" and has_audio(inf)
+               and (vs.get("width"), vs.get("height")) == (96, 64),
+               "4.6.0 Export WebM VP9 transparent (+ son)",
+               "msg=%s %s alpha=%s audio=%s" % (msg, vs.get("codec_name"), alpha, has_audio(inf)))
+
+        # formats réseaux : 9:16 rempli (recadré) et ajusté (bandes)
+        r916 = os.path.join(TMP, "lot8-916.mp4")
+        msg = cga8.export(im8, "mp4", r916, "play", 100, True, 85, white, False, 9 / 16, True, False,
+                          fit="fill")
+        vf = vstream(probe(r916))
+        r169 = os.path.join(TMP, "lot8-916b.mp4")
+        msg2 = cga8.export(im8, "mp4", r169, "play", 100, True, 85, white, False, 9 / 16, True, False,
+                           fit="fit")
+        vb = vstream(probe(r169))
+        report(msg is None and msg2 is None and (vf.get("width"), vf.get("height")) == (36, 64)
+               and (vb.get("width"), vb.get("height")) == (96, 172),
+               "4.6.0 Formats réseaux 9:16 : rempli 36×64, ajusté 96×172",
+               "%sx%s / %sx%s" % (vf.get("width"), vf.get("height"), vb.get("width"), vb.get("height")))
+
+        # GIF, WebP, APNG : réimportés en calque animé, durées respectées
+        counts = {}
+        for fm, ext in (("gif", ".gif"), ("webp", ".webp"), ("apng", ".png")):
+            pth = os.path.join(TMP, "lot8-" + fm + ext)
+            msg = cga8.export(im8, fm, pth, "play", 100, True, 85, white, True, None, True, False)
+            imp, m2 = cga8.import_files([pth], 12) if msg is None else (None, msg)
+            if imp is not None:
+                info = (acmd8(imp, "info") or "").split()
+                grp = imp.get_layers()[0]
+                counts[fm] = (len(grp.get_children()), info[3] if len(info) > 3 else "?",
+                              info[0] if info else "?")
+                imp.delete()
+            else:
+                counts[fm] = (0, m2, "")
+        report(all(c[0] == 12 and c[1] == "12" for c in counts.values()),
+               "4.6.0 GIF, WebP, APNG exportés puis réimportés : 12 images, 12 de long", str(counts))
+
+        # 8.4 : durées variables → exposition (1, 2, 3 images à 12 i/s)
+        apv = os.path.join(TMP, "lot8-var.png")
+        sq = lambda c: bytes(c) * (8 * 8)
+        cga8.write_apng(apv, [(sq((255, 0, 0, 255)), 1), (sq((0, 255, 0, 255)), 2),
+                              (sq((0, 0, 255, 255)), 3)], 8, 8, 12, 0)
+        imv, m2 = cga8.import_files([apv], 12)
+        st = sorted(int(bytes(b & 0xFF for b in k.get_parasite("chopgimp-anim-start").get_data())
+                        .decode().rstrip("\0")) for k in imv.get_layers()[0].get_children()) if imv else []
+        infov = (acmd8(imv, "info") or "").split() if imv else []
+        report(st == [0, 1, 3] and infov[:1] == ["12.000"] and infov[3:4] == ["6"],
+               "4.6.0 Import APNG : durées 1 / 2 / 3 → exposition", "%s %s" % (st, infov))
+        if imv:
+            imv.delete()
+
+        # suite PNG, planche de sprites + JSON TexturePacker
+        seqd = os.path.join(TMP, "lot8-seq")
+        os.makedirs(seqd, exist_ok=True)
+        for f in os.listdir(seqd):
+            os.remove(os.path.join(seqd, f))
+        msg = cga8.export(im8, "png", os.path.join(seqd, "b.png"), "play", 50, True, 85, white,
+                          False, None, True, False)
+        files = sorted(os.listdir(seqd))
+        sh = os.path.join(TMP, "lot8-sheet.png")
+        msg2 = cga8.export(im8, "sheet", sh, "play", 100, True, 85, white, False, None, True, False)
+        meta = json.load(open(os.path.join(TMP, "lot8-sheet.json"))) if msg2 is None else {}
+        fr0 = meta.get("frames", {}).get("lot8-sheet_0000.png", {})
+        report(msg is None and len(files) == 12 and files[0] == "b_0001.png" and msg2 is None
+               and len(meta.get("frames", {})) == 12 and fr0.get("frame", {}).get("w") == 96
+               and meta.get("meta", {}).get("size") == {"w": 384, "h": 192}
+               and len(meta.get("animations", {}).get("lot8-sheet", [])) == 12,
+               "4.6.0 Suite PNG (12 fichiers) et planche + JSON TexturePacker",
+               "%d fichiers, %s %s" % (len(files), len(meta.get("frames", {})), meta.get("meta", {}).get("size")))
+
+        # 8.2 : flou de mouvement — la balle s'étale (plus de pixels touchés)
+        def covered(path, n):
+            fr = cga8.apng_frames(path) or []
+            imx = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(fr[n][0]))
+            l = imx.get_layers()[0]
+            data = bytes(l.get_buffer().get(Gegl.Rectangle.new(0, 0, l.get_width(), l.get_height()),
+                                            1.0, "R'G'B'A u8", Gegl.AbyssPolicy.NONE))
+            imx.delete()
+            for f in fr:
+                try:
+                    os.remove(f[0])
+                except OSError:
+                    pass
+            return sum(1 for i in range(3, len(data), 4) if data[i] > 8), \
+                sum(1 for i in range(3, len(data), 4) if data[i] == 255)
+        sharp = os.path.join(TMP, "lot8-net.png")
+        blurp = os.path.join(TMP, "lot8-flou.png")
+        cga8.export(im8, "apng", sharp, "play", 100, True, 85, white, False, None, True, False)
+        msg = cga8.export(im8, "apng", blurp, "play", 100, True, 85, white, False, None, True, False,
+                          blur=8, shutter=180)
+        cs, cb = covered(sharp, 5), covered(blurp, 5)
+        report(msg is None and cb[0] > cs[0] + 16 and cb[1] < cs[1] and cs[0] == 256,
+               "4.6.0 Flou de mouvement : la balle s'étale (8 sous-images, 180°)", "net=%s flou=%s" % (cs, cb))
+        im8.delete()
+    except Exception:
+        report(False, "4.6.0 Lot 8 (son et export)", traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — lot 11 : fluidité (cache de l'empilement sous le calque
+    # sélectionné) : l'image affichée reste identique au pixel près à
+    # celle recalculée sans aucun cache (copie de l'image, sans sélection)
+    try:
+        def visible_bytes(im, select=None):
+            if select is not None:
+                im.set_selected_layers(select)
+            v = Gimp.Layer.new_from_visible(im, im, "vis")
+            data = layer_bytes(v)
+            v.delete()
+            return data
+
+        def reference_bytes(im):
+            d = im.duplicate()
+            d.set_selected_layers([])
+            data = visible_bytes(d)
+            d.delete()
+            return data
+
+        im11 = Gimp.Image.new(320, 240, Gimp.ImageBaseType.RGB)
+        rnd11 = [0.15, 0.8, 0.35, 0.6, 0.9, 0.25, 0.5, 0.7]
+        modes11 = [Gimp.LayerMode.NORMAL, Gimp.LayerMode.MULTIPLY, Gimp.LayerMode.SCREEN,
+                   Gimp.LayerMode.OVERLAY, Gimp.LayerMode.NORMAL, Gimp.LayerMode.DIFFERENCE,
+                   Gimp.LayerMode.NORMAL]
+        bg11 = Gimp.Layer.new(im11, "Fond", 320, 240, Gimp.ImageType.RGB_IMAGE, 100,
+                              Gimp.LayerMode.NORMAL)
+        im11.insert_layer(bg11, None, 0)
+        Gimp.context_set_foreground(color(0.3, 0.5, 0.7)); bg11.edit_fill(Gimp.FillType.FOREGROUND)
+        grp11 = Gimp.GroupLayer.new(im11, "Groupe")
+        ls11 = []
+        for i, m in enumerate(modes11):
+            l = Gimp.Layer.new(im11, "C%d" % i, 200, 150, Gimp.ImageType.RGBA_IMAGE, 85, m)
+            if i == 4:
+                im11.insert_layer(grp11, None, 0)
+            im11.insert_layer(l, grp11 if i >= 4 else None, 0)
+            l.set_offsets(15 * i, 10 * i)
+            l.fill(Gimp.FillType.TRANSPARENT)
+            im11.select_ellipse(Gimp.ChannelOps.REPLACE, 15 * i + 20, 10 * i + 15, 150, 110)
+            Gimp.context_set_foreground(color(rnd11[i], rnd11[(i + 3) % 8], rnd11[(i + 5) % 8]))
+            l.edit_fill(Gimp.FillType.FOREGROUND)
+            ls11.append(l)
+        Gimp.Selection.none(im11)
+        for l, op in ((ls11[1], "gegl:dropshadow"), (ls11[3], "gegl:bevel"),
+                      (ls11[5], "gegl:gaussian-blur")):
+            f = Gimp.DrawableFilter.new(l, op, op)
+            f.update(); l.append_filter(f)
+        target = ls11[2]
+        steps11 = []
+
+        def check11(name):
+            steps11.append((name, visible_bytes(im11) == reference_bytes(im11)))
+
+        visible_bytes(im11, [target]); check11("départ")
+        im11.select_rectangle(Gimp.ChannelOps.REPLACE, 40, 30, 60, 40)
+        Gimp.context_set_foreground(color(1, 0, 0)); target.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im11); check11("peindre le calque")
+        target.set_offsets(37, 29); check11("déplacer le calque")
+        im11.select_rectangle(Gimp.ChannelOps.REPLACE, 10, 10, 50, 50)
+        Gimp.context_set_foreground(color(0, 1, 0)); ls11[1].edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im11); check11("peindre dessous")
+        ls11[0].set_visible(False); check11("masquer dessous")
+        ls11[0].set_visible(True); check11("afficher dessous")
+        ls11[1].set_mode(Gimp.LayerMode.HARDLIGHT); ls11[1].set_opacity(55.0); check11("mode dessous")
+        im11.raise_item(ls11[1]); check11("réordonner")
+        im11.lower_item(ls11[1]); check11("réordonner (retour)")
+        nl = Gimp.Layer.new(im11, "Nouveau", 120, 90, Gimp.ImageType.RGBA_IMAGE, 100,
+                            Gimp.LayerMode.SCREEN)
+        im11.insert_layer(nl, None, im11.get_item_position(target) + 1)
+        nl.fill(Gimp.FillType.WHITE); check11("calque ajouté dessous")
+        im11.remove_layer(nl); check11("calque retiré dessous")
+        f1 = ls11[1].get_filters()[0]
+        f1.get_config().set_property("x", 12.0); f1.update(); check11("effet dessous modifié")
+        # R11 : masquer un effet par la PDB met l'affichage à jour (4.6.0)
+        f1.set_visible(False); check11("effet dessous masqué (PDB)")
+        f1.set_visible(True); check11("effet dessous réaffiché (PDB)")
+        ls11[3].get_filters()[0].delete(); check11("effet dessous retiré")
+        visible_bytes(im11, [ls11[6]])
+        im11.select_rectangle(Gimp.ChannelOps.REPLACE, 100, 80, 50, 50)
+        Gimp.context_set_foreground(color(0, 0, 1)); ls11[6].edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im11); check11("calque du groupe peint")
+        ls11[4].set_offsets(70, 50); check11("calque sous lui dans le groupe déplacé")
+        grp11.set_mode(Gimp.LayerMode.MULTIPLY); check11("mode du groupe")
+        visible_bytes(im11, [target]); im11.remove_layer(target); check11("calque supprimé")
+        bad11 = [n for n, ok in steps11 if not ok]
+        report(not bad11 and len(steps11) == 19,
+               "4.6.0 Cache de l'empilement : rendu identique au pixel près (19 étapes)",
+               "écarts : %s" % bad11 if bad11 else "")
+        im11.delete()
+    except Exception:
+        report(False, "4.6.0 Lot 11 (cache de l'empilement)",
+               traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — lot 12 : mémoire. 12.3 copies partagées (copie à l'écriture) :
+    # modifier la copie ne touche jamais l'original ; 12.10 enregistrement
+    # sûr (fichier temporaire relu, remplacement atomique, « .xcf~ ») ;
+    # 12.12 une modification est visible à toutes les réductions (½ ¼ ⅛)
+    try:
+        def vis12(im):
+            v = Gimp.Layer.new_from_visible(im, im, "vis")
+            data = layer_bytes(v)
+            v.delete()
+            return data
+
+        im12 = Gimp.Image.new(240, 180, Gimp.ImageBaseType.RGB)
+        l12 = Gimp.Layer.new(im12, "Original", 240, 180, Gimp.ImageType.RGBA_IMAGE,
+                             100, Gimp.LayerMode.NORMAL)
+        im12.insert_layer(l12, None, 0)
+        Gimp.context_set_foreground(color(0.2, 0.6, 0.3)); l12.edit_fill(Gimp.FillType.FOREGROUND)
+        ref_l = layer_bytes(l12)
+        cow = []
+        # calque dupliqué
+        c12 = l12.copy(); im12.insert_layer(c12, None, 0)
+        Gimp.context_set_foreground(color(1, 0, 0)); c12.edit_fill(Gimp.FillType.FOREGROUND)
+        cow.append(("calque dupliqué", layer_bytes(l12) == ref_l and layer_bytes(c12) != ref_l))
+        im12.remove_layer(c12)
+        # image dupliquée
+        ref_v = vis12(im12)
+        d12 = im12.duplicate()
+        dl = d12.get_layers()[0]
+        Gimp.context_set_foreground(color(0, 0, 1)); dl.edit_fill(Gimp.FillType.FOREGROUND)
+        cow.append(("image dupliquée", vis12(im12) == ref_v and layer_bytes(dl) != ref_l))
+        d12.delete()
+        # effet : un filtre ajouté à la copie seulement
+        g12 = Gimp.GroupLayer.new(im12, "Images")
+        im12.insert_layer(g12, None, 0)
+        f1 = Gimp.Layer.new(im12, "Image 1", 120, 90, Gimp.ImageType.RGBA_IMAGE, 100,
+                            Gimp.LayerMode.NORMAL)
+        im12.insert_layer(f1, g12, 0)
+        Gimp.context_set_foreground(color(0.9, 0.8, 0.1)); f1.edit_fill(Gimp.FillType.FOREGROUND)
+        fx = Gimp.DrawableFilter.new(f1, "gegl:gaussian-blur", "flou")
+        fx.update(); f1.append_filter(fx)
+        ref_v = vis12(im12)
+        ref_f1 = layer_bytes(f1)
+        n_f1 = len(f1.get_filters())
+        g2 = g12.copy(); im12.insert_layer(g2, None, 0)
+        f2 = g2.get_children()[0]
+        fx2 = Gimp.DrawableFilter.new(f2, "gegl:invert", "inv")
+        fx2.update(); f2.append_filter(fx2)
+        Gimp.context_set_foreground(color(0.1, 0.1, 0.1)); f2.edit_fill(Gimp.FillType.FOREGROUND)
+        g2.set_visible(False)
+        cow.append(("groupe d'images d'animation + effet", layer_bytes(f1) == ref_f1 and
+                    len(f1.get_filters()) == n_f1 and vis12(im12) == ref_v))
+        im12.remove_layer(g2)
+        # presse-papiers : coller, puis modifier ce qui est collé
+        Gimp.edit_copy([l12])
+        fl = Gimp.edit_paste(l12, False)[0]
+        Gimp.floating_sel_to_layer(fl)
+        Gimp.context_set_foreground(color(1, 1, 1)); fl.edit_fill(Gimp.FillType.FOREGROUND)
+        cow.append(("copier / coller", layer_bytes(l12) == ref_l))
+        im12.remove_layer(fl)
+        bad = [n for n, ok in cow if not ok]
+        report(not bad and len(cow) == 4,
+               "4.6.0 Copie à l'écriture : modifier la copie ne touche pas l'original (4 cas)",
+               "écarts : %s" % bad if bad else "")
+
+        # 12.10 enregistrement sûr
+        sd = os.path.join(TMP, "l12save")
+        if os.path.isdir(sd):
+            for f in os.listdir(sd):
+                os.unlink(os.path.join(sd, f))
+        os.makedirs(sd, exist_ok=True)
+        sp = os.path.join(sd, "image.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im12, Gio.File.new_for_path(sp), None)
+        first = open(sp, "rb").read()
+        os.chmod(sp, 0o640)
+        Gimp.context_set_foreground(color(0.5, 0.1, 0.7)); l12.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im12, Gio.File.new_for_path(sp), None)
+        back = open(sp + "~", "rb").read() if os.path.exists(sp + "~") else b""
+        left = [f for f in os.listdir(sd) if f.endswith(".tmp")]
+        re12 = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(sp))
+        same = (vis12(re12) == vis12(im12) and
+                layer_bytes(re12.get_layers()[-1]) == layer_bytes(im12.get_layers()[-1]))
+        re12.delete()
+        mode = os.stat(sp).st_mode & 0o777
+        report(back == first and not left and same and mode == 0o640,
+               "4.6.0 Enregistrement sûr : relu à l'identique, ancienne version en .xcf~, droits gardés",
+               "~ %s, temporaires %s, relu %s, droits %o" % (back == first, left, same, mode))
+        # par un lien symbolique : le lien reste un lien
+        lk = os.path.join(sd, "lien.xcf")
+        os.symlink(sp, lk)
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im12, Gio.File.new_for_path(lk), None)
+        ok_link = os.path.islink(lk) and os.path.getsize(sp) > 0
+        # dossier absent : erreur, rien d'écrit
+        try:
+            okmiss = not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im12,
+                                        Gio.File.new_for_path(os.path.join(sd, "absent", "x.xcf")), None)
+        except Exception:
+            okmiss = True
+        report(ok_link and okmiss and not os.path.exists(os.path.join(sd, "absent")),
+               "4.6.0 Enregistrement sûr : lien symbolique gardé, dossier absent refusé",
+               "lien %s, absent %s" % (ok_link, okmiss))
+        im12.delete()
+
+        # 12.12 pyramide : une petite modification visible à ½ ¼ ⅛
+        imp = Gimp.Image.new(800, 800, Gimp.ImageBaseType.RGB)
+        lp = Gimp.Layer.new(imp, "Fond", 800, 800, Gimp.ImageType.RGB_IMAGE, 100,
+                            Gimp.LayerMode.NORMAL)
+        imp.insert_layer(lp, None, 0)
+        Gimp.context_set_foreground(color(1, 1, 1)); lp.edit_fill(Gimp.FillType.FOREGROUND)
+
+        def thumb_px(size, x, y):
+            r = imp.get_thumbnail_data(size, size)
+            data, w, h, bpp = r[0].get_data(), r[1], r[2], r[3]
+            o = (y * w + x) * bpp
+            return tuple(data[o:o + 3])
+
+        before = [thumb_px(800 // k, 400 // k + 1, 400 // k + 1) for k in (2, 4, 8)]
+        imp.select_rectangle(Gimp.ChannelOps.REPLACE, 400, 400, 24, 24)
+        Gimp.context_set_foreground(color(1, 0, 0)); lp.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(imp)
+        after = [thumb_px(800 // k, 400 // k + 1, 400 // k + 1) for k in (2, 4, 8)]
+        okp = all(b[1] > 200 and a[1] < 60 and a[0] > 200 for a, b in zip(after, before))
+        report(okp, "4.6.0 Pyramide : modification visible à ½, ¼ et ⅛",
+               "avant %s après %s" % (before, after))
+        imp.delete()
+    except Exception:
+        report(False, "4.6.0 Lot 12 (mémoire)",
+               traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — lot 13 : effets de calque. 13.1 la chaîne fusionnée (ombre,
+    # lueurs) rend comme les filtres un par un (fusion des filtres dans les
+    # pixels = graphes des filtres, sans fusion) ; régler un autre filtre
+    # (flou au-dessus) garde les plans de l'ombre, régler l'ombre les refait ;
+    # déplacer un calque à effets = rendu d'une image neuve ; flou gaussien
+    # IIR (passes par blocs, patch GEGL 0008) : coin flou cohérent, somme de
+    # contrôle dans le détail (identique à l'ancien module GEGL)
+    try:
+        def vis13(im):
+            v = Gimp.Layer.new_from_visible(im, im, "vis")
+            data = layer_bytes(v)
+            v.delete()
+            return data
+
+        def diff13(a, b):
+            if a[:3] != b[:3]:
+                return "géométrie %s / %s" % (a[:3], b[:3])
+            n = sum(1 for x, y in zip(a[3], b[3]) if x != y)
+            m = max((abs(x - y) for x, y in zip(a[3], b[3])), default=0)
+            return "" if n == 0 else "%d octets différents (max %d)" % (n, m)
+
+        def fx13(l, op, name, **props):
+            f = Gimp.DrawableFilter.new(l, op, name)
+            cfg = f.get_config()
+            for k, v in props.items():
+                cfg.set_property(k, v)
+            f.update()
+            l.append_filter(f)
+            return f
+
+        def img13(radius=8.0):
+            im = Gimp.Image.new(260, 200, Gimp.ImageBaseType.RGB)
+            bg = Gimp.Layer.new(im, "Fond", 260, 200, Gimp.ImageType.RGB_IMAGE, 100,
+                                Gimp.LayerMode.NORMAL)
+            im.insert_layer(bg, None, 0)
+            Gimp.context_set_foreground(color(0.85, 0.8, 0.7)); bg.edit_fill(Gimp.FillType.FOREGROUND)
+            l = Gimp.Layer.new(im, "Forme", 260, 200, Gimp.ImageType.RGBA_IMAGE, 100,
+                               Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, None, 0)
+            l.fill(Gimp.FillType.TRANSPARENT)
+            im.select_ellipse(Gimp.ChannelOps.REPLACE, 70, 50, 120, 90)
+            Gimp.context_set_foreground(color(0.2, 0.4, 0.9)); l.edit_fill(Gimp.FillType.FOREGROUND)
+            Gimp.Selection.none(im)
+            fs = [fx13(l, "gegl:dropshadow", "Ombre portée", x=6.0, y=5.0, radius=radius, opacity=0.8),
+                  fx13(l, "gegl:dropshadow", "Lueur externe", x=0.0, y=0.0, radius=10.0,
+                       grow_radius=4, color=color(1.0, 0.9, 0.3), opacity=1.0),
+                  fx13(l, "gegl:inner-glow", "Lueur interne", radius=6.0, value=color(1.0, 1.0, 1.0),
+                       opacity=0.7)]
+            return im, l, fs
+
+        bad13 = []
+        im13, l13, fs13 = img13()
+        ref13 = vis13(im13)
+        # fusion ↔ filtres un par un
+        d13 = im13.duplicate()
+        d13.get_layers()[0].merge_filters()
+        e = diff13(vis13(d13), ref13)
+        d13.delete()
+        report(e == "", "4.6.0 Fusion des effets : rendu identique aux filtres un par un", e)
+        # régler un autre filtre, puis l'ôter : rendu inchangé
+        blur = fx13(l13, "gegl:gaussian-blur", "Flou", std_dev_x=3.0, std_dev_y=3.0)
+        for sd in (5.0, 9.0):
+            blur.get_config().set_property("std-dev-x", sd); blur.update()
+        vis13(im13)
+        blur.delete()
+        e = diff13(vis13(im13), ref13)
+        if e:
+            bad13.append("flou ôté : " + e)
+        # régler l'ombre : nouvel instantané (= image neuve avec ce réglage)
+        fs13[0].get_config().set_property("radius", 14.0); fs13[0].update()
+        im_b, _, _ = img13(radius=14.0)
+        e = diff13(vis13(im13), vis13(im_b))
+        if e:
+            bad13.append("rayon de l'ombre : " + e)
+        im_b.delete()
+        # déplacer le calque à effets
+        l13.set_offsets(-23, 17)
+        d13 = im13.duplicate()
+        e = diff13(vis13(im13), vis13(d13))
+        if e:
+            bad13.append("déplacement : " + e)
+        d13.delete()
+        report(not bad13, "4.6.0 Effets fusionnés : réglage d'un autre filtre, de l'ombre, déplacement",
+               "; ".join(bad13))
+        im13.delete()
+
+        # flou gaussien IIR (grand rayon) d'un coin noir sur blanc
+        imb = Gimp.Image.new(300, 200, Gimp.ImageBaseType.RGB)
+        lb = Gimp.Layer.new(imb, "Coin", 300, 200, Gimp.ImageType.RGBA_IMAGE, 100,
+                            Gimp.LayerMode.NORMAL)
+        imb.insert_layer(lb, None, 0)
+        lb.fill(Gimp.FillType.WHITE)
+        imb.select_rectangle(Gimp.ChannelOps.REPLACE, 150, 100, 150, 100)
+        Gimp.context_set_foreground(color(0, 0, 0)); lb.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(imb)
+        fx13(lb, "gegl:gaussian-blur", "Flou", std_dev_x=20.0, std_dev_y=20.0)
+        lb.merge_filters()
+        row = [rgba_at(lb, x, 199)[0] for x in (60, 140, 150, 160, 240)]
+        col = [rgba_at(lb, 299, y)[0] for y in (10, 90, 100, 110, 190)]
+        report(row[0] > 245 and row[4] < 20 and row[1] > row[2] > row[3] and
+               col[0] > 245 and col[4] < 20 and col[1] > col[2] > col[3] and
+               abs(row[2] - col[2]) <= 1,
+               "4.6.0 Flou gaussien IIR par blocs : coin flou cohérent (lignes / colonnes)",
+               "%s %s crc %08x" % (row, col, zlib.crc32(layer_bytes(lb)[3])))
+        imb.delete()
+    except Exception:
+        report(False, "4.6.0 Lot 13 (effets)",
+               traceback.format_exc().replace("\n", " | ")[:600])
+
+    # 4.6.0 — restes R3–R13 (partie 2)
+    def acmdr(im, c, item=None):
+        r = run("chopgimp-animation-command", image=im, item=item, command=c)
+        return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+    def visr(im):
+        v = Gimp.Layer.new_from_visible(im, im, "vis")
+        data = layer_bytes(v)
+        v.delete()
+        return data
+
+    try:
+        # R5b : à l'ouverture d'un XCF, les os sont rendus sans changer d'image
+        imr5 = Gimp.Image.new(240, 240, Gimp.ImageBaseType.RGB)
+        fond = Gimp.Layer.new(imr5, "fond", 240, 240, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imr5.insert_layer(fond, None, 0); fond.fill(Gimp.FillType.WHITE)
+        tige = Gimp.Layer.new(imr5, "tige", 100, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imr5.insert_layer(tige, None, 0); tige.set_offsets(20, 100); tige.fill(Gimp.FillType.FOREGROUND)
+        acmdr(imr5, "bones:0.35:0:10:50:10:100:10", tige)
+        acmdr(imr5, "joints:0:90", tige)
+        before = visr(imr5)
+        fr5 = Gio.File.new_for_path(os.path.join(GLib.get_tmp_dir(), "chopgimp-r5b.xcf"))
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, imr5, fr5, None)
+        im2r5 = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, fr5)
+        loaded = visr(im2r5)
+        report(loaded == before, "4.6.0 R5b Os rendus dès l'ouverture du XCF", "")
+        im2r5.delete(); imr5.delete()
+    except Exception:
+        report(False, "4.6.0 R5b ouverture", traceback.format_exc().replace("\n", " | ")[:300])
+
+    try:
+        # R4 : os sur un calque vectoriel : les nœuds sont pliés (net)
+        imr4, vlr4, cr4 = scene(240, 240, [([(20, 95), (120, 95), (120, 105), (20, 105)], True)],
+                                stroke=False)
+        acmdr(imr4, "bones:0.35:0:5:50:5:100:5", vlr4)
+        acmdr(imr4, "joints:0:90", vlr4)
+        acmdr(imr4, "frame:1"); acmdr(imr4, "frame:0")
+        v4 = Gimp.Layer.new_from_visible(imr4, imr4, "v")
+        b4 = v4.get_buffer()
+        row4 = [b4.get(Gegl.Rectangle.new(x, 135, 1, 1), 1.0, "R'G'B'A u8",
+                       Gegl.AbyssPolicy.NONE)[3] for x in range(55, 85)]
+        soft4 = sum(1 for a in row4 if 0 < a < 255)
+        active4 = [f.get_name() for f in vlr4.get_filters() if f.get_visible()]
+        report(vlr4.get_height() > 40 and sum(1 for a in row4 if a == 255) >= 8 and soft4 <= 2,
+               "4.6.0 R4 Os sur calque vectoriel : nœuds pliés, bords nets",
+               "h=%d ligne=%s filtres=%s" % (vlr4.get_height(), row4, active4))
+        imr4.delete()
+    except Exception:
+        report(False, "4.6.0 R4 os vectoriels", traceback.format_exc().replace("\n", " | ")[:300])
+
+    try:
+        # R6 : le début du texte animé suit l'insertion / la suppression d'images
+        imr6 = Gimp.Image.new(400, 100, Gimp.ImageBaseType.RGB)
+        acmdr(imr6, "settings:24:0:47:0")
+        fontr6 = Gimp.Font.get_by_name("Sans-serif") or Gimp.context_get_font()
+        tlr6 = Gimp.TextLayer.new(imr6, "Bonjour", fontr6, 40.0, Gimp.Unit.pixel())
+        imr6.insert_layer(tlr6, None, 0)
+        acmdr(imr6, "textanim:1:10:14", tlr6)
+        before6 = int(acmdr(imr6, "textanim-visible:12", tlr6))
+        acmdr(imr6, "shift-frames:5:4")
+        after6 = int(acmdr(imr6, "textanim-visible:16", tlr6))
+        early6 = int(acmdr(imr6, "textanim-visible:13", tlr6))
+        acmdr(imr6, "shift-frames:5:-4")
+        back6 = int(acmdr(imr6, "textanim-visible:12", tlr6))
+        report(before6 == after6 == back6 and early6 < after6,
+               "4.6.0 R6 Texte animé : début décalé par l'insertion / suppression d'images",
+               "avant=%d après=%d tôt=%d retour=%d" % (before6, after6, early6, back6))
+        imr6.delete()
+    except Exception:
+        report(False, "4.6.0 R6 remap texte", traceback.format_exc().replace("\n", " | ")[:300])
+
+    try:
+        # R8 : import d'une séquence dans l'image ouverte, à sa cadence
+        repor8 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        for d in (os.path.join(repor8, "plug-ins", "_common"),
+                  os.path.join(repor8, "plug-ins", "chopgimp_animation")):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+        import chopgimp_animation as cgar8
+        os.makedirs(TMP, exist_ok=True)
+        seq = []
+        for i in range(2):
+            ims = Gimp.Image.new(40, 30, Gimp.ImageBaseType.RGB)
+            ls = Gimp.Layer.new(ims, "s", 40, 30, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            ims.insert_layer(ls, None, 0); ls.fill(Gimp.FillType.WHITE)
+            p = os.path.join(TMP, "r8-seq-%d.png" % i)
+            Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, ims, Gio.File.new_for_path(p), None)
+            ims.delete(); seq.append(p)
+        tgt = Gimp.Image.new(200, 100, Gimp.ImageBaseType.RGB)
+        acmdr(tgt, "settings:24:0:23:0")
+        res8, msg8 = cgar8.import_files(seq, 12, tgt)
+        grp8 = [l for l in tgt.get_layers() if l.is_group()]
+        starts8 = sorted(int(bytes(b & 0xFF for b in k.get_parasite("chopgimp-anim-start").get_data()).rstrip(b"\x00"))
+                         for k in grp8[0].get_children()) if grp8 else []
+        report(msg8 is None and res8 == tgt and starts8 == [0, 2] and
+               grp8[0].get_children()[0].get_offsets()[1] == 80,
+               "4.6.0 R8 Import dans l'image ouverte (séquence 12 → 24 i/s, centrée)",
+               "msg=%s débuts=%s" % (msg8, starts8))
+        tgt.delete()
+    except Exception:
+        report(False, "4.6.0 R8 import", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.6.0 — une cellule d'un calque image par image ne bouge jamais seule :
+    # l'enregistrement d'un déplacement pose la clé sur le calque animé parent
+    try:
+        def acmdc(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        imc = Gimp.Image.new(64, 48, Gimp.ImageBaseType.RGB)
+        gidc = acmdc(imc, "new")
+        grpc = Gimp.Item.get_by_id(int(gidc)) if gidc else None
+        cell = grpc.get_children()[0] if grpc and grpc.get_children() else None
+        rc_ = acmdc(imc, "record-affine:0:1:0:0:1:12:0", cell) if cell else None
+        tw = lambda l: bytes(b & 0xFF for b in l.get_parasite("chopgimp-anim-tween").get_data()).decode() \
+            if l.get_parasite("chopgimp-anim-tween") else ""
+        report(cell is not None and rc_ not in (None, "0") and "key 0 12.00" in tw(grpc) and tw(cell) == "" and
+               cell.get_parent() == grpc and len(grpc.get_children()) == 1,
+               "4.6.0 Mouvement d'une cellule : clé sur le calque image par image, rien de sorti",
+               "r=%s groupe=%r cellule=%r" % (rc_, tw(grpc)[:60], tw(cell)[:60] if cell else None))
+        imc.delete()
+    except Exception:
+        report(False, "4.6.0 Mouvement d'une cellule", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.6.0 — raccourcis d'animation (Alt+N, Maj+Alt+N, Alt+O…) : par défaut
+    # dans les actions (un shortcutsrc personnel ancien ne les perd plus) et
+    # prioritaires sur les mnémoniques de la barre de menus
+    try:
+        import re as _re
+        repok = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        src = os.path.join(repok, "build", "gimp-src", "app")
+        rc = open(os.path.join(repok, "config", "shortcutsrc"), encoding="utf-8").read()
+        want = dict(_re.findall(r'\(action "(layers-anim-[a-z-]+)" "([^"]+)"\)', rc))
+        acts = open(os.path.join(src, "actions", "layers-actions.c"), encoding="utf-8").read()
+        bad = [a for a, k in want.items()
+               if not _re.search(r'\{ "%s",[^}]*?\{ "%s", NULL \}' % (_re.escape(a), _re.escape(k)), acts)]
+        win = open(os.path.join(src, "widgets", "gimpwindow.c"), encoding="utf-8").read()
+        report(len(want) >= 9 and not bad and "app.layers-anim-" in win,
+               "4.6.0 Raccourcis d'animation par défaut, avant les mnémoniques",
+               "raccourcis=%d manquants=%s" % (len(want), bad))
+    except Exception:
+        report(False, "4.6.0 Raccourcis d'animation", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.6.0 — tour des fonctions au banc graphique (gestes réels) : défauts
+    # corrigés ; les gestes eux-mêmes : tools/gui-test/scenarios/tour-4.6.sh
+    try:
+        import re as _ret
+
+        def acmdt(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS else None
+
+        # clé auto : un calque dont le ⏱ est actif est clé par l'outil
+        # Déplacement / Transformation / flèches, même sans « ● Enreg. »
+        imt = Gimp.Image.new(200, 200, Gimp.ImageBaseType.RGB)
+        lt = Gimp.Layer.new(imt, "T", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        imt.insert_layer(lt, None, 0)
+        acmdt(imt, "settings:12:0:23:0")
+        before = acmdt(imt, "record-check", lt)
+        acmdt(imt, "tween-prop:0:1:0:0:0:0:1:1", lt)
+        after = acmdt(imt, "record-check", lt)
+        report((before or "").startswith("0 ") and (after or "").startswith("1 "),
+               "4.6.0 (tour) Clé auto : ⏱ actif, le déplacement pose la clé sans « Enreg. »",
+               "avant=%s après=%s" % (before, after))
+
+        # première clé d'une propriété : elle part de sa valeur d'avant, posée
+        # à la première clé du calque (rotation 0 → 90 entre les images 0 et 10)
+        acmdt(imt, "tween-prop:10:1:0:100:0:0:1:1", lt)
+        # un quart de tour à l'image 10 autour du pivot (110, 10), comme un geste
+        acmdt(imt, "record-affine:10:0:1:-1:0:120:-100", lt)
+        ev = (acmdt(imt, "tween-eval:5", lt) or "").split()
+        rot = abs(float(ev[2])) if len(ev) >= 3 else -1
+        report(10 < rot < 80,
+               "4.6.0 (tour) Première clé d'une propriété : de sa valeur d'avant à la nouvelle",
+               "rotation(5)=%s" % ev)
+
+        # les effets animés restent sous le mouvement (comme à la réouverture)
+        ft = Gimp.DrawableFilter.new(lt, "gegl:gaussian-blur", "Flou")
+        lt.append_filter(ft)
+        acmdt(imt, "frame:3")
+        names = [f.get_name() for f in lt.get_filters()]
+        report(len(names) >= 2 and names[0] == "Mouvement (animation)",
+               "4.6.0 (tour) Effet ajouté après le mouvement : appliqué avant lui (identique à "
+               "la réouverture)", "filtres=%s" % names)
+        imt.delete()
+
+        # une cellule : les gestes (outil Animation compris) clent son calque animé
+        imc2 = Gimp.Image.new(64, 48, Gimp.ImageBaseType.RGB)
+        gid2 = acmdt(imc2, "new")
+        grp2 = Gimp.Item.get_by_id(int(gid2)) if gid2 else None
+        cel2 = grp2.get_children()[0] if grp2 and grp2.get_children() else None
+        rc2 = (acmdt(imc2, "record-check", cel2) or "").split() if cel2 else []
+        report(len(rc2) == 3 and grp2 is not None and int(rc2[2]) == grp2.get_tattoo(),
+               "4.6.0 (tour) Cellule : la clé va au calque animé parent (outil Animation compris)",
+               "record-check=%s" % rc2)
+        imc2.delete()
+
+        # vectoriel : des objets animés sont clés par leurs gestes (et la forme
+        # à la Sélection directe) sans « ● Enreg. »
+        imv, vlv, cv = scene(200, 120, [square(20, 30, 40)], sw=2)
+        idv = [int(x) for x in _ret.findall(r'<path id="(\d+)"', vxml(vlv))]
+        r0 = (acmdt(imv, "record-check", vlv) or "").split()
+        if idv:
+            cv("anim-key:%d:0:%d" % (idv[0], 1 | 2048))
+        r1 = (acmdt(imv, "record-check", vlv) or "").split()
+        report(len(r0) == 3 and len(r1) == 3 and r0[1] == "0" and r1[1] == "1",
+               "4.6.0 (tour) Vectoriel animé : les gestes sur ses objets posent leurs clés",
+               "avant=%s après=%s" % (r0, r1))
+        imv.delete()
+
+        # gestes du banc (interrupteurs présents dans les sources)
+        repot = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        srct = os.path.join(repot, "build", "gimp-src", "app")
+        want = {"tools/gimppathtool.c": "CHOPGIMP_NO_ANIM_SHAPE_AUTOKEY",
+                "tools/chopgimp-animtool.c": "CHOPGIMP_NO_ANIMTOOL_CELL_PARENT",
+                "tools/gimpeditselectiontool.c": "chopgimp_anim_record_items",
+                "widgets/chopgimp-timeline.c": "CHOPGIMP_NO_KEY_DCLICK_CURVE",
+                "display/gimpdisplayshell-tool-events.c": "CHOPGIMP_NO_SPACE_TAP_PLAY",
+                "core/chopgimp-animation-rig.c": "CHOPGIMP_NO_ANIM_MOTION_LAST"}
+        miss = [f for f, k in want.items()
+                if k not in open(os.path.join(srct, f), encoding="utf-8").read()]
+        tl = open(os.path.join(srct, "widgets", "chopgimp-timeline.c"), encoding="utf-8").read()
+        at = open(os.path.join(srct, "tools", "chopgimp-animtool.c"), encoding="utf-8").read()
+        pa = open(os.path.join(repot, "plug-ins", "chopgimp_animation", "chopgimp_animation.py"),
+                  encoding="utf-8").read()
+        for k, txt in (("CHOPGIMP_NO_VALUE_ENTER_CLOSE", tl), ("CHOPGIMP_NO_MENU_AUTO_RIG", tl),
+                       ("CHOPGIMP_NO_ANIM_SMALL_PART_MOVE", at), ("CHOPGIMP_NO_IMPORT_INTO_NAME", pa)):
+            if k not in txt:
+                miss.append(k)
+        report(not miss, "4.6.0 (tour) Gestes : clé de forme, petite partie, double-clic courbe, "
+               "Entrée, Espace sur le canevas, Pantin automatique au menu, nom de l'import",
+               "manquants=%s" % miss)
+    except Exception:
+        report(False, "4.6.0 (tour) Gestes du banc", traceback.format_exc().replace("\n", " | ")[:300])
 
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()

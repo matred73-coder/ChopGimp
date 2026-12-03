@@ -11,11 +11,11 @@ Anciens patchs : 0016, 0017, 0035, 0036, 0040, 0075.
 ---
  app/tools/chopgimp-tools.c        | 791 ++++++++++++++++++++++++++++++
  app/tools/chopgimp-tools.h        |  54 ++
- app/tools/gimpeditselectiontool.c |  47 +-
+ app/tools/gimpeditselectiontool.c | 123 ++++-
  app/tools/gimpmovetool.c          | 791 ++++++++++++++++++++++++++++--
  app/tools/gimpmovetool.h          |  16 +
  app/tools/gimptransformgridtool.c | 124 ++++-
- 6 files changed, 1781 insertions(+), 42 deletions(-)
+ 6 files changed, 1857 insertions(+), 42 deletions(-)
  create mode 100644 app/tools/chopgimp-tools.c
  create mode 100644 app/tools/chopgimp-tools.h
 
@@ -877,10 +877,18 @@ index 0000000..20edce4
 + */
 +void     chopgimp_draw_mode_target_draw  (GimpDrawTool     *draw_tool);
 diff --git a/app/tools/gimpeditselectiontool.c b/app/tools/gimpeditselectiontool.c
-index 18929b0..f732221 100644
+index 18929b0..28ae877 100644
 --- a/app/tools/gimpeditselectiontool.c
 +++ b/app/tools/gimpeditselectiontool.c
-@@ -47,6 +47,8 @@
+@@ -41,12 +41,16 @@
+ #include "core/gimpimage-guides.h"
+ #include "core/gimpimage-item-list.h"
+ #include "core/gimpimage-undo.h"
++#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-rig.h"
+ #include "core/gimplayer.h"
+ #include "core/gimplayermask.h"
+ #include "core/gimpprojection.h"
  #include "core/gimpselection.h"
  #include "core/gimpundostack.h"
  
@@ -889,7 +897,7 @@ index 18929b0..f732221 100644
  #include "widgets/gimpwidgets-utils.h"
  
  #include "display/gimpdisplay.h"
-@@ -416,6 +418,7 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
+@@ -416,6 +420,7 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
    GimpDisplayShell      *shell       = gimp_display_get_shell (display);
    GimpImage             *image       = gimp_display_get_image (display);
    GList                 *list;
@@ -897,7 +905,7 @@ index 18929b0..f732221 100644
  
    /*  resume the current selection  */
    gimp_display_shell_selection_resume (shell);
-@@ -438,6 +441,13 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
+@@ -438,6 +443,13 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
                                    edit_select->cuml_y,
                                    TRUE);
  
@@ -911,7 +919,46 @@ index 18929b0..f732221 100644
    for (list = edit_select->live_items; list; list = g_list_next (list))
      {
        GimpItem *item = list->data;
-@@ -454,6 +464,10 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
+@@ -447,6 +459,38 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
+       gimp_viewable_preview_thaw (GIMP_VIEWABLE (item));
+     }
+ 
++  /*  ChopGimp 4.6.0: « ● Enreg. » of the timeline: the move is a position
++   *  key at the current frame, the layer itself stays in place
++   */
++  if (release_type != GIMP_BUTTON_RELEASE_CANCEL && ! nothing_moved &&
++      edit_select->edit_mode == GIMP_TRANSLATE_MODE_LAYER &&
++      chopgimp_anim_record_items (image, edit_select->live_items) &&
++      (edit_select->cuml_x || edit_select->cuml_y))
++    {
++      ChopGimpAffine m = { 1, 0, 0, 1, edit_select->cuml_x, edit_select->cuml_y };
++      gint           frame = chopgimp_anim_get_frame (image);
++      GList         *done  = NULL;
++
++      for (list = edit_select->live_items; list; list = g_list_next (list))
++        {
++          GimpItem  *item   = list->data;
++          GimpLayer *target = GIMP_IS_LAYER (item) ?
++                              chopgimp_anim_record_target (GIMP_LAYER (item)) : NULL;
++
++          if (! target)
++            continue;
++
++          /*  4.6.0: a cell keys its animated layer (once), it stays  */
++          gimp_item_translate (item, -edit_select->cuml_x, -edit_select->cuml_y, TRUE);
++          if (! g_list_find (done, target))
++            {
++              chopgimp_rig_record_affine (image, target, frame, &m);
++              done = g_list_prepend (done, target);
++            }
++        }
++      g_list_free (done);
++    }
++
+   gimp_image_undo_group_end (image);
+ 
+   if (release_type == GIMP_BUTTON_RELEASE_CANCEL)
+@@ -454,6 +498,10 @@ gimp_edit_selection_tool_button_release (GimpTool              *tool,
        /* Operation cancelled - undo the undo-group! */
        gimp_image_undo (image);
      }
@@ -922,7 +969,7 @@ index 18929b0..f732221 100644
  
    gimp_image_flush (image);
  
-@@ -1019,12 +1033,32 @@ gimp_edit_selection_tool_calc_coords (GimpEditSelectionTool *edit_select,
+@@ -1019,12 +1067,32 @@ gimp_edit_selection_tool_calc_coords (GimpEditSelectionTool *edit_select,
                              (edit_select->sel_y - edit_select->last_y));
  }
  
@@ -956,7 +1003,7 @@ index 18929b0..f732221 100644
  
    switch (edit_select->edit_mode)
      {
-@@ -1034,7 +1068,9 @@ gimp_edit_selection_tool_start_undo_group (GimpEditSelectionTool *edit_select,
+@@ -1034,7 +1102,9 @@ gimp_edit_selection_tool_start_undo_group (GimpEditSelectionTool *edit_select,
      case GIMP_TRANSLATE_MODE_MASK:
      case GIMP_TRANSLATE_MODE_LAYER:
        selected_items = gimp_edit_selection_tool_get_selected_items (edit_select, image);
@@ -967,7 +1014,7 @@ index 18929b0..f732221 100644
        g_list_free (selected_items);
        break;
  
-@@ -1054,6 +1090,7 @@ gimp_edit_selection_tool_start_undo_group (GimpEditSelectionTool *edit_select,
+@@ -1054,6 +1124,7 @@ gimp_edit_selection_tool_start_undo_group (GimpEditSelectionTool *edit_select,
                                 GIMP_UNDO_GROUP_MASK :
                                 GIMP_UNDO_GROUP_ITEM_DISPLACE,
                                 undo_desc);
@@ -975,7 +1022,7 @@ index 18929b0..f732221 100644
  }
  
  static gint
-@@ -1192,6 +1229,7 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
+@@ -1192,6 +1263,7 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
    GimpTranslateMode  edit_mode      = GIMP_TRANSLATE_MODE_MASK;
    GimpUndoType       undo_type      = GIMP_UNDO_GROUP_MASK;
    const gchar       *undo_desc      = NULL;
@@ -983,7 +1030,7 @@ index 18929b0..f732221 100644
    GdkModifierType    extend_mask    = gimp_get_extend_selection_mask ();
    const gchar       *null_message   = NULL;
    const gchar       *locked_message = NULL;
-@@ -1407,7 +1445,9 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
+@@ -1407,10 +1479,54 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
        break;
  
      default:
@@ -994,7 +1041,52 @@ index 18929b0..f732221 100644
        break;
      }
  
-@@ -1462,6 +1502,7 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
++  /*  4.6.0 (R2): « ● Enreg. »: the arrow keys key the position of the
++   *  animated layers at the current frame (one step per key press), the
++   *  layers stay in place, as with the mouse
++   *  (CHOPGIMP_NO_ANIM_RECORD_KEYS: they move the pixels, as before)
++   */
++  if (edit_mode == GIMP_TRANSLATE_MODE_LAYER &&
++      chopgimp_anim_record_items (image, selected_items) &&
++      ! g_getenv ("CHOPGIMP_NO_ANIM_RECORD_KEYS"))
++    {
++      ChopGimpAffine m      = { 1, 0, 0, 1, inc_x, inc_y };
++      gint           frame  = chopgimp_anim_get_frame (image);
++      gboolean       all    = TRUE;
++
++      for (iter = selected_items; iter; iter = g_list_next (iter))
++        all &= GIMP_IS_LAYER (iter->data) &&
++               chopgimp_anim_record_target (GIMP_LAYER (iter->data)) != NULL;
++
++      if (all)
++        {
++          GList *done = NULL;
++
++          gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, undo_desc);
++
++          for (iter = selected_items; iter; iter = g_list_next (iter))
++            {
++              GimpLayer *target = chopgimp_anim_record_target (GIMP_LAYER (iter->data));
++
++              if (! g_list_find (done, target))
++                chopgimp_rig_record_affine (image, target, frame, &m);
++              done = g_list_prepend (done, target);
++            }
++          g_list_free (done);
++          gimp_image_undo_group_end (image);
++
++          gimp_image_flush (image);
++          g_list_free (selected_items);
++          g_free (undo_alloc);
++
++          return TRUE;
++        }
++    }
++
+   /* compress undo */
+   undo = gimp_image_undo_can_compress (image, GIMP_TYPE_UNDO_STACK, undo_type);
+ 
+@@ -1462,6 +1578,7 @@ gimp_edit_selection_tool_translate (GimpTool          *tool,
  
    gimp_image_flush (image);
    g_list_free (selected_items);

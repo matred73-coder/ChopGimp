@@ -5,13 +5,12 @@ Gestes, raccourcis, menus, barre d'options, styles de calque, objets vectoriels,
 vectorisation, CMJN, import et export PSD, PDF, AI et SVG : tout en français, sous
 Linux et Windows.
 
-> **Version actuelle : 4.5.1** — Pinceau MyPaint repensé : menu « Peinture »
-> (Couvrante, Huile, Acrylique, Gouache, Aquarelle, Estompe) avec le trait de chaque
-> choix, un curseur « Mélange » de « couvre » à « étale », et « Réglages ▾ » avec
-> l'aperçu du trait en direct ; chaque brosse retient ses réglages ; liste « Brosse »
-> par catégories pour le Pinceau classique. Sur la 4.5.0 : vectoriel
-> > façon Illustrator, interrupteur général du magnétisme, barre d'options stable,
-> 57 brosses libres. Journal détaillé : [`docs/SUIVI.md`](docs/SUIVI.md).
+> **Version actuelle : 4.6.0** — animation complète : ligne de temps façon montage en
+> bas de la fenêtre, clés par propriété (⏱), enregistrement automatique, vectoriel animé
+> et net, pantin avancé (cinématique inverse, ressorts, maillage, contrôleurs), cycles
+> de marche, physique, synchronisation labiale, effets tout faits, export en
+> arrière-plan ; effets de calque et gros fichiers plus fluides, mémoire mieux tenue.
+> Journal détaillé : [`docs/SUIVI.md`](docs/SUIVI.md).
 
 Ce n'est pas un thème ni un pack de raccourcis : le code de GIMP est modifié par une
 série de patchs, complétée par des greffons, des thèmes et des données propres à
@@ -216,15 +215,28 @@ Les paquets sont produits par GitHub Actions à chaque étiquette `v*`
   fichier, **traitement par lots**, **génération de ressources**.
 - **Enregistrement automatique** et récupération après plantage.
 
-### Animation et BD (4.4)
-Le code est en place, mais **les menus Animation et BD sont masqués depuis la 4.5.0**,
-le temps de finir les corrections.
-- **Animation** : calques animés image par image, pelure d'oignon, feuilletage,
-  mouvement interpolé avec courbes de vitesse, trajectoires, pantin articulé et os,
-  caméra, effets animés, son ; export GIF, WebP, APNG, sprites, MP4 (H.264, AV1),
-  WebM avec le son.
-- **BD** : planches, couverture, chemin de fer, cases, bulles, onomatopées, ordre de
-  lecture, lettrage ; export PDF, CBZ, webtoon.
+### Animation (4.6)
+Menu **Animation** réaffiché (réduit à l'import, l'export, la caméra et la pelure
+d'oignon) ; **le mode BD reste masqué**. Tout se fait dans la ligne de temps.
+- **Ligne de temps façon montage**, ancrée en bas sur toute la largeur : règle,
+  zoom, plage de travail, repères, une ligne par calque (œil, verrou, solo, couleur
+  de type), propriétés dépliables, barre de propriétés modifiable, démarrage guidé.
+- **Clés par propriété** (position, rotation, échelle, opacité, pivot, mode, réglages
+  d'effets) : ◆ adouci, ▲ linéaire, ■ maintenu, éditeur de courbes, ● Enreg.
+- **Image par image** : cellules, pelure d'oignon réglable, exposition, brouillons,
+  images rognées à leur dessin (économes).
+- **Vectoriel animé** objet par objet, morphing de formes, tracé progressif, net à
+  toute transformation (os compris).
+- **Pantin** : cinématique inverse, points fixes, limites d'angle, contraintes, ressorts,
+  maillage, os intelligents, influence peinte, contrôleurs, poses, pantins tout faits,
+  parallaxe 2,5D, reprise d'une animation sur un autre pantin.
+- **Automatismes** : cycles (marche de face ou de profil, course, saut, respiration),
+  physique, tremblement, **synchronisation labiale locale** (Rhubarb), 17 préréglages,
+  texte animé, symboles animés.
+- **Son et export** : forme d'onde, écoute au glisser, flou de mouvement, MP4, WebM
+  transparent, GIF, WebP, APNG, sprites, formats réseaux, export en arrière-plan,
+  montage de scènes, import GIF / PNG animé dans l'image ouverte.
+- Lecture en ½ / ¼, cache d'images sur disque. Les fichiers 4.4 s'ouvrent à l'identique.
 
 ### Performances et fiabilité
 - Rendu par tranches pendant l'action, « Aperçu rapide », brouillons en résolution
@@ -233,6 +245,9 @@ le temps de finir les corrections.
   caches d'une seule couleur 4× plus légers.
 - mimalloc ; babl et GEGL en -O3 avec LTO ; GIMP en LTO + PGO ; 48 conversions
   directes ajoutées à babl.
+- 4.6.0 : effets de calque en brouillon pendant le réglage d'un curseur, chaîne
+  d'effets gardée quand un autre filtre change, flou gaussien plus rapide (patch GEGL),
+  enregistrement sûr (fichier relu), sauvegarde automatique, indicateur de mémoire.
 - **Traceur de plantage** : journal de session, rapport avec pile d'appels
   (`tools/crash_symbolize.sh`).
 
@@ -402,7 +417,8 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.5 | 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
+| 4.6 | 4.6.0 : animation complète (ligne de temps façon montage, clés par propriété, vectoriel animé, pantin avancé, cycles, physique, synchronisation labiale, export en arrière-plan) ; effets et gros fichiers plus fluides ; mémoire |
+| 4.5 | 4.5.2 : plantage « Effets de calque » corrigé, effets numérotés. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
@@ -455,8 +471,8 @@ tools/dev/smoke.sh # tests automatiques
 
 ChopGimp est un logiciel libre sous **GPL-3.0-ou-ultérieure**, comme GIMP. Il
 s'appuie sur GIMP, GEGL et babl, Resynthesizer, lib2geom et Inkscape, potrace,
-autotrace, libdepixelize, liblqr, onnxruntime, mimalloc, Hunspell et le dictionnaire
-de Grammalecte. Les brosses libres viennent de **GIMP Paint Studio** (Ramon Miranda,
+autotrace, libdepixelize, liblqr, onnxruntime, mimalloc, Hunspell, le dictionnaire
+de Grammalecte, Rhubarb Lip Sync, FFmpeg et x264 (export vidéo). Les brosses libres viennent de **GIMP Paint Studio** (Ramon Miranda,
 CC-BY-SA 3.0) et du kit **Chaos & Evolutions** (David Revoy / Blender Foundation,
 CC-BY 3.0). Détails : [`docs/CREDITS.md`](docs/CREDITS.md).
 

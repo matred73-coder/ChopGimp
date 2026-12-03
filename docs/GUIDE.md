@@ -213,31 +213,113 @@ profil de travail le remplace.
 La résolution est celle de l'image (Image > Taille d'impression) : 300 ppp pour
 l'impression offset.
 
-## 5 bis. Animer et faire de la BD (4.4)
+## 5 bis. Animer (4.6)
 
-**Animation dessinée.** Fenêtres > Espace de travail > Animation, puis dans le panneau
-Animation : « + Calque animé », dessinez, **Alt+N** pour l'image suivante (ou double-clic
-dans la ligne de temps), **Alt+O** pour la pelure d'oignon, **Maj+Entrée** pour lire.
-Un brouillon (« + Brouillon ») sert aux recherches : bleu, jamais exporté. Clic droit
-sur la ligne de temps : types d'images, exposer en 2 ou en 3, inverser, répéter, scènes.
+Tout se fait dans la **ligne de temps**, en bas de la fenêtre. Le menu Animation ne
+sert qu'à la pelure d'oignon, la caméra, l'import (son, GIF, PNG animé) et l'export.
 
-**Pantin.** Un calque par partie (corps, tête, bras, avant-bras, main…) dans un groupe,
-puis Pose ▾ > « Pantin automatique ». Avec l'**outil Animation** (groupe de Déplacement) :
-glissez une partie pour la déplacer, autour pour la tourner, Ctrl+clic pour placer son
-pivot ; chaque geste crée la clé de l'image courante. Pour plier un bras d'un seul
-morceau : Maj+clic à l'épaule, au coude, au poignet (les os), puis glissez l'articulation.
+### Préparer l'écran
+Fenêtres > Espace de travail > **Animation** : la ligne de temps s'ancre en bas, sur
+toute la largeur (tirez sa poignée pour la hauteur). Si elle est fermée : Fenêtres >
+Animation. Chaque calque animé occupe **une ligne** ; sa couleur dit son type :
+bleu = image par image, vert = mouvement, violet = vectoriel, orange = texte.
 
-**Mouvement fin.** Mouvement ▾ : valeurs exactes, miroir, trajectoire courbe, « Courbe… »
-pour la vitesse. Clic droit sur la ligne d'un calque : accrocher à un parent, suivre un
-tracé. Effets ▾ anime le réglage d'un effet ; Caméra ▾ cadre l'export ; Son ▾ ajoute une
-piste son.
+### Une seule barre
+Tout tient sur une barre au-dessus de la grille :
+- transport (début, clé précédente, image précédente, lire, arrêter…, boucle ⟳,
+  aller-retour ⇄, feuilleter), **Image**, temps, **i/s**, **● Enreg.**, **1:1** ;
+- **+ Calque ▾** : calque animé, brouillon, convertir le calque sélectionné,
+  substitution (aussi au clic droit dans la ligne de temps) ;
+- **Ajouter ▾** : Mouvement, Effets, Caméra, Son, Pose, Automatismes, Préréglages,
+  Contrôleurs, chacun en sous-menu (‹ pour revenir) ;
+- **◐** pelure d'oignon, **Affichage ▾** (pivots et trajectoires, marges de sécurité,
+  lecture en cache, **plage de lecture**, **Ajuster** : toute la plage dans la vue) ;
+- le zoom horizontal, à droite.
 
-**Exporter.** Animation > Exporter l'animation… : MP4 (H.264) pour tout le monde, GIF ou
-WebP pour le web, planche de sprites pour un jeu, format 9:16 pour les réseaux.
+Les propriétés se déplient sous chaque calque avec **▸**, comme dans After Effects :
+nom, **valeur** (un clic dessus pour la taper : une clé est posée à l'image courante)
+et **⏱** ; leurs clés sont sur la même ligne de la grille. Les effets animés et la
+caméra (centre du cadre, zoom, rotation) ont aussi leurs sous-lignes. Les images
+(nouvelle, dupliquer, supprimer, insérer, retirer) sont au clic droit sur une cellule.
+Pour retrouver l'ancienne disposition (barre de propriétés et quatre rangées) :
+lancer ChopGimp avec `CHOPGIMP_NO_TIMELINE_COMPACT=1`.
 
-**BD.** Menu BD > Nouvelle planche… (ou une couverture), Cases…, Bulle… (la pointe de la
-queue se tire à la Sélection directe, A), Onomatopée…, Ordre de lecture des bulles…,
-Chemin de fer… pour réordonner les planches, Exporter les planches… (PDF, CBZ, webtoon).
+### Démarrer
+Sur une image sans animation, trois gros boutons s'affichent au milieu de la grille
+(ils disparaissent dès qu'un calque est animé) :
+- **Dessin image par image** : un dessin par image, comme sur papier ;
+- **Animer un calque** : on déplace, tourne, agrandit, estompe un calque existant ;
+- **Animer du vectoriel** : chaque objet d'un calque vectoriel bouge seul, et reste net.
+
+### Dessiner image par image
+1. « Dessin image par image », puis dessinez la première image.
+2. **Alt+N** : nouvelle image vide (**Maj+Alt+N** : la dupliquer) ; le dessin
+   précédent apparaît en transparence. Ces raccourcis marchent aussi quand le
+   curseur est sur le canevas.
+3. **Alt+O** ou le bouton ◐ : pelure d'oignon (nombre d'images, couleurs).
+4. **Espace** : lire / arrêter. ← → : image par image.
+Clic droit sur une cellule ▮ : exposer en 2 ou en 3, dupliquer, inverser, répéter,
+brouillon (bleu, jamais exporté), convertir, substitution.
+Un calque image par image peut aussi bouger : déplacer une de ses images (outil
+Déplacement avec ● Enreg., valeurs de ses propriétés) pose la clé sur le calque
+animé entier, jamais sur l'image seule.
+
+### Faire bouger un calque
+1. Sélectionnez le calque, placez la tête de lecture (cliquez sur la règle ; un clic
+   au-delà de la plage de lecture l'agrandit jusque-là).
+2. Cliquez le **⏱** de la propriété (Position, Rotation, Échelle, Opacité, effet…) :
+   une première clé ◆ est posée à la valeur actuelle.
+3. Allez plus loin dans le temps, changez la valeur (outil Déplacement, clic sur la
+   valeur de la sous-ligne, ou réglage de l'effet) : nouvelle clé.
+4. **● Enreg.** (cadre rouge autour de l'image) : tout geste pose la clé tout seul,
+   flèches du clavier comprises ; changer le mode d'un calque pose une clé de mode.
+
+Les clés : glisser pour déplacer, **Maj** pour en prendre plusieurs, **Alt+glisser**
+pour dupliquer, Ctrl+C / Ctrl+V (pointeur sur la ligne de temps ; ailleurs, ce sont
+les pixels qui sont copiés). Leur forme dit le passage : ◆ adouci, ▲ linéaire,
+■ maintenu (clic droit pour changer, « Accélération » pour rebond, élastique…).
+Double-clic sur une clé : éditeur de courbe de vitesse. Le canevas montre la
+trajectoire en pointillés (un point par image).
+
+### Animer du vectoriel
+« Animer du vectoriel », puis sélectionnez un objet avec l'outil Objet : chaque objet
+a ses clés (position, rotation, fond, contour, épaisseur, tracé progressif). Deux
+formes différentes à deux clés se transforment l'une en l'autre. Les objets restent
+nets, même pliés par des os.
+
+### Pantin et personnage
+1. Un calque par partie (tronc, tête, bras, avant-bras, main…) dans un groupe, puis
+   clic droit sur sa ligne > **Pantin automatique** (ou un pantin de la bibliothèque).
+2. **Outil Animation** (groupe du Déplacement) : glissez une partie pour la déplacer,
+   autour pour la tourner, Ctrl+clic pour son pivot ; tirez une main, le bras suit.
+3. Double-clic sur une partie : articulation (limites d'angle, point fixe, ressort
+   pour les cheveux ou une queue, étirement).
+4. Clic droit sur la ligne : **Cycle** (marche, course, saut, respiration ; vue de
+   face ou de profil), **Bibliothèque de poses**, **Synchronisation labiale** sur le son.
+
+### Effets tout faits
+- **Ajouter ▾ > Préréglages** : fondu, glissement, zoom, rebond, secousse, pulsation…
+- Clic droit sur une ligne : **Physique** (chute, rebonds), **Tremblement / oscillation**,
+  **Texte animé** (lettre par lettre, machine à écrire…), **Occurrence** (réutiliser une
+  animation ailleurs avec un décalage).
+
+### Son, caméra, import
+Animation > Importer le son (WAV, MP3, FLAC, OGG) : forme d'onde dans la ligne de temps,
+glissez sur la règle pour l'écouter. Animation > Caméra : cadre de l'export, travelling,
+zoom. Animation > Importer : un GIF, WebP ou PNG animé devient un calque animé ; cochez
+« Ajouter à l'image ouverte » pour l'ajouter à votre image au lieu d'en ouvrir une autre.
+
+### Exporter
+Animation > **Exporter l'animation…** : MP4 (H.264) pour tout le monde, WebM (avec
+transparence), GIF ou WebP pour le web, planche de sprites pour un jeu, formats réseaux
+(1:1, 9:16, 16:9, 4:5), flou de mouvement en option. L'export se fait en arrière-plan :
+on peut continuer à travailler. « Montage… » assemble plusieurs fichiers (scènes).
+
+### Si c'est lent
+Bouton **1:1 / ½ / ¼** du transport : lecture en basse résolution (l'export reste en
+pleine qualité). Le trait vert sous la règle montre les images déjà calculées.
+
+Le mode BD (planches, cases, bulles) existe mais reste masqué dans cette version.
 
 ## 6. Raccourcis clés
 

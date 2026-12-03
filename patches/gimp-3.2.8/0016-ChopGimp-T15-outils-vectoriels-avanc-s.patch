@@ -92,7 +92,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  create mode 100644 app/widgets/chopgimp-width-profile-box.h
 
 diff --git a/app/actions/layers-actions.c b/app/actions/layers-actions.c
-index 4b03def..c2ea526 100644
+index 4b03def..14f491f 100644
 --- a/app/actions/layers-actions.c
 +++ b/app/actions/layers-actions.c
 @@ -26,6 +26,7 @@
@@ -859,31 +859,31 @@ index 4b03def..c2ea526 100644
 +static const GimpEnumActionEntry layers_anim_actions[] =
 +{
 +  { "layers-anim-play", "media-playback-start-symbolic",
-+    "Lecture / pause", NULL, { NULL },
++    "Lecture / pause", NULL, { "<Shift>Return", NULL },
 +    "Lire l'animation ou la mettre en pause",
 +    CHOPGIMP_ANIM_CMD_PLAY, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-prev-frame", "go-previous-symbolic",
-+    "Image précédente", NULL, { NULL },
++    "Image précédente", NULL, { "comma", NULL },
 +    "Aller à l'image précédente de l'animation",
 +    CHOPGIMP_ANIM_CMD_PREV_FRAME, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-next-frame", "go-next-symbolic",
-+    "Image suivante", NULL, { NULL },
++    "Image suivante", NULL, { "period", NULL },
 +    "Aller à l'image suivante de l'animation",
 +    CHOPGIMP_ANIM_CMD_NEXT_FRAME, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-prev-key", "go-first-symbolic",
-+    "Image clé précédente", NULL, { NULL },
++    "Image clé précédente", NULL, { "<Alt>comma", NULL },
 +    "Aller à l'image clé précédente",
 +    CHOPGIMP_ANIM_CMD_PREV_KEY, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-next-key", "go-last-symbolic",
-+    "Image clé suivante", NULL, { NULL },
++    "Image clé suivante", NULL, { "<Alt>period", NULL },
 +    "Aller à l'image clé suivante",
 +    CHOPGIMP_ANIM_CMD_NEXT_KEY, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
@@ -913,13 +913,13 @@ index 4b03def..c2ea526 100644
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-new-key", "document-new-symbolic",
-+    "Nouvelle image", NULL, { NULL },
++    "Nouvelle image", NULL, { "<Alt>n", NULL },
 +    "Nouvelle image vide à l'image courante (ou juste après si elle existe)",
 +    CHOPGIMP_ANIM_CMD_NEW_KEY, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-dup-key", "edit-copy-symbolic",
-+    "Dupliquer l'image", NULL, { NULL },
++    "Dupliquer l'image", NULL, { "<Shift><Alt>n", NULL },
 +    "Copie de l'image affichée à l'image courante (ou juste après), pour la modifier",
 +    CHOPGIMP_ANIM_CMD_DUP_KEY, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
@@ -943,13 +943,13 @@ index 4b03def..c2ea526 100644
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-onion", NULL,
-+    "Pelure d'oignon", NULL, { NULL },
++    "Pelure d'oignon", NULL, { "<Alt>o", NULL },
 +    "Afficher ou masquer la pelure d'oignon (les images voisines en transparence)",
 +    CHOPGIMP_ANIM_CMD_ONION, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },
 +
 +  { "layers-anim-flip", "media-playlist-repeat-symbolic",
-+    "Feuilleter", NULL, { NULL },
++    "Feuilleter", NULL, { "<Shift><Alt>f", NULL },
 +    "Les images autour de l'image courante, en aller-retour (cliquer à nouveau pour arrêter)",
 +    CHOPGIMP_ANIM_CMD_FLIP, FALSE,
 +    GIMP_HELP_LAYER_DIALOG },

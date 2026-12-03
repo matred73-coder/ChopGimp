@@ -8,7 +8,8 @@
     (open-on-exit)
     (aux-info
         (left-docks-width "46")
-        (right-docks-width "560")
+        (right-docks-width "330")
+        (bottom-docks-height "300")
         (maximized "yes"))
     (gimp-toolbox
         (side left))
@@ -33,7 +34,7 @@
                 (aux-info
                     (show-button-bar "true"))))
         (book
-            (position 220)
+            (position 300)
             (current-page 0)
             (dockable "gimp-layer-list"
                 (tab-style name)
@@ -44,8 +45,10 @@
                 (tab-style automatic)
                 (aux-info
                     (show-button-bar "true"))))
+)
+    (gimp-dock
+        (side bottom)
         (book
-            (position 400)
             (current-page 0)
             (dockable "chopgimp-animation"
                 (tab-style automatic)

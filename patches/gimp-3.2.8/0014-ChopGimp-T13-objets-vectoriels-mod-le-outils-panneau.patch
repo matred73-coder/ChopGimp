@@ -20,7 +20,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/config/gimprc-blurbs.h                   |    6 +
  app/core/core-enums.c                        |    2 +
  app/core/core-enums.h                        |    1 +
- app/core/gimpimage.c                         |    7 +
+ app/core/gimpimage.c                         |   11 +
  app/dialogs/chopgimp-recolor-dialog.c        |  829 ++
  app/dialogs/chopgimp-recolor-dialog.h        |   18 +
  app/display/chopgimp-outline-view.c          |  441 +
@@ -39,19 +39,19 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/path/chopgimp-vfx.h                      |  210 +
  app/path/chopgimp-vobject-ops.c              | 4911 ++++++++++
  app/path/chopgimp-vobject-ops.h              |  507 +
- app/path/chopgimp-vobject.c                  | 9048 ++++++++++++++++++
- app/path/chopgimp-vobject.h                  |  776 ++
+ app/path/chopgimp-vobject.c                  | 9219 ++++++++++++++++++
+ app/path/chopgimp-vobject.h                  |  809 ++
  app/path/chopgimp-vrecolor.c                 | 1444 +++
  app/path/chopgimp-vrecolor.h                 |  159 +
  app/path/chopgimp-vrfx.c                     |  610 ++
  app/path/chopgimp-vrfx.h                     |   42 +
  app/path/gimpvectorlayer.c                   |  174 +-
  app/path/gimpvectorlayer.h                   |    3 +
- app/tools/chopgimp-vobjecttool.c             | 2172 +++++
+ app/tools/chopgimp-vobjecttool.c             | 2209 +++++
  app/tools/chopgimp-vobjecttool.h             |  105 +
  app/tools/chopgimp-vsnap.c                   | 1427 +++
  app/tools/chopgimp-vsnap.h                   |   93 +
- app/tools/gimppathtool.c                     | 1324 ++-
+ app/tools/gimppathtool.c                     | 1371 ++-
  app/tools/gimppathtool.h                     |   39 +
  app/widgets/chopgimp-appearance-editor.c     | 2509 +++++
  app/widgets/chopgimp-appearance-editor.h     |   21 +
@@ -66,10 +66,10 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/chopgimp-objects-strip.c         | 1849 ++++
  app/widgets/chopgimp-objects-strip.h         |   54 +
  app/widgets/gimphelp-ids.h                   |    1 +
- app/widgets/meson.build                      |   14 +
+ app/widgets/meson.build                      |   16 +
  plug-ins/common/file-svg-vobjects.h          | 2222 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41027 insertions(+), 42 deletions(-)
+ 59 files changed, 41321 insertions(+), 42 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -2561,10 +2561,28 @@ index f7cd45f..5407d6e 100644
    GIMP_UNDO_CANT                         /*< desc="Not undoable"                   >*/
  } GimpUndoType;
 diff --git a/app/core/gimpimage.c b/app/core/gimpimage.c
-index 21fd0b7..184d2ca 100644
+index 21fd0b7..e459e31 100644
 --- a/app/core/gimpimage.c
 +++ b/app/core/gimpimage.c
-@@ -5523,6 +5523,13 @@ gimp_image_add_layer (GimpImage *image,
+@@ -52,6 +52,7 @@
+ #include "gimperror.h"
+ #include "gimpguide.h"
+ #include "gimpidtable.h"
++#include "chopgimp-stack-cache.h"
+ #include "gimpimage.h"
+ #include "gimpimage-color-profile.h"
+ #include "gimpimage-colormap.h"
+@@ -979,6 +980,9 @@ gimp_image_constructed (GObject *object)
+                            G_CALLBACK (gimp_viewable_size_changed),
+                            image, G_CONNECT_SWAPPED);
+ 
++  /*  ChopGimp 4.6.0: cache of the layers below the selected layer  */
++  chopgimp_stack_cache_attach (image);
++
+   gimp_container_add (image->gimp->images, GIMP_OBJECT (image));
+ }
+ 
+@@ -5523,6 +5527,13 @@ gimp_image_add_layer (GimpImage *image,
    gimp_item_tree_add_item (private->layers, GIMP_ITEM (layer),
                             GIMP_ITEM (parent), position);
  
@@ -14697,10 +14715,10 @@ index 0000000..1c16048
 +                                                     GimpContext *context);
 diff --git a/app/path/chopgimp-vobject.c b/app/path/chopgimp-vobject.c
 new file mode 100644
-index 0000000..bbf8de1
+index 0000000..375a2fd
 --- /dev/null
 +++ b/app/path/chopgimp-vobject.c
-@@ -0,0 +1,9048 @@
+@@ -0,0 +1,9219 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject.c — ChopGimp 3.27: vector layers with several objects
 + * (see chopgimp-vobject.h for the model and the rules)
@@ -14784,6 +14802,7 @@ index 0000000..bbf8de1
 +#include "chopgimp-vrepeat.h"
 +#include "chopgimp-vbrush.h"
 +#include "chopgimp-vrfx.h"
++#include "chopgimp-vanim.h"
 +
 +#include "gimp-intl.h"
 +
@@ -14851,6 +14870,12 @@ index 0000000..bbf8de1
 +   */
 +  ChopGimpVObject *snap_prev;
 +  GHashTable      *snap_ids;
++
++  /*  4.6.0 (Lot 4): the objects as shown at the current frame (a copy,
++   *  chopgimp-vanim.c), kept from one rendering to the next for the
++   *  tools (hit test, boxes); NULL: the objects themselves
++   */
++  ChopGimpVObject *anim_root;
 +};
 +
 +
@@ -16785,6 +16810,8 @@ index 0000000..bbf8de1
 +    g_hash_table_unref (vl->moved);
 +  sprite_free (vl);
 +  vlayer_drop_prev (vl);
++  if (vl->anim_root)
++    chopgimp_vobject_unref (vl->anim_root);
 +  g_free (vl);
 +}
 +
@@ -19573,17 +19600,30 @@ index 0000000..bbf8de1
 +                   data, stride);
 +}
 +
++static void
++vobj_drop_surfaces (ChopGimpVObject *o)
++{
++  if (o->cache)
++    {
++      cairo_surface_destroy (o->cache);
++      o->cache = NULL;
++    }
++
++  for (guint i = 0; o->children && i < o->children->len; i++)
++    vobj_drop_surfaces (g_ptr_array_index (o->children, i));
++}
++
 +/*  draws the objects of @rect (image coordinates) into @buffer, whose
 + *  origin is (@u->x, @u->y)
 + */
 +static void
 +render_rect (GimpVectorLayer     *layer,
++             ChopGimpVObject     *root,
 +             GeglBuffer          *buffer,
 +             const GeglRectangle *u,
 +             const GeglRectangle *rect,
 +             const Babl          *space)
 +{
-+  ChopGimpVLayer *vl = layer->vobjects;
 +  gint            band_h;
 +
 +  if (rect->width <= 0 || rect->height <= 0)
@@ -19591,7 +19631,7 @@ index 0000000..bbf8de1
 +
 +  band_h = MAX (1, MIN (rect->height, BAND_MAX_PIXELS / MAX (1, rect->width)));
 +
-+  cache_leaves_parallel (layer, vl->root, rect, space);
++  cache_leaves_parallel (layer, root, rect, space);
 +
 +  for (gint y = rect->y; y < rect->y + rect->height; y += band_h)
 +    {
@@ -19602,7 +19642,7 @@ index 0000000..bbf8de1
 +      cairo_t         *cr   = cairo_create (surf);
 +
 +      cairo_translate (cr, -band.x, -band.y);
-+      composite (cr, layer, vl->root, &band, space);
++      composite (cr, layer, root, &band, space);
 +      cairo_destroy (cr);
 +      cairo_surface_flush (surf);
 +
@@ -19634,6 +19674,7 @@ index 0000000..bbf8de1
 +  GeglRectangle  u, cur, region;
 +  gboolean       full;
 +  gboolean       grown = FALSE;
++  ChopGimpVObject *root;
 +
 +  if (! gimp_item_is_attached (item) ||
 +      gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (layer)))
@@ -19641,13 +19682,21 @@ index 0000000..bbf8de1
 +
 +  vlayer_check_layer_lpe (layer);
 +
++  /*  4.6.0 (Lot 4): the objects at the current frame, all drawn again  */
++  if (vl->anim_root)
++    chopgimp_vobject_unref (vl->anim_root);
++  vl->anim_root = vl->legacy ? NULL : chopgimp_vanim_build (layer, vl->root);
++  root          = vl->anim_root ? vl->anim_root : vl->root;
++  if (vl->anim_root)
++    dirty = NULL;
++
 +  space = babl_format_get_space (gimp_drawable_get_format (drawable));
 +
 +  gimp_item_get_offset (item, &cur.x, &cur.y);
 +  cur.width  = gimp_item_get_width  (item);
 +  cur.height = gimp_item_get_height (item);
 +
-+  if (! union_ibounds (layer, vl->root, &u))
++  if (! union_ibounds (layer, root, &u))
 +    {
 +      if (cur.width > 0 && cur.height > 0)
 +        u = cur;
@@ -19705,13 +19754,13 @@ index 0000000..bbf8de1
 +
 +      /*  the dirty part, and the new strips outside the old bounds  */
 +      if (gegl_rectangle_intersect (&d, dirty, &u))
-+        render_rect (layer, buffer, &u, &d, space);
++        render_rect (layer, root, buffer, &u, &d, space);
 +
 +      if (cur.y > u.y)
-+        render_rect (layer, buffer, &u,
++        render_rect (layer, root, buffer, &u,
 +                     GEGL_RECTANGLE (u.x, u.y, u.width, cur.y - u.y), space);
 +      if (cur.y + cur.height < u.y + u.height)
-+        render_rect (layer, buffer, &u,
++        render_rect (layer, root, buffer, &u,
 +                     GEGL_RECTANGLE (u.x, cur.y + cur.height, u.width,
 +                                     u.y + u.height - cur.y - cur.height), space);
 +      {
@@ -19719,10 +19768,10 @@ index 0000000..bbf8de1
 +        gint y2 = MIN (u.y + u.height, cur.y + cur.height);
 +
 +        if (y2 > y1 && cur.x > u.x)
-+          render_rect (layer, buffer, &u,
++          render_rect (layer, root, buffer, &u,
 +                       GEGL_RECTANGLE (u.x, y1, cur.x - u.x, y2 - y1), space);
 +        if (y2 > y1 && cur.x + cur.width < u.x + u.width)
-+          render_rect (layer, buffer, &u,
++          render_rect (layer, root, buffer, &u,
 +                       GEGL_RECTANGLE (cur.x + cur.width, y1,
 +                                       u.x + u.width - cur.x - cur.width, y2 - y1),
 +                       space);
@@ -19730,7 +19779,7 @@ index 0000000..bbf8de1
 +    }
 +  else
 +    {
-+      render_rect (layer, buffer, &u, &region, space);
++      render_rect (layer, root, buffer, &u, &region, space);
 +    }
 +
 +  if (full)
@@ -19743,6 +19792,10 @@ index 0000000..bbf8de1
 +      gimp_drawable_update (drawable, region.x - u.x, region.y - u.y,
 +                            region.width, region.height);
 +    }
++
++  /*  the shown copy keeps its geometry (tools), not its renderings  */
++  if (vl->anim_root)
++    vobj_drop_surfaces (vl->anim_root);
 +
 +  gimp_viewable_invalidate_preview (GIMP_VIEWABLE (layer));
 +}
@@ -19771,6 +19824,135 @@ index 0000000..bbf8de1
 +  vlayer_render_region (layer, NULL);
 +
 +  return TRUE;
++}
++
++
++/*  4.6.0 (Lot 4)  */
++void
++chopgimp_vlayer_anim_refresh (GimpVectorLayer *layer)
++{
++  ChopGimpVLayer *vl;
++
++  if (! layer_usable (layer) || ! (vl = vlayer_ensure (layer)))
++    return;
++
++  /*  an animated layer draws its objects (no undo step: a view)  */
++  if (vl->legacy)
++    {
++      chopgimp_vlayer_object_changed (layer, NULL);
++      return;
++    }
++
++  vlayer_render_region (layer, NULL);
++}
++
++static ChopGimpVObject *
++anim_find (ChopGimpVObject *o,
++           guint            id)
++{
++  if (o->id == id)
++    return o;
++
++  for (guint i = 0; o->children && i < o->children->len; i++)
++    {
++      ChopGimpVObject *f = anim_find (g_ptr_array_index (o->children, i), id);
++
++      if (f)
++        return f;
++    }
++
++  return NULL;
++}
++
++/*  4.6.0 (R4): the object @id as shown at the current frame (animated
++ *  objects), or NULL (not animated)
++ */
++ChopGimpVObject *
++chopgimp_vlayer_get_shown_object (GimpVectorLayer *layer,
++                                  guint            id)
++{
++  ChopGimpVObject *shown = layer->vobjects ? layer->vobjects->anim_root : NULL;
++
++  if (! shown || ! id || g_getenv ("CHOPGIMP_NO_SHOWN_OUTLINE"))
++    return NULL;
++
++  return anim_find (shown, id);
++}
++
++gboolean
++chopgimp_vlayer_get_shown_bounds (GimpVectorLayer *layer,
++                                  const guint     *ids,
++                                  gint             n_ids,
++                                  gboolean         with_stroke,
++                                  gdouble         *x1,
++                                  gdouble         *y1,
++                                  gdouble         *x2,
++                                  gdouble         *y2)
++{
++  ChopGimpVObject *shown = layer->vobjects ? layer->vobjects->anim_root : NULL;
++  gdouble          b[4]  = { G_MAXDOUBLE, G_MAXDOUBLE, -G_MAXDOUBLE, -G_MAXDOUBLE };
++  gboolean         any   = FALSE;
++
++  if (! shown)
++    return chopgimp_vlayer_get_bounds (layer, ids, n_ids, with_stroke, x1, y1, x2, y2);
++
++  for (gint i = 0; i < n_ids; i++)
++    {
++      ChopGimpVObject *o = ids[i] ? anim_find (shown, ids[i]) : NULL;
++      gdouble          ob[4];
++
++      if (o && object_bounds (layer, o, with_stroke, FALSE, ob))
++        {
++          b[0] = MIN (b[0], ob[0]);
++          b[1] = MIN (b[1], ob[1]);
++          b[2] = MAX (b[2], ob[2]);
++          b[3] = MAX (b[3], ob[3]);
++          any  = TRUE;
++        }
++    }
++
++  if (any)
++    {
++      if (x1) *x1 = b[0];
++      if (y1) *y1 = b[1];
++      if (x2) *x2 = b[2];
++      if (y2) *y2 = b[3];
++    }
++
++  return any;
++}
++
++gboolean
++chopgimp_vlayer_get_base_extent (GimpVectorLayer *layer,
++                                 GeglRectangle   *rect)
++{
++  ChopGimpVLayer *vl = layer->vobjects;
++
++  if (! vl || ! vl->anim_root || ! vl->root)
++    return FALSE;
++
++  return union_ibounds (layer, vl->root, rect);
++}
++
++gboolean
++chopgimp_vlayer_get_rest_extent (GimpVectorLayer *layer,
++                                 GeglRectangle   *rect)
++{
++  ChopGimpVLayer *vl = layer->vobjects;
++
++  if (! vl || ! vl->root)
++    return FALSE;
++
++  return union_ibounds (layer, vl->root, rect);
++}
++
++void
++chopgimp_vpath_from_d (GimpPath    *path,
++                       const gchar *d)
++{
++  g_return_if_fail (GIMP_IS_PATH (path));
++
++  path_from_d (path, d);
 +}
 +
 +
@@ -21549,6 +21731,13 @@ index 0000000..bbf8de1
 +
 +  vlayer_check_layer_lpe (layer);
 +
++  /*  4.6.0 (Lot 4): what is shown at the current frame  */
++  if (layer->vobjects && layer->vobjects->anim_root)
++    {
++      hit = hit_rec (layer, layer->vobjects->anim_root, x, y, MAX (tolerance, 0.0));
++      hit = hit ? chopgimp_vlayer_get_object (layer, hit->id) : NULL;
++    }
++  else
 +  hit = hit_rec (layer, root, x, y, MAX (tolerance, 0.0));
 +
 +  /*  3.27.7: in a live paint group, Sélection directe edits the paths
@@ -21799,7 +21988,7 @@ index 0000000..bbf8de1
 +
 +  vl->sprite_off = TRUE;   /* until made */
 +
-+  if (vl->legacy || sprite_unsupported (vl->root) ||
++  if (vl->legacy || vl->anim_root || sprite_unsupported (vl->root) ||
 +      gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (layer)))
 +    return FALSE;
 +
@@ -23751,10 +23940,10 @@ index 0000000..bbf8de1
 +}
 diff --git a/app/path/chopgimp-vobject.h b/app/path/chopgimp-vobject.h
 new file mode 100644
-index 0000000..2588861
+index 0000000..236a5f6
 --- /dev/null
 +++ b/app/path/chopgimp-vobject.h
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,809 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject.h — ChopGimp 3.27: vector layers with several objects
 + *
@@ -24511,6 +24700,39 @@ index 0000000..2588861
 +                                                    gdouble           bounds[4]);
 +void              chopgimp_vobject_draw_preview    (ChopGimpVObject  *root,
 +                                                    gpointer          cr);
++
++
++/*  ─── 4.6.0 (Lot 4): animation (chopgimp-vanim.h) ─────────────────── */
++
++/*  the layer draws its objects at the current frame again (no undo
++ *  step; a « legacy » layer starts drawing its objects)
++ */
++void              chopgimp_vlayer_anim_refresh     (GimpVectorLayer  *layer);
++/*  chopgimp_vlayer_get_bounds() of the objects as shown at the current
++ *  frame (animated), what the tools frame
++ */
++/*  4.6.0 (R4): the object as shown at the current frame, or NULL  */
++ChopGimpVObject * chopgimp_vlayer_get_shown_object (GimpVectorLayer  *layer,
++                                                    guint             id);
++gboolean          chopgimp_vlayer_get_shown_bounds (GimpVectorLayer  *layer,
++                                                    const guint      *ids,
++                                                    gint              n_ids,
++                                                    gboolean          with_stroke,
++                                                    gdouble          *x1,
++                                                    gdouble          *y1,
++                                                    gdouble          *x2,
++                                                    gdouble          *y2);
++/*  while the layer shows animated objects: the extent it has without
++ *  the animation (the layer's motion keys are relative to it)
++ */
++gboolean          chopgimp_vlayer_get_base_extent  (GimpVectorLayer  *layer,
++                                                    GeglRectangle    *rect);
++/*  4.6.0 (R4): the extent of the objects at rest, animated or not  */
++gboolean          chopgimp_vlayer_get_rest_extent  (GimpVectorLayer  *layer,
++                                                    GeglRectangle    *rect);
++/*  parses SVG path data (M L H V C Z) into @path  */
++void              chopgimp_vpath_from_d            (GimpPath         *path,
++                                                    const gchar      *d);
 +
 +
 +/*  ─── internal: gimpvectorlayer.c, xcf ──────────────────────────────── */
@@ -27157,10 +27379,10 @@ index cde9e07..536881a 100644
  struct _GimpVectorLayerClass
 diff --git a/app/tools/chopgimp-vobjecttool.c b/app/tools/chopgimp-vobjecttool.c
 new file mode 100644
-index 0000000..4919b49
+index 0000000..72d9244
 --- /dev/null
 +++ b/app/tools/chopgimp-vobjecttool.c
-@@ -0,0 +1,2172 @@
+@@ -0,0 +1,2209 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -27238,6 +27460,7 @@ index 0000000..4919b49
 +#include "chopgimp-tools.h"
 +#include "chopgimp-vobjecttool.h"
 +#include "chopgimp-vsnap.h"
++#include "path/chopgimp-vanim.h"
 +#include "gimpdrawtool.h"
 +#include "gimptoolcontrol.h"
 +
@@ -27428,7 +27651,8 @@ index 0000000..4919b49
 +
 +  ids = chopgimp_vlayer_get_selection (layer, &n);
 +
-+  return n > 0 && chopgimp_vlayer_get_bounds (layer, ids, n, TRUE, x1, y1, x2, y2);
++  /*  4.6.0 (Lot 4): the objects as shown at the current frame  */
++  return n > 0 && chopgimp_vlayer_get_shown_bounds (layer, ids, n, TRUE, x1, y1, x2, y2);
 +}
 +
 +/*  4.5.0 (lot 3): the layers of the selection when it spans several of
@@ -28436,6 +28660,13 @@ index 0000000..4919b49
 +      return;
 +    }
 +
++  /*  4.6.0 (Lot 4): recording, the gesture and its key in one step  */
++  if (! vsel->duplicate && chopgimp_vanim_recording (GIMP_LAYER (vsel->layer)))
++    {
++      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, desc);
++      vsel->group_open = TRUE;
++    }
++
 +  chopgimp_vlayer_push_undo (vsel->layer, desc);
 +  vsel->pushed = TRUE;
 +
@@ -28685,6 +28916,28 @@ index 0000000..4919b49
 +  return TRUE;
 +}
 +
++/*  4.6.0 (Lot 4) « Enreg. »: the gesture becomes the key of the objects
++ *  at the current frame, the objects stay where they were (inside the
++ *  undo group opened by vsel_start_change())
++ */
++static void
++vsel_anim_record (ChopGimpVSel      *vsel,
++                  const GimpMatrix3 *m)
++{
++  if (vsel->parts || vsel->duplicate || ! vsel->group_open || ! vsel->layer ||
++      ! chopgimp_vanim_recording (GIMP_LAYER (vsel->layer)))
++    return;
++
++  if (vsel->interactive)
++    {
++      vsel->interactive = FALSE;
++      chopgimp_vlayer_end_interactive (vsel->layer);
++    }
++
++  chopgimp_vanim_record (gimp_item_get_image (GIMP_ITEM (vsel->layer)),
++                         GIMP_LAYER (vsel->layer), vsel->ids, vsel->n_ids, m);
++}
++
 +gboolean
 +chopgimp_vsel_button_release (ChopGimpVSel          *vsel,
 +                              const GimpCoords      *coords,
@@ -28750,10 +29003,12 @@ index 0000000..4919b49
 +      gimp_matrix3_identity  (&m);
 +      gimp_matrix3_translate (&m, vsel->dx_applied, vsel->dy_applied);
 +      chopgimp_vtransform_record (&m, vsel->duplicate);
++      vsel_anim_record (vsel, &m);
 +    }
 +  else if ((drag == DRAG_SCALE || drag == DRAG_ROTATE) && vsel->pushed)
 +    {
 +      chopgimp_vtransform_record (&vsel->applied, FALSE);
++      vsel_anim_record (vsel, &vsel->applied);
 +    }
 +  else if (drag == DRAG_MOVE && ! vsel->pushed && vsel->key_candidate)
 +    {
@@ -29070,10 +29325,14 @@ index 0000000..4919b49
 +                   ChopGimpVObject *o,
 +                   gboolean         highlight)
 +{
-+  GimpDrawTool   *dt = vsel->tool;
-+  GimpPath       *wp = chopgimp_vobject_get_world_path (layer, o, FALSE);
-+  gdouble         rgb[3];
-+  GimpCanvasItem *item;
++  GimpDrawTool    *dt = vsel->tool;
++  ChopGimpVObject *s  = chopgimp_vlayer_get_shown_object (layer, o->id);
++  GimpPath        *wp;
++  gdouble          rgb[3];
++  GimpCanvasItem  *item;
++
++  /*  4.6.0 (R4): the object where it is shown (animated)  */
++  wp = chopgimp_vobject_get_world_path (layer, s ? s : o, FALSE);
 +
 +  if (! wp)
 +    return;
@@ -29190,7 +29449,7 @@ index 0000000..4919b49
 +    guint            key = chopgimp_vtransform_get_key (vsel->layer);
 +    ChopGimpVObject *o   = key ? chopgimp_vlayer_get_object (vsel->layer, key) : NULL;
 +
-+    if (o && chopgimp_vobject_get_bounds (vsel->layer, o, FALSE, &x1, &y1, &x2, &y2))
++    if (o && chopgimp_vlayer_get_shown_bounds (vsel->layer, &key, 1, FALSE, &x1, &y1, &x2, &y2))
 +      {
 +        GimpCanvasItem *item;
 +
@@ -30977,7 +31236,7 @@ index 0000000..d7b1d94
 +
 +G_END_DECLS
 diff --git a/app/tools/gimppathtool.c b/app/tools/gimppathtool.c
-index aa4c067..b6e125f 100644
+index aa4c067..09aebdd 100644
 --- a/app/tools/gimppathtool.c
 +++ b/app/tools/gimppathtool.c
 @@ -20,6 +20,9 @@
@@ -30990,7 +31249,7 @@ index aa4c067..b6e125f 100644
  #include <gegl.h>
  #include <gtk/gtk.h>
  
-@@ -43,8 +46,13 @@
+@@ -43,8 +46,15 @@
  #include "paint/gimppaintoptions.h" /* GIMP_PAINT_OPTIONS_CONTEXT_MASK */
  
  #include "path/gimppath.h"
@@ -31000,11 +31259,13 @@ index aa4c067..b6e125f 100644
  #include "path/gimpvectorlayeroptions.h"
 +#include "path/chopgimp-vobject.h"
 +#include "path/chopgimp-vobject-ops.h"
++#include "path/chopgimp-vanim.h"
++#include "core/chopgimp-animation.h"
 +#include "path/chopgimp-vtransform.h"
  
  #include "widgets/gimpdialogfactory.h"
  #include "widgets/gimpdockcontainer.h"
-@@ -60,6 +68,8 @@
+@@ -60,6 +70,8 @@
  
  #include "gimppathoptions.h"
  #include "gimppathtool.h"
@@ -31013,7 +31274,7 @@ index aa4c067..b6e125f 100644
  #include "gimptoolcontrol.h"
  
  #include "dialogs/fill-dialog.h"
-@@ -108,6 +118,9 @@ static void     gimp_path_tool_cursor_update      (GimpTool              *tool,
+@@ -108,6 +120,9 @@ static void     gimp_path_tool_cursor_update      (GimpTool              *tool,
                                                     const GimpCoords      *coords,
                                                     GdkModifierType        state,
                                                     GimpDisplay           *display);
@@ -31023,7 +31284,7 @@ index aa4c067..b6e125f 100644
  
  static void     gimp_path_tool_start              (GimpPathTool          *path_tool,
                                                     GimpDisplay           *display);
-@@ -172,6 +185,13 @@ static void     gimp_path_tool_confirm_response   (GimpViewableDialog    *dialog
+@@ -172,6 +187,13 @@ static void     gimp_path_tool_confirm_response   (GimpViewableDialog    *dialog
                                                     GimpPathTool          *path_tool);
  
  
@@ -31037,7 +31298,7 @@ index aa4c067..b6e125f 100644
  G_DEFINE_TYPE (GimpPathTool, gimp_path_tool, GIMP_TYPE_DRAW_TOOL)
  
  #define parent_class gimp_path_tool_parent_class
-@@ -211,7 +231,10 @@ gimp_path_tool_class_init (GimpPathToolClass *klass)
+@@ -211,7 +233,10 @@ gimp_path_tool_class_init (GimpPathToolClass *klass)
    tool_class->motion         = gimp_path_tool_motion;
    tool_class->modifier_key   = gimp_path_tool_modifier_key;
    tool_class->cursor_update  = gimp_path_tool_cursor_update;
@@ -31048,7 +31309,7 @@ index aa4c067..b6e125f 100644
  }
  
  static void
-@@ -226,6 +249,7 @@ gimp_path_tool_init (GimpPathTool *path_tool)
+@@ -226,6 +251,7 @@ gimp_path_tool_init (GimpPathTool *path_tool)
                                              GIMP_TOOL_CURSOR_PATHS);
  
    path_tool->saved_mode = GIMP_PATH_MODE_DESIGN;
@@ -31056,7 +31317,7 @@ index aa4c067..b6e125f 100644
  }
  
  static void
-@@ -260,6 +284,14 @@ gimp_path_tool_dispose (GObject *object)
+@@ -260,6 +286,14 @@ gimp_path_tool_dispose (GObject *object)
  
    gimp_path_tool_image_changed (path_tool, NULL, NULL);
  
@@ -31071,7 +31332,7 @@ index aa4c067..b6e125f 100644
    G_OBJECT_CLASS (parent_class)->dispose (object);
  }
  
-@@ -287,6 +319,818 @@ gimp_path_tool_control (GimpTool       *tool,
+@@ -287,6 +321,821 @@ gimp_path_tool_control (GimpTool       *tool,
    GIMP_TOOL_CLASS (parent_class)->control (tool, action, display);
  }
  
@@ -31293,6 +31554,9 @@ index aa4c067..b6e125f 100644
 +  path_tool->vobj_writing = TRUE;
 +  chopgimp_vlayer_set_path (path_tool->vobj_layer, o->id, local, FALSE);
 +  path_tool->vobj_writing = FALSE;
++
++  /*  4.6.0: keyed at the release, see gimp_path_tool_shape_key()  */
++  g_object_set_data (G_OBJECT (path_tool), "chopgimp-shape-dirty", GINT_TO_POINTER (TRUE));
 +
 +  g_object_unref (local);
 +
@@ -31890,7 +32154,7 @@ index aa4c067..b6e125f 100644
  static void
  gimp_path_tool_button_press (GimpTool            *tool,
                               const GimpCoords    *coords,
-@@ -300,6 +1144,100 @@ gimp_path_tool_button_press (GimpTool            *tool,
+@@ -300,6 +1149,100 @@ gimp_path_tool_button_press (GimpTool            *tool,
    if (tool->display && display != tool->display)
      gimp_tool_control (tool, GIMP_TOOL_ACTION_HALT, tool->display);
  
@@ -31991,7 +32255,7 @@ index aa4c067..b6e125f 100644
    if (! tool->display)
      {
        gimp_path_tool_start (path_tool, display);
-@@ -316,6 +1254,75 @@ gimp_path_tool_button_press (GimpTool            *tool,
+@@ -316,6 +1259,78 @@ gimp_path_tool_button_press (GimpTool            *tool,
    gimp_tool_control_activate (tool->control);
  }
  
@@ -32064,10 +32328,13 @@ index aa4c067..b6e125f 100644
 +  g_array_free (ids, TRUE);
 +}
 +
++static void gimp_path_tool_shape_key (GimpPathTool          *path_tool,
++                                      GimpButtonReleaseType  release_type);
++
  static void
  gimp_path_tool_button_release (GimpTool              *tool,
                                 const GimpCoords      *coords,
-@@ -326,14 +1333,54 @@ gimp_path_tool_button_release (GimpTool              *tool,
+@@ -326,14 +1341,93 @@ gimp_path_tool_button_release (GimpTool              *tool,
  {
    GimpPathTool *path_tool = GIMP_PATH_TOOL (tool);
  
@@ -32119,10 +32386,49 @@ index aa4c067..b6e125f 100644
 +      gimp_path_tool_vobj_select_owners (path_tool);
 +      gimp_image_flush (gimp_display_get_image (display));
 +    }
++
++  gimp_path_tool_shape_key (path_tool, release_type);
++}
++
++/*  4.6.0: the shape of an object whose shape is animated (its « Forme »
++ *  ⏱ is on), edited with the nodes: a shape key at the current frame,
++ *  so that the two shapes turn into each other
++ *  (CHOPGIMP_NO_ANIM_SHAPE_AUTOKEY: the key is posed by hand)
++ */
++static void
++gimp_path_tool_shape_key (GimpPathTool          *path_tool,
++                          GimpButtonReleaseType  release_type)
++{
++  GimpLayer       *layer = GIMP_LAYER (path_tool->vobj_layer);
++  GimpImage       *image;
++  ChopGimpTweenKey k;
++  gint             frame;
++
++  if (! g_object_get_data (G_OBJECT (path_tool), "chopgimp-shape-dirty"))
++    return;
++
++  g_object_set_data (G_OBJECT (path_tool), "chopgimp-shape-dirty", NULL);
++
++  if (! layer || path_tool->vobj_multi || ! path_tool->vobj_id ||
++      release_type == GIMP_BUTTON_RELEASE_CANCEL ||
++      g_getenv ("CHOPGIMP_NO_ANIM_SHAPE_AUTOKEY") ||
++      ! chopgimp_vanim_recording (layer))
++    return;
++
++  image = gimp_item_get_image (GIMP_ITEM (layer));
++  frame = chopgimp_anim_get_frame (image);
++
++  if (chopgimp_vanim_eval (layer, path_tool->vobj_id, frame, &k) &&
++      (k.props & CHOPGIMP_PROP_SHAPE))
++    {
++      chopgimp_vanim_key_here (image, layer, path_tool->vobj_id, frame,
++                               CHOPGIMP_PROP_SHAPE);
++      gimp_image_flush (image);
++    }
  }
  
  static void
-@@ -345,12 +1392,134 @@ gimp_path_tool_motion (GimpTool         *tool,
+@@ -345,12 +1439,134 @@ gimp_path_tool_motion (GimpTool         *tool,
  {
    GimpPathTool *path_tool = GIMP_PATH_TOOL (tool);
  
@@ -32257,7 +32563,7 @@ index aa4c067..b6e125f 100644
  static void
  gimp_path_tool_modifier_key (GimpTool        *tool,
                               GdkModifierType  key,
-@@ -429,9 +1598,83 @@ gimp_path_tool_cursor_update (GimpTool         *tool,
+@@ -429,9 +1645,83 @@ gimp_path_tool_cursor_update (GimpTool         *tool,
        gimp_tool_control_set_tool_cursor (tool->control, tool_cursor);
      }
  
@@ -32341,7 +32647,7 @@ index aa4c067..b6e125f 100644
  static void
  gimp_path_tool_start (GimpPathTool *path_tool,
                        GimpDisplay  *display)
-@@ -445,6 +1688,16 @@ gimp_path_tool_start (GimpPathTool *path_tool,
+@@ -445,6 +1735,16 @@ gimp_path_tool_start (GimpPathTool *path_tool,
  
    path_tool->widget = widget = gimp_tool_path_new (shell);
  
@@ -32358,7 +32664,7 @@ index aa4c067..b6e125f 100644
    gimp_draw_tool_set_widget (GIMP_DRAW_TOOL (tool), widget);
  
    g_object_bind_property (G_OBJECT (options), "path-edit-mode",
-@@ -555,7 +1808,16 @@ gimp_path_tool_update_selected_layers (GimpPathTool *path_tool,
+@@ -555,7 +1855,16 @@ gimp_path_tool_update_selected_layers (GimpPathTool *path_tool,
      {
        vector_layer = current_layers->data;
  
@@ -32376,7 +32682,7 @@ index aa4c067..b6e125f 100644
          {
            gimp_path_tool_set_layer (path_tool, vector_layer);
          }
-@@ -620,7 +1882,11 @@ gimp_path_tool_tool_path_begin_change (GimpToolWidget *tool_path,
+@@ -620,7 +1929,11 @@ gimp_path_tool_tool_path_begin_change (GimpToolWidget *tool_path,
    GimpDisplayShell *shell = gimp_tool_widget_get_shell (tool_path);
    GimpImage        *image = gimp_display_get_image (shell->display);
  
@@ -32389,7 +32695,7 @@ index aa4c067..b6e125f 100644
  }
  
  static void
-@@ -631,7 +1897,15 @@ gimp_path_tool_tool_path_end_change (GimpToolWidget *tool_path,
+@@ -631,7 +1944,15 @@ gimp_path_tool_tool_path_end_change (GimpToolWidget *tool_path,
    GimpDisplayShell *shell = gimp_tool_widget_get_shell (tool_path);
    GimpImage        *image = gimp_display_get_image (shell->display);
  
@@ -32406,7 +32712,7 @@ index aa4c067..b6e125f 100644
      {
        GimpUndo            *undo;
        GimpUndoAccumulator  accum = { 0, };
-@@ -705,6 +1979,10 @@ gimp_path_tool_set_path (GimpPathTool    *path_tool,
+@@ -705,6 +2026,10 @@ gimp_path_tool_set_path (GimpPathTool    *path_tool,
    if (path == path_tool->path)
      return;
  
@@ -32417,7 +32723,7 @@ index aa4c067..b6e125f 100644
    if (path_tool->current_vector_layer && path && ! layer)
      {
        GimpImage *image      = path_tool->current_image;
-@@ -861,6 +2139,7 @@ gimp_path_tool_create_vector_layer (GimpPathTool *path_tool)
+@@ -861,6 +2186,7 @@ gimp_path_tool_create_vector_layer (GimpPathTool *path_tool)
    GimpVectorLayer *layer;
    GimpPathOptions *options = GIMP_PATH_TOOL_GET_OPTIONS (path_tool);
    gboolean         needs_new_path;
@@ -32425,7 +32731,7 @@ index aa4c067..b6e125f 100644
  
    if (! path_tool->current_image)
      return;
-@@ -916,6 +2195,11 @@ gimp_path_tool_create_vector_layer (GimpPathTool *path_tool)
+@@ -916,6 +2242,11 @@ gimp_path_tool_create_vector_layer (GimpPathTool *path_tool)
                          -1,
                          TRUE);
  
@@ -32437,7 +32743,7 @@ index aa4c067..b6e125f 100644
    if (needs_new_path)
      gimp_image_undo_group_end (image);
  
-@@ -947,6 +2231,14 @@ gimp_path_tool_vector_change_notify (GObject          *options,
+@@ -947,6 +2278,14 @@ gimp_path_tool_vector_change_notify (GObject          *options,
  
    image = gimp_item_get_image (GIMP_ITEM (layer));
  
@@ -32452,7 +32758,7 @@ index aa4c067..b6e125f 100644
    g_signal_handlers_block_by_func (options,
                                     gimp_path_tool_vector_change_notify,
                                     layer);
-@@ -1026,6 +2318,8 @@ gimp_path_tool_set_layer (GimpPathTool    *path_tool,
+@@ -1026,6 +2365,8 @@ gimp_path_tool_set_layer (GimpPathTool    *path_tool,
  
    options = GIMP_PATH_TOOL_GET_OPTIONS (path_tool);
  
@@ -32461,7 +32767,7 @@ index aa4c067..b6e125f 100644
    if (path_tool->current_vector_layer)
      {
        layer_options = gimp_vector_layer_get_options (path_tool->current_vector_layer);
-@@ -1060,14 +2354,22 @@ gimp_path_tool_set_layer (GimpPathTool    *path_tool,
+@@ -1060,14 +2401,22 @@ gimp_path_tool_set_layer (GimpPathTool    *path_tool,
                                 G_CALLBACK (gimp_path_tool_vector_layer_path_changed),
                                 path_tool, 0);
  
@@ -39841,10 +40147,10 @@ index 0164c30..171a70d 100644
  #define GIMP_HELP_VIEW_SHOW_RULERS                "gimp-view-show-rulers"
  #define GIMP_HELP_VIEW_SHOW_SCROLLBARS            "gimp-view-show-scrollbars"
 diff --git a/app/widgets/meson.build b/app/widgets/meson.build
-index d51b375..c6fcc02 100644
+index d51b375..ffc0759 100644
 --- a/app/widgets/meson.build
 +++ b/app/widgets/meson.build
-@@ -256,6 +256,20 @@ libappwidgets_sources = [
+@@ -256,6 +256,22 @@ libappwidgets_sources = [
    'gimpviewrenderer.c',
    'gimpviewrendererbrush.c',
    'gimpviewrendererbuffer.c',
@@ -39857,6 +40163,8 @@ index d51b375..c6fcc02 100644
 +  'chopgimp-symbols-editor.c',
 +  'chopgimp-transform-editor.c',
 +  'chopgimp-timeline.c',
++  'chopgimp-rigpopover.c',
++  'chopgimp-animauto.c',
 +  'chopgimp-fx-strip.c',
 +  'chopgimp-objects-strip.c',
 +  'chopgimp-rc.c',

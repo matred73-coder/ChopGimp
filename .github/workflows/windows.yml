@@ -63,6 +63,8 @@ jobs:
       # script lui-même) + ceux que le guide et l'autre session ajoutent à la
       # main : lib2geom (boost, gsl, double-conversion), Vectoriser (potrace),
       # compléments du bundle (hunspell, liblqr, GStreamer), Pillow (marque).
+      # 4.6.0 (R8) : ffmpeg (WebM transparent, vidéo), gst-plugins-ugly (x264enc),
+      # gst-libav (avenc_aac), gst-plugins-bad (h264parse) : export MP4 H.264 / AAC.
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
@@ -75,6 +77,7 @@ jobs:
             toolchain:p cmake:p ninja:p meson:p ccache:p python:p python-pillow:p
             boost:p gsl:p double-conversion:p potrace:p
             hunspell:p liblqr:p gstreamer:p gst-plugins-base:p gst-plugins-good:p
+            gst-plugins-bad:p gst-plugins-ugly:p gst-libav:p ffmpeg:p
 
       - name: Variables MSYS2
         shell: pwsh
@@ -245,6 +248,37 @@ jobs:
           & "$env:MSYS_ROOT/clang64/bin/python3.exe" "$env:GITHUB_WORKSPACE\tools\windows_bundle_extras.py" `
             "$env:ROOT\gimp\gimp-clang64" "$env:ROOT\gimp" "$env:MSYS_ROOT/clang64"
           if ($LASTEXITCODE) { exit 1 }
+
+      # ── 4.6.0 (6.3) : Rhubarb Lip Sync 1.13.0 (MIT), synchronisation labiale
+      #    en local : <dossier>\lib\rhubarb\rhubarb.exe et son modèle res\sphinx
+      - name: Rhubarb Lip Sync 1.13.0
+        shell: pwsh
+        run: |
+          Start-Transcript -Append -Path "$env:RUNNER_TEMP\steps.log" | Out-Null
+          $zip = "$env:RUNNER_TEMP\rhubarb.zip"
+          Invoke-WebRequest -Uri "https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.13.0/Rhubarb-Lip-Sync-1.13.0-Windows.zip" -OutFile $zip
+          $sum = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($sum -ne "189ac55dae253dba3994d4075b8375b615f255759c105c7ed21bd88ad7728386") {
+            Write-Error "Rhubarb : somme SHA-256 inattendue ($sum)"; exit 1
+          }
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\rhubarb" -Force
+          $src = "$env:RUNNER_TEMP\rhubarb\Rhubarb-Lip-Sync-1.13.0-Windows"
+          $dst = "$env:ROOT\gimp\gimp-clang64\lib\rhubarb"
+          New-Item -ItemType Directory -Force -Path "$dst\res" | Out-Null
+          Copy-Item "$src\rhubarb.exe" $dst
+          Copy-Item -Recurse -Force "$src\res\sphinx" "$dst\res\"
+          New-Item -ItemType Directory -Force -Path "$env:ROOT\gimp\gimp-clang64\share\licenses\rhubarb-lip-sync" | Out-Null
+          Copy-Item "$src\LICENSE.md" "$env:ROOT\gimp\gimp-clang64\share\licenses\rhubarb-lip-sync\"
+          # R6 / R8 : l'installateur reprend lib\* (dont lib\rhubarb, sous-dossiers
+          # compris) et bin\* (dont ffmpeg.exe) ; on vérifie qu'aucune exclusion
+          # de gimp-setup.iss ne les écarte
+          $iss = Get-Content "$env:ROOT\gimp\build\windows\installer\gimp-setup.iss" -Raw
+          if ($iss -notmatch 'Source: "\{#BUNDLE\}\\lib\\\*"; DestDir: "\{app\}\\lib"' -or
+              $iss -match 'Excludes: "[^"]*(rhubarb|ffmpeg)' -or
+              $iss -notmatch 'define COMMON_FLAGS="recursesubdirs') {
+            Write-Error "gimp-setup.iss : lib\rhubarb ou bin\ffmpeg.exe ne serait pas installé"; exit 1
+          }
+          if (-not (Test-Path "$dst\res\sphinx")) { Write-Error "Rhubarb : res\sphinx absent"; exit 1 }
 
       # ── Étape 9 du guide
       - name: Installateur Inno Setup
