@@ -3741,6 +3741,12 @@ try:
                         ("4.4.0 Espace de travail BD",
                          os.path.join(Gimp.sysconf_directory(), "workspaces", "bd.sessionrc"))]:
         report(os.path.exists(path), label, path)
+    try:
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report("windows-workspace-animation" not in ui and "windows-workspace-bd" not in ui,
+               "4.5.3 Espaces Animation et BD absents du menu (masqués)")
+    except Exception:
+        report(False, "4.5.3 Espaces masqués", traceback.format_exc().replace("\n", " | ")[:300])
 
     # 4.5.0 — calques et objets (lot 1)
     def nobj(l):

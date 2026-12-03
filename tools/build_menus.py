@@ -761,8 +761,8 @@ espace = ["      <section>",
           '        <attribute name="label" translatable="no">_Espace de travail</attribute>',
           "        <section>"] + \
     ['          <item><attribute name="action">app.windows-workspace-%s</attribute></item>' % w
-     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration",
-               "animation", "bd"]] + \
+     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration"] +
+              (["animation", "bd"] if MONTRER_ANIMATION_BD else [])] + \
     ["        </section>", "        <section>",
      '          <item><attribute name="action">app.windows-workspace-personnel</attribute></item>',
      '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
