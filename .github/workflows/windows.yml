@@ -113,6 +113,24 @@ jobs:
           Write-Host "$($patches.Count) patchs ChopGimp"
           git -C gimp am --exclude='gimp-data/*' $patches; if ($LASTEXITCODE) { exit 1 }
 
+      # 4.5.4 : 1_build-deps-msys2.ps1 interroge l'API GitHub sans jeton pour
+      # trouver win_flex_bison ; sur les machines partagées, le quota anonyme est
+      # souvent épuisé (« API rate limit exceeded »). On l'installe avant, avec
+      # le jeton du workflow : le script le trouve et ne fait plus l'appel.
+      - name: win_flex_bison (API GitHub authentifiée)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Start-Transcript -Append -Path "$env:RUNNER_TEMP\steps.log" | Out-Null
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $tag = (Invoke-RestMethod -Headers $h 'https://api.github.com/repos/lexxmark/winflexbison/releases/latest').tag_name -replace 'v',''
+          $zip = "$env:RUNNER_TEMP\winflexbison.zip"
+          Invoke-WebRequest "https://github.com/lexxmark/winflexbison/releases/download/v$tag/win_flex_bison-$tag.zip" -UseBasicParsing -OutFile $zip
+          Expand-Archive $zip "$env:ROOT\winflexbison" -Force
+          "$env:ROOT\winflexbison" >> $env:GITHUB_PATH
+          Write-Host "win_flex_bison $tag"
+
       # ── Étape 4 du guide. babl et gegl déjà clonés : le script les compile
       #    tels quels (son « git pull » échoue sur un tag, sans conséquence).
       - name: babl, GEGL, exiv2 (1_build-deps-msys2.ps1)
