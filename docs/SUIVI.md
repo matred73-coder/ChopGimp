@@ -2004,3 +2004,8 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Thème : survol des séparateurs de panneaux en gris à peine bleuté au lieu du bleu plein (`ps-overrides.css`).
 - Enregistrer sous / Exporter : colonne de droite avec aperçu, nom du fichier (déplacé de la barre de titre), recherche de format (nom ou extension, Entrée prend le premier), boutons des formats courants à l'export (PNG, JPEG, WebP, PSD, PDF, TIFF, GIF, SVG), liste des formats toujours visible, options (compression, compatibilité, textes repliés), puis « ? », Annuler, Enregistrer regroupés en bas (`gimpfiledialog.c`, `gimpfileprocview.c`, `gimpsavedialog.c`, T19 ; `ps-overrides.css`). La fenêtre Ouvrir ne change pas. `CHOPGIMP_CLASSIC_FILE_DIALOG=1` remet la fenêtre de GIMP.
 - Non fait : la fenêtre des réglages d'export (PNG, JPEG…) garde sa disposition ; la taille mémorisée de la fenêtre Enregistrer n'est pas modifiée (configuration de l'utilisateur).
+
+## 4.5.5 — Release Windows réparée
+
+- Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
+- CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
