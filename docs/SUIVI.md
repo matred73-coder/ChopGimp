@@ -1775,6 +1775,18 @@ Patchs 0170 à 0173 (nouveaux commits, aucun patch réécrit).
 - Outil Dégradé sur un dégradé libre : mêmes règles de sélection et de couleur que le Filet ; textes d'aide à jour (T15).
 - Non fait : l'outil Pipette (I) remplace toujours le filet d'un objet sélectionné par une couleur unie (comme Illustrator) — utiliser Ctrl+clic dans le Filet ; pas de rectangle de sélection dans l'outil Dégradé.
 
+## 4.5.4 — Aplatir des affiches PDF
+
+Reprise en greffon de l'outil `aplatir-affiches.sh` (Documents/06-Tech/aplatir-affiches, inchangé), fenêtre validée (`options-fenetre.py`) reprise à l'identique.
+
+- **Greffon `plug-ins/chopgimp_aplatir/`** : procédure `chopgimp-pdf-flatten` sans image (INTERACTIVE : fenêtre ; NONINTERACTIVE : paramètres `folder`, `recursive`, `mode` traces|image, `dpi`, `quality` impression|ecran, `scale` %, `margin` mm, `output-name`, `suffix`, `open-results` ; retours `output-folder`, `n-ok`, `n-failed`). Installé par la boucle de `tools/install_data.sh` (rien à changer dans `make_manifest.py`).
+- **Ghostscript par ctypes** (libgs.so.10 du paquet, pas de binaire `gs`) : une instance par fichier (`gsapi_new_instance`, `set_stdio`, `set_arg_encoding` UTF-8, `init_with_args`, `exit`, `delete_instance`), mêmes arguments que le script (`-dPrinted=false` : calques masqués supprimés ; `-dUseCropBox`, `-dFIXEDMEDIA`, `BeginPage` translate/scale). **Ajout : `-dPreserveMarkedContent=false`** — sans lui, Ghostscript 10 (10.06 du système comme 10.08 du paquet) recopie le contenu d'un calque masqué dans un calque OCG éteint au lieu de le supprimer (le script a ce défaut). Messages de Ghostscript → `rapport.txt.err`. `%` d'un nom de fichier doublé dans `-sOutputFile` (le script l'aurait pris pour un numéro de page).
+- **Poppler GI** (typelib présente) à la place de `pdfinfo` / `pdffonts` : CropBox de la 1re page, polices non incluses (`FontInfo.scan`).
+- Sortie jamais écrasée (`aplaties`, `-2`, `-3`…), marqueur `.aplatir-affiches`, dossiers marqués ignorés ; `rapport.txt` au même format que le script, affiché à la fin ; progression `Gimp.progress` ; « Ouvrir les résultats dans ChopGimp » (20 au plus, signalé au-delà) ; options mémorisées.
+- libgs ou Poppler introuvable (Windows) : « Aplatir des affiches PDF : indisponible — … ».
+- Menu : Fichier, sous Automatisation (`tools/build_menus.py`).
+- Test (`tools/smoke_test.py`, bloc 4.5.x) : PDF A4 généré avec un calque OCG masqué, non interactif, échelle 50 %, marge 10 mm → 125 × 168,5 mm ; calque masqué absent au rendu, visible gardé, plus de `/OCProperties` ; rapport ; second passage → `aplaties-2`, ancienne sortie ignorée, original intact ; entrée de menu.
+
 ## 4.5.1 — Brosses : réglages par brosse, échelle de « Peinture »
 
 Retours d'utilisation de la 4.5.0 (2026-12-01) : « à 90 % c'est déjà presque vide, l'échelle n'est pas du tout bonne » ; « je veux que les brosses aient des réglages par défaut » ; « où sont les nouvelles brosses ? ».

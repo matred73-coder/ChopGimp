@@ -150,6 +150,10 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
 | **PDF/X, TIFF CMJN** | Fichier > Exporter > Exporter pour l'imprimeur… | Voir [Imprimer en CMJN](#5-imprimer-en-cmjn). |
 | **XCF** | Fichier > Enregistrer (Ctrl+S) | Le format natif garde tout : objets, effets, plans, grille. Un GIMP standard l'ouvre et y voit les pixels. |
 
+### Aplatir des affiches PDF (4.5.4)
+
+Fichier > **Aplatir des affiches PDF…** traite tout un dossier de PDF (sous-dossiers compris, même arborescence en sortie) : les calques visibles sont fusionnés, les calques masqués disparaissent, le texte passe en tracés (ou la page en image, au dpi choisi). Échelle en % (proportions gardées), marge blanche en mm, photos intactes ou réduites pour l'écran, suffixe facultatif (« affiche.pdf → affiche-aplatie.pdf »). Les originaux ne sont jamais modifiés : les résultats vont dans un sous-dossier (« aplaties », sinon « aplaties-2 »…) qui ne sera jamais retraité, avec un `rapport.txt` (tailles avant / après, échecs, polices non incluses remplacées) affiché à la fin. La case « Ouvrir les résultats dans ChopGimp » ouvre les 20 premiers. Nécessite Ghostscript (inclus dans le paquet Linux) : sinon la commande se dit indisponible.
+
 ## 5. Imprimer en CMJN
 
 ChopGimp travaille en RVB comme GIMP, mais il gère le CMJN comme Photoshop : un
