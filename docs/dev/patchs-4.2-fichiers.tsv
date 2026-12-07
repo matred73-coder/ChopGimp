@@ -364,6 +364,7 @@ app/path/trace/depixelize/priv/splines-kopf2011.h	T14
 app/path/trace/depixelize/splines.h	T14
 app/pdb/chopgimp-cmds.c	T12
 app/pdb/chopgimp-cmds.h	T12
+app/pdb/drawable-edit-cmds.c	T21
 app/pdb/drawable-filter-cmds.c	T12
 app/pdb/meson.build	T20
 app/plug-in/gimpplugin.c	T21
@@ -576,6 +577,7 @@ menus/dialogs-menuitems.ui.in	T09
 menus/dockable-menu.ui.in.in	T07
 menus/image-menu.ui.in.in	T07
 pdb/enums.pl	T10
+pdb/groups/drawable_edit.pdb	T21
 pdb/groups/drawable_filter.pdb	T12
 plug-ins/common/chopgimp-artboards-parse.h	T18
 plug-ins/common/file-pdf-chopgimp.h	T19

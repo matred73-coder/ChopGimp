@@ -4587,16 +4587,21 @@ try:
         Gimp.Selection.none(im5)
         ref0 = shown(im5, 0)
         acmd10(im5, "key:6:1", g5)     # l'image quittée (0) est rognée, la copie aussi
-        acmd10(im5, "key:3", g5)       # image vide
+        acmd10(im5, "key:3", g5)       # image vide (née à 1 px)
+        # 4.6.2 : la cellule neuve naît rognée ; un remplissage PDB (ici
+        # transparent) l'agrandit à toute l'image, « crop-keys » la rogne
+        by3 = {int(ptext(k, "chopgimp-anim-start")): k for k in g5.get_children()}[3]
+        by3.edit_fill(Gimp.FillType.TRANSPARENT)
+        grown3 = (by3.get_width(), by3.get_height()) == (240, 160)
         blank = shown(im5, 3)
         n_crop = acmd10(im5, "crop-keys", g5)                        # l'image 3 (vide)
         after = [shown(im5, f) for f in (0, 3, 6)]
         by_start = {int(ptext(k, "chopgimp-anim-start")): k for k in g5.get_children()}
         sz = {f: (k.get_width(), k.get_height()) for f, k in by_start.items()}
-        report(after == [ref0, blank, ref0] and n_crop == "1" and sz.get(0) == (30, 20) and
+        report(after == [ref0, blank, ref0] and grown3 and n_crop == "1" and sz.get(0) == (30, 20) and
                sz.get(3) == (1, 1) and sz.get(6) == (30, 20),
                "4.6.0 Images économes : rognées à leur dessin, rendu identique",
-               "n=%s %s" % (n_crop, sz))
+               "agrandie=%s n=%s %s" % (grown3, n_crop, sz))
         Gimp.pencil(by_start[0], [5.0, 5.0, 230.0, 150.0])
         report(by_start[0].get_width() > 30 and by_start[0].get_height() > 20,
                "4.6.0 Images économes : peindre hors du dessin agrandit l'image",

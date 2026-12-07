@@ -10,8 +10,8 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/actions/edit-commands.h          |   6 +
  app/app.c                            |   6 +
  app/config/gimpguiconfig.c           |   2 +-
- app/core/chopgimp-layer-grow.c       | 157 +++++++
- app/core/chopgimp-layer-grow.h       |  35 ++
+ app/core/chopgimp-layer-grow.c       | 204 +++++++++
+ app/core/chopgimp-layer-grow.h       |  51 +++
  app/dialogs/quit-dialog.c            | 133 ++++--
  app/dialogs/welcome-dialog.c         | 546 ++++++++++++++---------
  app/display/gimpdisplayshell-close.c |   5 +-
@@ -22,6 +22,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/gui/chopgimp-timelapse.h         |   6 +
  app/gui/meson.build                  |   2 +
  app/paint/gimpbrushcore.c            | 133 +++++-
+ app/pdb/drawable-edit-cmds.c         |  83 +++-
  app/plug-in/gimpplugin.c             |   7 +
  app/tools/gimpbucketfilltool.c       | 105 ++++-
  app/tools/gimptransformgridtool.h    |   6 +
@@ -30,7 +31,8 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2163 insertions(+), 242 deletions(-)
+ pdb/groups/drawable_edit.pdb         |  83 +++-
+ 27 files changed, 2346 insertions(+), 288 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -494,10 +496,10 @@ index 5a118f2..2057731 100644
    GIMP_CONFIG_PROP_INT (object_class, PROP_FILTER_TOOL_MAX_RECENT,
 diff --git a/app/core/chopgimp-layer-grow.c b/app/core/chopgimp-layer-grow.c
 new file mode 100644
-index 0000000..2456afe
+index 0000000..7486e4b
 --- /dev/null
 +++ b/app/core/chopgimp-layer-grow.c
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,204 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-layer-grow.c — ChopGimp: layers without edges for filling
 + *
@@ -522,6 +524,7 @@ index 0000000..2456afe
 +#include "gimpdrawable.h"
 +#include "gimpdrawable-filters.h"
 +#include "gimpimage.h"
++#include "gimpimage-undo.h"
 +#include "gimpitem.h"
 +#include "gimplayer.h"
 +#include "gimplayer-floating-selection.h"
@@ -556,9 +559,10 @@ index 0000000..2456afe
 +          chopgimp_anim_part_can_grow (GIMP_LAYER (drawable)));
 +}
 +
-+gboolean
-+chopgimp_layer_grow_for_fill (GimpDrawable *drawable,
-+                              GimpContext  *context)
++static gboolean
++grow_to (GimpDrawable *drawable,
++         GimpContext  *context,
++         gboolean      whole_image)
 +{
 +  GimpItem  *item;
 +  GimpImage *image;
@@ -572,7 +576,8 @@ index 0000000..2456afe
 +  item  = GIMP_ITEM (drawable);
 +  image = gimp_item_get_image (item);
 +
-+  if (! gimp_item_bounds (GIMP_ITEM (gimp_image_get_mask (image)), &x, &y, &w, &h) ||
++  if (whole_image ||
++      ! gimp_item_bounds (GIMP_ITEM (gimp_image_get_mask (image)), &x, &y, &w, &h) ||
 +      gimp_channel_is_empty (gimp_image_get_mask (image)))
 +    {
 +      x = 0;
@@ -605,6 +610,50 @@ index 0000000..2456afe
 +                    nx2 - nx1, ny2 - ny1, lx - nx1, ly - ny1);
 +
 +  return TRUE;
++}
++
++gboolean
++chopgimp_layer_grow_for_fill (GimpDrawable *drawable,
++                              GimpContext  *context)
++{
++  return grow_to (drawable, context, FALSE);
++}
++
++gboolean
++chopgimp_layer_pdb_grow_begin (GimpDrawable *drawable,
++                               GimpContext  *context,
++                               gboolean      whole_image,
++                               gdouble      *dx,
++                               gdouble      *dy)
++{
++  GimpItem  *item = GIMP_ITEM (drawable);
++  gint       ox, oy, nx, ny;
++
++  if (! chopgimp_layer_fill_anywhere (drawable))
++    return FALSE;
++
++  gimp_item_get_offset (item, &ox, &oy);
++
++  gimp_image_undo_group_start (gimp_item_get_image (item),
++                               GIMP_UNDO_GROUP_PAINT, NULL);
++  grow_to (drawable, context, whole_image);
++
++  /*  the caller's coordinates are relative to the layer: keep them on
++   *  the same image pixel
++   */
++  gimp_item_get_offset (item, &nx, &ny);
++  if (dx) *dx += ox - nx;
++  if (dy) *dy += oy - ny;
++
++  return TRUE;
++}
++
++void
++chopgimp_layer_pdb_grow_end (GimpDrawable *drawable,
++                             gboolean      begun)
++{
++  if (begun)
++    gimp_image_undo_group_end (gimp_item_get_image (GIMP_ITEM (drawable)));
 +}
 +
 +#define WARN_HIDDEN  (1 << 0)
@@ -657,10 +706,10 @@ index 0000000..2456afe
 +}
 diff --git a/app/core/chopgimp-layer-grow.h b/app/core/chopgimp-layer-grow.h
 new file mode 100644
-index 0000000..297aa9c
+index 0000000..b286e90
 --- /dev/null
 +++ b/app/core/chopgimp-layer-grow.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,51 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-layer-grow.h — ChopGimp: layers without edges for filling
 + *
@@ -689,6 +738,22 @@ index 0000000..297aa9c
 + *  (CHOPGIMP_NO_ANIM_FILL_GROW: only inside the layer, as before)
 + */
 +gboolean   chopgimp_layer_fill_anywhere   (GimpDrawable *drawable);
++
++/*  ChopGimp 4.6.2: the PDB fills and strokes (gimp_drawable_edit_fill,
++ *  bucket and gradient fill, strokes) on a cell or moving part cropped
++ *  to its drawing (a new cell is 1 px) give the same result as on a
++ *  full-page layer: the layer first grows to the selection, or to the
++ *  whole image for strokes. Coordinates relative to the layer, if
++ *  given, are moved to stay on the same image pixel. Returns TRUE if an undo group was opened,
++ *  to be closed by chopgimp_layer_pdb_grow_end().
++ */
++gboolean   chopgimp_layer_pdb_grow_begin  (GimpDrawable *drawable,
++                                           GimpContext  *context,
++                                           gboolean      whole_image,
++                                           gdouble      *dx,
++                                           gdouble      *dy);
++void       chopgimp_layer_pdb_grow_end    (GimpDrawable *drawable,
++                                           gboolean      begun);
 +
 +/*  Status-bar hint when painting or filling would not show as expected:
 + *  hidden layer, low opacity, or live filters on the layer. Returns a
@@ -2908,6 +2973,143 @@ index c0baf62..a262f99 100644
      }
  }
  
+diff --git a/app/pdb/drawable-edit-cmds.c b/app/pdb/drawable-edit-cmds.c
+index 8ddcba6..5e77619 100644
+--- a/app/pdb/drawable-edit-cmds.c
++++ b/app/pdb/drawable-edit-cmds.c
+@@ -31,6 +31,7 @@
+ 
+ #include "pdb-types.h"
+ 
++#include "core/chopgimp-layer-grow.h"
+ #include "core/gimp-gradients.h"
+ #include "core/gimp.h"
+ #include "core/gimpbuffer.h"
+@@ -114,7 +115,12 @@ drawable_edit_fill_invoker (GimpProcedure         *procedure,
+           if (gimp_fill_options_set_by_fill_type (options, context,
+                                                   fill_type, error))
+             {
++              gboolean grown =
++                chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, NULL, NULL);
++
+               gimp_drawable_edit_fill (drawable, options, NULL);
++
++              chopgimp_layer_pdb_grow_end (drawable, grown);
+             }
+           else
+             success = FALSE;
+@@ -167,6 +173,9 @@ drawable_edit_bucket_fill_invoker (GimpProcedure         *procedure,
+           if (gimp_fill_options_set_by_fill_type (options, context,
+                                                   fill_type, error))
+             {
++              gboolean grown =
++                chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, &x, &y);
++
+               gimp_drawable_bucket_fill (drawable, options,
+                                          GIMP_PDB_CONTEXT (context)->sample_transparent,
+                                          GIMP_PDB_CONTEXT (context)->sample_criterion,
+@@ -174,6 +183,8 @@ drawable_edit_bucket_fill_invoker (GimpProcedure         *procedure,
+                                          GIMP_PDB_CONTEXT (context)->sample_merged,
+                                          GIMP_PDB_CONTEXT (context)->diagonal_neighbors,
+                                          x, y);
++
++              chopgimp_layer_pdb_grow_end (drawable, grown);
+             }
+           else
+             success = FALSE;
+@@ -254,23 +265,35 @@ drawable_edit_gradient_fill_invoker (GimpProcedure         *procedure,
+           if (progress)
+             gimp_progress_start (progress, FALSE, _("Gradient"));
+ 
+-          gimp_drawable_gradient (drawable,
+-                                  context,
+-                                  gimp_context_get_gradient (context),
+-                                  GIMP_PDB_CONTEXT (context)->distance_metric,
+-                                  gimp_context_get_paint_mode (context),
+-                                  gradient_type,
+-                                  gimp_context_get_opacity (context),
+-                                  offset,
+-                                  options->gradient_options->gradient_repeat,
+-                                  options->gradient_options->gradient_reverse,
+-                                  options->gradient_options->gradient_blend_color_space,
+-                                  supersample,
+-                                  supersample_max_depth,
+-                                  supersample_threshold,
+-                                  dither,
+-                                  x1, y1, x2, y2,
+-                                  progress);
++          {
++            gdouble  dx = 0.0;
++            gdouble  dy = 0.0;
++            gboolean grown =
++              chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, &dx, &dy);
++
++            x1 += dx; y1 += dy;
++            x2 += dx; y2 += dy;
++
++            gimp_drawable_gradient (drawable,
++                                    context,
++                                    gimp_context_get_gradient (context),
++                                    GIMP_PDB_CONTEXT (context)->distance_metric,
++                                    gimp_context_get_paint_mode (context),
++                                    gradient_type,
++                                    gimp_context_get_opacity (context),
++                                    offset,
++                                    options->gradient_options->gradient_repeat,
++                                    options->gradient_options->gradient_reverse,
++                                    options->gradient_options->gradient_blend_color_space,
++                                    supersample,
++                                    supersample_max_depth,
++                                    supersample_threshold,
++                                    dither,
++                                    x1, y1, x2, y2,
++                                    progress);
++
++            chopgimp_layer_pdb_grow_end (drawable, grown);
++          }
+ 
+           if (progress)
+             gimp_progress_end (progress);
+@@ -311,9 +334,16 @@ drawable_edit_stroke_selection_invoker (GimpProcedure         *procedure,
+             gimp_pdb_context_get_paint_options (GIMP_PDB_CONTEXT (context), NULL);
+           paint_options = gimp_config_duplicate (GIMP_CONFIG (paint_options));
+ 
+-          success = gimp_item_stroke (GIMP_ITEM (gimp_image_get_mask (image)),
+-                                      drawables, context, options, paint_options,
+-                                      TRUE, progress, error);
++          {
++            gboolean grown =
++              chopgimp_layer_pdb_grow_begin (drawable, context, TRUE, NULL, NULL);
++
++            success = gimp_item_stroke (GIMP_ITEM (gimp_image_get_mask (image)),
++                                        drawables, context, options, paint_options,
++                                        TRUE, progress, error);
++
++            chopgimp_layer_pdb_grow_end (drawable, grown);
++          }
+ 
+           g_object_unref (paint_options);
+           g_list_free (drawables);
+@@ -360,9 +390,16 @@ drawable_edit_stroke_item_invoker (GimpProcedure         *procedure,
+             gimp_pdb_context_get_paint_options (GIMP_PDB_CONTEXT (context), NULL);
+           paint_options = gimp_config_duplicate (GIMP_CONFIG (paint_options));
+ 
+-          success = gimp_item_stroke (item, drawables,
+-                                      context, options, paint_options,
+-                                      TRUE, progress, error);
++          {
++            gboolean grown =
++              chopgimp_layer_pdb_grow_begin (drawable, context, TRUE, NULL, NULL);
++
++            success = gimp_item_stroke (item, drawables,
++                                        context, options, paint_options,
++                                        TRUE, progress, error);
++
++            chopgimp_layer_pdb_grow_end (drawable, grown);
++          }
+ 
+           g_object_unref (paint_options);
+           g_list_free (drawables);
 diff --git a/app/plug-in/gimpplugin.c b/app/plug-in/gimpplugin.c
 index 771d739..fb30182 100644
 --- a/app/plug-in/gimpplugin.c
@@ -3359,3 +3561,140 @@ index 58062b7..8665db6 100644
  }
  
  #ifdef GDK_WINDOWING_QUARTZ
+diff --git a/pdb/groups/drawable_edit.pdb b/pdb/groups/drawable_edit.pdb
+index c4d46d9..1378e22 100644
+--- a/pdb/groups/drawable_edit.pdb
++++ b/pdb/groups/drawable_edit.pdb
+@@ -99,7 +99,12 @@ HELP
+       if (gimp_fill_options_set_by_fill_type (options, context,
+                                               fill_type, error))
+         {
++          gboolean grown =
++            chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, NULL, NULL);
++
+           gimp_drawable_edit_fill (drawable, options, NULL);
++
++          chopgimp_layer_pdb_grow_end (drawable, grown);
+         }
+       else
+         success = FALSE;
+@@ -169,6 +174,9 @@ HELP
+       if (gimp_fill_options_set_by_fill_type (options, context,
+                                               fill_type, error))
+         {
++          gboolean grown =
++            chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, &x, &y);
++
+           gimp_drawable_bucket_fill (drawable, options,
+                                      GIMP_PDB_CONTEXT (context)->sample_transparent,
+                                      GIMP_PDB_CONTEXT (context)->sample_criterion,
+@@ -176,6 +184,8 @@ HELP
+                                      GIMP_PDB_CONTEXT (context)->sample_merged,
+                                      GIMP_PDB_CONTEXT (context)->diagonal_neighbors,
+                                      x, y);
++
++          chopgimp_layer_pdb_grow_end (drawable, grown);
+         }
+       else
+         success = FALSE;
+@@ -275,23 +285,35 @@ HELP
+       if (progress)
+         gimp_progress_start (progress, FALSE, _("Gradient"));
+ 
+-      gimp_drawable_gradient (drawable,
+-                              context,
+-                              gimp_context_get_gradient (context),
+-                              GIMP_PDB_CONTEXT (context)->distance_metric,
+-                              gimp_context_get_paint_mode (context),
+-                              gradient_type,
+-                              gimp_context_get_opacity (context),
+-	                      offset,
+-                              options->gradient_options->gradient_repeat,
+-                              options->gradient_options->gradient_reverse,
+-                              options->gradient_options->gradient_blend_color_space,
+-                              supersample,
+-			      supersample_max_depth,
+-			      supersample_threshold,
+-                              dither,
+-                              x1, y1, x2, y2,
+-	                      progress);
++      {
++        gdouble  dx = 0.0;
++        gdouble  dy = 0.0;
++        gboolean grown =
++          chopgimp_layer_pdb_grow_begin (drawable, context, FALSE, &dx, &dy);
++
++        x1 += dx; y1 += dy;
++        x2 += dx; y2 += dy;
++
++        gimp_drawable_gradient (drawable,
++                                context,
++                                gimp_context_get_gradient (context),
++                                GIMP_PDB_CONTEXT (context)->distance_metric,
++                                gimp_context_get_paint_mode (context),
++                                gradient_type,
++                                gimp_context_get_opacity (context),
++                                offset,
++                                options->gradient_options->gradient_repeat,
++                                options->gradient_options->gradient_reverse,
++                                options->gradient_options->gradient_blend_color_space,
++                                supersample,
++                                supersample_max_depth,
++                                supersample_threshold,
++                                dither,
++                                x1, y1, x2, y2,
++                                progress);
++
++        chopgimp_layer_pdb_grow_end (drawable, grown);
++      }
+ 
+       if (progress)
+         gimp_progress_end (progress);
+@@ -347,9 +369,16 @@ HELP
+         gimp_pdb_context_get_paint_options (GIMP_PDB_CONTEXT (context), NULL);
+       paint_options = gimp_config_duplicate (GIMP_CONFIG (paint_options));
+ 
+-      success = gimp_item_stroke (GIMP_ITEM (gimp_image_get_mask (image)),
+-                                  drawables, context, options, paint_options,
+-                                  TRUE, progress, error);
++      {
++        gboolean grown =
++          chopgimp_layer_pdb_grow_begin (drawable, context, TRUE, NULL, NULL);
++
++        success = gimp_item_stroke (GIMP_ITEM (gimp_image_get_mask (image)),
++                                    drawables, context, options, paint_options,
++                                    TRUE, progress, error);
++
++        chopgimp_layer_pdb_grow_end (drawable, grown);
++      }
+ 
+       g_object_unref (paint_options);
+       g_list_free (drawables);
+@@ -411,9 +440,16 @@ HELP
+         gimp_pdb_context_get_paint_options (GIMP_PDB_CONTEXT (context), NULL);
+       paint_options = gimp_config_duplicate (GIMP_CONFIG (paint_options));
+ 
+-      success = gimp_item_stroke (item, drawables,
+-                                  context, options, paint_options,
+-                                  TRUE, progress, error);
++      {
++        gboolean grown =
++          chopgimp_layer_pdb_grow_begin (drawable, context, TRUE, NULL, NULL);
++
++        success = gimp_item_stroke (item, drawables,
++                                    context, options, paint_options,
++                                    TRUE, progress, error);
++
++        chopgimp_layer_pdb_grow_end (drawable, grown);
++      }
+ 
+       g_object_unref (paint_options);
+       g_list_free (drawables);
+@@ -427,6 +463,7 @@ CODE
+ 
+ 
+ @headers = qw("libgimpconfig/gimpconfig.h"
++              "core/chopgimp-layer-grow.h"
+               "paint/gimppaintoptions.h"
+               "core/gimp.h"
+               "core/gimpdrawable-edit.h"
