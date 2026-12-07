@@ -27,6 +27,9 @@ REPO_URL  ?= https://example.cen-na.org/photogimp/repo
 GPG       := $(if $(GPG_KEY),--gpg-sign=$(GPG_KEY),)
 LTO       ?= 1
 PGO       ?= 0
+# BRANCH=beta : paquet d'essai installable à côté de la version stable
+BRANCH    ?= stable
+SUFFIX    := $(if $(filter stable,$(BRANCH)),,-$(BRANCH))
 GIMP_O    ?= 2
 FB        := flatpak-builder --user --ccache --disable-rofiles-fuse --force-clean \
              --install-deps-from=flathub --state-dir=.flatpak-builder
@@ -63,17 +66,18 @@ manifest:
 	CHOPGIMP_LTO=$(LTO) CHOPGIMP_PGO=$(PGO) CHOPGIMP_GIMP_O=$(GIMP_O) python3 tools/make_manifest.py
 
 build: manifest
-	cd flatpak && $(FB) --repo=repo $(GPG) --default-branch=stable \
+	cd flatpak && $(FB) --repo=repo $(GPG) --default-branch=$(BRANCH) \
 	  --subject="ChopGimp $(VERSION)" build-dir $(APP).json
 
 bundle:
 	mkdir -p dist
 	flatpak build-bundle $(GPG) --runtime-repo=$(FLATHUB) flatpak/repo \
-	  dist/ChopGimp-$(VERSION).flatpak $(APP) stable
-	@ls -lh dist/ChopGimp-$(VERSION).flatpak
+	  dist/ChopGimp-$(VERSION)$(SUFFIX).flatpak $(APP) $(BRANCH)
+	@ls -lh dist/ChopGimp-$(VERSION)$(SUFFIX).flatpak
 
 install:
-	flatpak install --user -y --reinstall dist/ChopGimp-$(VERSION).flatpak
+	flatpak install --user -y --reinstall dist/ChopGimp-$(VERSION)$(SUFFIX).flatpak
+	@[ "$(BRANCH)" = stable ] || flatpak make-current --user $(APP) stable 2>/dev/null || true
 
 run:
 	flatpak run $(APP)

@@ -9,13 +9,13 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0016, 0017, 0035, 0036, 0040, 0075.
 ---
- app/tools/chopgimp-tools.c        | 791 ++++++++++++++++++++++++++++++
+ app/tools/chopgimp-tools.c        | 791 ++++++++++++++++++++++++++++
  app/tools/chopgimp-tools.h        |  54 ++
  app/tools/gimpeditselectiontool.c | 123 ++++-
- app/tools/gimpmovetool.c          | 791 ++++++++++++++++++++++++++++--
+ app/tools/gimpmovetool.c          | 830 ++++++++++++++++++++++++++++--
  app/tools/gimpmovetool.h          |  16 +
  app/tools/gimptransformgridtool.c | 124 ++++-
- 6 files changed, 1857 insertions(+), 42 deletions(-)
+ 6 files changed, 1896 insertions(+), 42 deletions(-)
  create mode 100644 app/tools/chopgimp-tools.c
  create mode 100644 app/tools/chopgimp-tools.h
 
@@ -1095,10 +1095,10 @@ index 18929b0..28ae877 100644
    return TRUE;
  }
 diff --git a/app/tools/gimpmovetool.c b/app/tools/gimpmovetool.c
-index 9f8407d..626eb19 100644
+index 9f8407d..20e8087 100644
 --- a/app/tools/gimpmovetool.c
 +++ b/app/tools/gimpmovetool.c
-@@ -36,12 +36,17 @@
+@@ -36,12 +36,19 @@
  #include "core/gimpguide.h"
  #include "core/gimpimage.h"
  #include "core/gimpimage-pick-item.h"
@@ -1113,12 +1113,16 @@ index 9f8407d..626eb19 100644
 +#include "path/gimpvectorlayer.h"
 +#include "path/chopgimp-vobject-ops.h"
 +
++#include "core/chopgimp-animation.h"
++
  #include "widgets/gimphelp-ids.h"
  #include "widgets/gimpwidgets-utils.h"
  
-@@ -52,6 +57,9 @@
+@@ -51,7 +58,11 @@
+ #include "display/gimpdisplayshell-appearance.h"
  #include "display/gimpdisplayshell-selection.h"
  #include "display/gimpdisplayshell-transform.h"
++#include "display/gimpstatusbar.h"
  
 +#include "chopgimp-tools.h"
 +#include "chopgimp-vobjecttool.h"
@@ -1126,7 +1130,7 @@ index 9f8407d..626eb19 100644
  #include "gimpeditselectiontool.h"
  #include "gimpguidetool.h"
  #include "gimpmoveoptions.h"
-@@ -72,6 +80,11 @@ static void   gimp_move_tool_button_press   (GimpTool              *tool,
+@@ -72,6 +83,11 @@ static void   gimp_move_tool_button_press   (GimpTool              *tool,
                                               GdkModifierType        state,
                                               GimpButtonPressType    press_type,
                                               GimpDisplay           *display);
@@ -1138,7 +1142,7 @@ index 9f8407d..626eb19 100644
  static void   gimp_move_tool_button_release (GimpTool              *tool,
                                               const GimpCoords      *coords,
                                               guint32                time,
-@@ -91,6 +104,11 @@ static void   gimp_move_tool_oper_update    (GimpTool              *tool,
+@@ -91,6 +107,11 @@ static void   gimp_move_tool_oper_update    (GimpTool              *tool,
                                               GdkModifierType        state,
                                               gboolean               proximity,
                                               GimpDisplay           *display);
@@ -1150,7 +1154,7 @@ index 9f8407d..626eb19 100644
  static void   gimp_move_tool_cursor_update  (GimpTool              *tool,
                                               const GimpCoords      *coords,
                                               GdkModifierType        state,
-@@ -98,6 +116,17 @@ static void   gimp_move_tool_cursor_update  (GimpTool              *tool,
+@@ -98,6 +119,17 @@ static void   gimp_move_tool_cursor_update  (GimpTool              *tool,
  
  static void   gimp_move_tool_draw           (GimpDrawTool          *draw_tool);
  
@@ -1168,7 +1172,7 @@ index 9f8407d..626eb19 100644
  
  G_DEFINE_TYPE (GimpMoveTool, gimp_move_tool, GIMP_TYPE_DRAW_TOOL)
  
-@@ -132,10 +161,12 @@ gimp_move_tool_class_init (GimpMoveToolClass *klass)
+@@ -132,10 +164,12 @@ gimp_move_tool_class_init (GimpMoveToolClass *klass)
  
    tool_class->button_press   = gimp_move_tool_button_press;
    tool_class->button_release = gimp_move_tool_button_release;
@@ -1181,7 +1185,7 @@ index 9f8407d..626eb19 100644
    tool_class->is_destructive = FALSE;
  
    draw_tool_class->draw      = gimp_move_tool_draw;
-@@ -148,6 +179,8 @@ gimp_move_tool_init (GimpMoveTool *move_tool)
+@@ -148,6 +182,8 @@ gimp_move_tool_init (GimpMoveTool *move_tool)
  
    gimp_tool_control_set_snap_to            (tool->control, FALSE);
    gimp_tool_control_set_handle_empty_image (tool->control, TRUE);
@@ -1190,7 +1194,7 @@ index 9f8407d..626eb19 100644
    gimp_tool_control_set_tool_cursor        (tool->control,
                                              GIMP_TOOL_CURSOR_MOVE);
  
-@@ -158,6 +191,8 @@ gimp_move_tool_init (GimpMoveTool *move_tool)
+@@ -158,6 +194,8 @@ gimp_move_tool_init (GimpMoveTool *move_tool)
  
    move_tool->old_selected_layers = NULL;
    move_tool->old_selected_paths  = NULL;
@@ -1199,7 +1203,7 @@ index 9f8407d..626eb19 100644
  }
  
  static void
-@@ -165,6 +200,9 @@ gimp_move_tool_finalize (GObject *object)
+@@ -165,6 +203,9 @@ gimp_move_tool_finalize (GObject *object)
  {
    GimpMoveTool *move = GIMP_MOVE_TOOL (object);
  
@@ -1209,7 +1213,7 @@ index 9f8407d..626eb19 100644
    g_clear_pointer (&move->guides,              g_list_free);
    g_clear_pointer (&move->old_selected_layers, g_list_free);
    g_clear_pointer (&move->old_selected_paths,  g_list_free);
-@@ -172,6 +210,182 @@ gimp_move_tool_finalize (GObject *object)
+@@ -172,6 +213,215 @@ gimp_move_tool_finalize (GObject *object)
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
  
@@ -1286,6 +1290,39 @@ index 9f8407d..626eb19 100644
 +
 +  return ((state & gimp_get_extend_selection_mask ()) ||
 +          (g_list_length (sel) > 1 && g_list_find (sel, picked)));
++}
++
++/*  ChopGimp 4.6.1: in an animation, « Sélection automatique du calque » takes a layer
++ *  which does not move with the animated active one: the status bar
++ *  says so, and how to keep the active one (Ctrl, or the option)
++ *  (CHOPGIMP_NO_MOVE_ANIM_HINT: silent)
++ */
++static void
++chopgimp_move_anim_hint (GimpTool    *tool,
++                         GimpDisplay *display,
++                         GimpImage   *image,
++                         GList       *cur,
++                         GimpLayer   *picked)
++{
++  GimpLayer *active, *mover;
++
++  if (g_getenv ("CHOPGIMP_NO_MOVE_ANIM_HINT") || ! cur || cur->next ||
++      ! GIMP_IS_LAYER (cur->data) || ! chopgimp_anim_has_animation (image))
++    return;
++
++  active = chopgimp_anim_motion_target (cur->data);
++  mover  = chopgimp_anim_motion_target (picked);
++  if (! active || active == mover ||
++      ! (chopgimp_anim_is_animated (active) || chopgimp_anim_is_tweened (active)) ||
++      (mover && (chopgimp_anim_is_animated (mover) || chopgimp_anim_is_tweened (mover))))
++    return;
++
++  /*  a status bar message (a few seconds), never a message box  */
++  gimp_statusbar_push_temp (gimp_display_shell_get_statusbar (gimp_display_get_shell (display)),
++                            GIMP_MESSAGE_WARNING, "dialog-warning",
++                            _("Sélection auto. : « %s » remplace le calque animé « %s » "
++                              "(Ctrl+glisser pour le garder)"),
++                            gimp_object_get_name (picked), gimp_object_get_name (active));
 +}
 +
 +static void
@@ -1392,7 +1429,7 @@ index 9f8407d..626eb19 100644
  static void
  gimp_move_tool_button_press (GimpTool            *tool,
                               const GimpCoords    *coords,
-@@ -192,6 +406,117 @@ gimp_move_tool_button_press (GimpTool            *tool,
+@@ -192,6 +442,117 @@ gimp_move_tool_button_press (GimpTool            *tool,
    const gchar       *locked_message = NULL;
    GimpItem          *locked_item    = NULL;
  
@@ -1510,7 +1547,7 @@ index 9f8407d..626eb19 100644
    tool->display = display;
  
    move->floating_layer = NULL;
-@@ -243,10 +568,7 @@ gimp_move_tool_button_press (GimpTool            *tool,
+@@ -243,10 +604,7 @@ gimp_move_tool_button_press (GimpTool            *tool,
  
                return;
              }
@@ -1522,7 +1559,7 @@ index 9f8407d..626eb19 100644
              {
                if (gimp_image_get_floating_selection (image) &&
                    ! gimp_layer_is_floating_sel (layer))
-@@ -261,6 +583,47 @@ gimp_move_tool_button_press (GimpTool            *tool,
+@@ -261,16 +619,70 @@ gimp_move_tool_button_press (GimpTool            *tool,
  
                    return;
                  }
@@ -1559,6 +1596,7 @@ index 9f8407d..626eb19 100644
 +                    }
 +                  else if (! in_sel)
 +                    {
++                      chopgimp_move_anim_hint (tool, display, image, cur, layer);
 +                      new_sel = g_list_prepend (NULL, layer);
 +
 +                      move->old_selected_layers = g_list_copy (cur);
@@ -1570,7 +1608,12 @@ index 9f8407d..626eb19 100644
                else
                  {
                    GList *new_selected_layers = g_list_prepend (NULL, layer);
-@@ -271,6 +634,16 @@ gimp_move_tool_button_press (GimpTool            *tool,
+ 
++                  chopgimp_move_anim_hint (tool, display, image,
++                                           gimp_image_get_selected_layers (image), layer);
+                   move->old_selected_layers = g_list_copy (gimp_image_get_selected_layers (image));
+ 
+                   gimp_image_set_selected_layers (image, new_selected_layers);
                    g_list_free (new_selected_layers);
                  }
              }
@@ -1587,7 +1630,7 @@ index 9f8407d..626eb19 100644
            else
              {
                /*  no guide and no layer picked  */
-@@ -365,6 +738,43 @@ gimp_move_tool_button_press (GimpTool            *tool,
+@@ -365,6 +777,43 @@ gimp_move_tool_button_press (GimpTool            *tool,
              for (iter = selected_items; iter; iter = iter->next)
                if (gimp_item_is_position_locked (iter->data, &locked_item))
                locked_message = _("A selected layer's position is locked.");
@@ -1631,7 +1674,7 @@ index 9f8407d..626eb19 100644
            }
        }
        break;
-@@ -396,6 +806,14 @@ gimp_move_tool_button_press (GimpTool            *tool,
+@@ -396,6 +845,14 @@ gimp_move_tool_button_press (GimpTool            *tool,
  
    gimp_tool_control_activate (tool->control);
  
@@ -1646,7 +1689,7 @@ index 9f8407d..626eb19 100644
    gimp_edit_selection_tool_start (tool, display, coords,
                                    translate_mode,
                                    TRUE);
-@@ -415,6 +833,18 @@ gimp_move_tool_button_release (GimpTool              *tool,
+@@ -415,6 +872,18 @@ gimp_move_tool_button_release (GimpTool              *tool,
    GimpImage     *image  = gimp_display_get_image (display);
    gboolean       flush  = FALSE;
  
@@ -1665,7 +1708,7 @@ index 9f8407d..626eb19 100644
    gimp_tool_control_halt (tool->control);
  
    if (! config->move_tool_changes_active ||
-@@ -449,6 +879,35 @@ gimp_move_tool_button_release (GimpTool              *tool,
+@@ -449,6 +918,35 @@ gimp_move_tool_button_release (GimpTool              *tool,
  
    if (flush)
      gimp_image_flush (image);
@@ -1701,7 +1744,7 @@ index 9f8407d..626eb19 100644
  }
  
  static gboolean
-@@ -458,6 +917,10 @@ gimp_move_tool_key_press (GimpTool    *tool,
+@@ -458,6 +956,10 @@ gimp_move_tool_key_press (GimpTool    *tool,
  {
    GimpMoveOptions *options = GIMP_MOVE_TOOL_GET_OPTIONS (tool);
  
@@ -1712,7 +1755,7 @@ index 9f8407d..626eb19 100644
    return gimp_edit_selection_tool_translate (tool, kevent,
                                               options->move_type,
                                               display,
-@@ -474,54 +937,219 @@ gimp_move_tool_modifier_key (GimpTool        *tool,
+@@ -474,52 +976,217 @@ gimp_move_tool_modifier_key (GimpTool        *tool,
    GimpMoveTool    *move    = GIMP_MOVE_TOOL (tool);
    GimpMoveOptions *options = GIMP_MOVE_TOOL_GET_OPTIONS (tool);
  
@@ -1815,8 +1858,7 @@ index 9f8407d..626eb19 100644
 +
 +  return FALSE;
 +}
- 
--      if (state & GDK_MOD1_MASK)
++
 +/*  ChopGimp: redraw the controls right away when the image changes
 + *  (arrow keys, undo/redo, layer picked in the Layers panel…), not only
 + *  on the next mouse motion.
@@ -1840,7 +1882,8 @@ index 9f8407d..626eb19 100644
 +    {
 +      move->ctl_valid = FALSE;
 +      move->ctl_stamp = -1;
-+
+ 
+-      if (state & GDK_MOD1_MASK)
 +      if (gimp_draw_tool_is_active (draw_tool))
          {
 -          button_type = GIMP_TRANSFORM_TYPE_SELECTION;
@@ -1859,7 +1902,7 @@ index 9f8407d..626eb19 100644
 -          g_object_set (options, "move-type", button_type, NULL);
 -        }
 +      return;
-+    }
+     }
 +
 +  display = gimp_draw_tool_is_active (draw_tool) ? draw_tool->display
 +                                                 : move->ctl_display;
@@ -1927,9 +1970,9 @@ index 9f8407d..626eb19 100644
 +                        G_CALLBACK (chopgimp_move_undo_event), move);
 +      g_signal_connect (image, "selected-layers-changed",
 +                        G_CALLBACK (chopgimp_move_layers_changed), move);
-     }
- }
- 
++    }
++}
++
 +static gboolean
 +chopgimp_move_on_handle (GimpMoveTool     *move,
 +                         GimpDisplay      *display,
@@ -1955,12 +1998,10 @@ index 9f8407d..626eb19 100644
 +        return TRUE;
 +
 +  return FALSE;
-+}
-+
+ }
+ 
  static void
- gimp_move_tool_oper_update (GimpTool         *tool,
-                             const GimpCoords *coords,
-@@ -535,6 +1163,16 @@ gimp_move_tool_oper_update (GimpTool         *tool,
+@@ -535,6 +1202,16 @@ gimp_move_tool_oper_update (GimpTool         *tool,
    GimpImage        *image   = gimp_display_get_image (display);
    GList            *guides  = NULL;
  
@@ -1977,7 +2018,7 @@ index 9f8407d..626eb19 100644
    if (options->move_type == GIMP_TRANSFORM_TYPE_LAYER &&
        ! options->move_current                         &&
        gimp_display_shell_get_show_guides (shell)      &&
-@@ -547,6 +1185,30 @@ gimp_move_tool_oper_update (GimpTool         *tool,
+@@ -547,6 +1224,30 @@ gimp_move_tool_oper_update (GimpTool         *tool,
                                         FUNSCALEY (shell, snap_distance));
      }
  
@@ -2008,7 +2049,7 @@ index 9f8407d..626eb19 100644
    if (gimp_g_list_compare (guides, move->guides))
      {
        GimpDrawTool *draw_tool = GIMP_DRAW_TOOL (tool);
-@@ -586,6 +1248,14 @@ gimp_move_tool_cursor_update (GimpTool         *tool,
+@@ -586,6 +1287,14 @@ gimp_move_tool_cursor_update (GimpTool         *tool,
    GimpCursorModifier  modifier      = GIMP_CURSOR_MODIFIER_NONE;
    gint                snap_distance = display->config->snap_distance;
  
@@ -2023,7 +2064,7 @@ index 9f8407d..626eb19 100644
    if (options->move_type == GIMP_TRANSFORM_TYPE_PATH)
      {
        tool_cursor = GIMP_TOOL_CURSOR_PATHS;
-@@ -692,8 +1362,47 @@ gimp_move_tool_cursor_update (GimpTool         *tool,
+@@ -692,8 +1401,47 @@ gimp_move_tool_cursor_update (GimpTool         *tool,
  static void
  gimp_move_tool_draw (GimpDrawTool *draw_tool)
  {
@@ -2073,7 +2114,7 @@ index 9f8407d..626eb19 100644
  
    for (iter = move->guides; iter; iter = g_list_next (iter))
      {
-@@ -710,3 +1419,17 @@ gimp_move_tool_draw (GimpDrawTool *draw_tool)
+@@ -710,3 +1458,17 @@ gimp_move_tool_draw (GimpDrawTool *draw_tool)
        gimp_canvas_item_set_highlight (item, TRUE);
      }
  }

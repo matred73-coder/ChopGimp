@@ -6,7 +6,7 @@ Subject: [PATCH 22/24] ChopGimp T21: fonctions Photoshop diverses
 Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
 ---
  app/actions/edit-actions.c           |  17 +-
- app/actions/edit-commands.c          | 265 +++++++++++
+ app/actions/edit-commands.c          | 278 +++++++++++-
  app/actions/edit-commands.h          |   6 +
  app/app.c                            |   6 +
  app/config/gimpguiconfig.c           |   2 +-
@@ -30,7 +30,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2080 insertions(+), 239 deletions(-)
+ 25 files changed, 2092 insertions(+), 240 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -81,18 +81,19 @@ index 110b3cc..3b074c9 100644
    SET_SENSITIVE ("edit-fill-bg",            all_writable && have_no_groups);
    SET_SENSITIVE ("edit-fill-pattern",       all_writable && have_no_groups);
 diff --git a/app/actions/edit-commands.c b/app/actions/edit-commands.c
-index 78a5b9c..265950f 100644
+index 78a5b9c..1a502f9 100644
 --- a/app/actions/edit-commands.c
 +++ b/app/actions/edit-commands.c
-@@ -42,6 +42,7 @@
+@@ -42,6 +42,8 @@
  #include "core/gimpimage.h"
  #include "core/gimpimage-undo.h"
  #include "core/gimprasterizable.h"
++#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-layer-grow.h"
  
  #include "path/gimppath-import.h"
  #include "path/gimpvectorlayer.h"
-@@ -55,6 +56,12 @@
+@@ -55,6 +57,12 @@
  #include "widgets/gimpmessagedialog.h"
  #include "widgets/gimpwidgets-utils.h"
  #include "widgets/gimpwindowstrategy.h"
@@ -105,7 +106,7 @@ index 78a5b9c..265950f 100644
  
  #include "display/gimpdisplay.h"
  #include "display/gimpdisplayshell.h"
-@@ -62,9 +69,15 @@
+@@ -62,9 +70,15 @@
  
  #include "tools/gimptools-utils.h"
  #include "tools/tool_manager.h"
@@ -121,7 +122,7 @@ index 78a5b9c..265950f 100644
  
  #include "gimp-intl.h"
  
-@@ -90,6 +103,90 @@ static void       copy_named_visible_buffer_callback (GtkWidget     *widget,
+@@ -90,6 +104,90 @@ static void       copy_named_visible_buffer_callback (GtkWidget     *widget,
  
  /*  public functions  */
  
@@ -212,7 +213,7 @@ index 78a5b9c..265950f 100644
  void
  edit_undo_cmd_callback (GimpAction *action,
                          GVariant   *value,
-@@ -230,6 +327,60 @@ edit_cut_cmd_callback (GimpAction *action,
+@@ -230,6 +328,60 @@ edit_cut_cmd_callback (GimpAction *action,
    GError       *error = NULL;
    return_if_no_drawables (image, drawables, data);
  
@@ -273,7 +274,7 @@ index 78a5b9c..265950f 100644
    for (iter = drawables; iter; iter = iter->next)
      if (! check_drawable_alpha (iter->data, data))
        {
-@@ -288,6 +439,14 @@ edit_copy_cmd_callback (GimpAction *action,
+@@ -288,6 +440,14 @@ edit_copy_cmd_callback (GimpAction *action,
    copy = gimp_edit_copy (image, drawables, action_data_get_context (data),
                           FALSE, &error);
  
@@ -288,7 +289,7 @@ index 78a5b9c..265950f 100644
    if (copy)
      {
        GimpDisplay *display = action_data_get_display (data);
-@@ -369,6 +528,79 @@ edit_paste_cmd_callback (GimpAction *action,
+@@ -369,6 +529,79 @@ edit_paste_cmd_callback (GimpAction *action,
    if (! display)
      return;
  
@@ -368,7 +369,28 @@ index 78a5b9c..265950f 100644
    switch (paste_type)
      {
      case GIMP_PASTE_TYPE_FLOATING:
-@@ -545,6 +777,23 @@ edit_clear_cmd_callback (GimpAction *action,
+@@ -390,9 +623,19 @@ edit_paste_cmd_callback (GimpAction *action,
+     case GIMP_PASTE_TYPE_NEW_LAYER_OR_FLOATING_IN_PLACE:
+       drawables = gimp_image_get_selected_drawables (image);
+ 
++      /*  ChopGimp 4.6.0: on a cell of an animated layer, the paste floats
++       *  over the cell (anchored into it), a new layer would be a stray
++       *  cell of the animated layer, at a wrong frame
++       *  (CHOPGIMP_NO_ANIM_PASTE_INTO_CELL: a new layer, as before)
++       */
+       if (drawables &&
+          (g_list_length (drawables) == 1) &&
+-          GIMP_IS_LAYER_MASK (drawables->data))
++          (GIMP_IS_LAYER_MASK (drawables->data) ||
++           (GIMP_IS_LAYER (drawables->data) &&
++            ! gimp_viewable_get_children (GIMP_VIEWABLE (drawables->data)) &&
++            chopgimp_anim_group_of (drawables->data) &&
++            chopgimp_anim_group_of (drawables->data) != drawables->data &&
++            ! g_getenv ("CHOPGIMP_NO_ANIM_PASTE_INTO_CELL"))))
+         {
+           converted_type = (paste_type == GIMP_PASTE_TYPE_NEW_LAYER_OR_FLOATING ||
+                             paste_type == GIMP_PASTE_TYPE_NEW_MERGED_LAYER_OR_FLOATING) ?
+@@ -545,6 +788,23 @@ edit_clear_cmd_callback (GimpAction *action,
  
    return_if_no_drawables (image, drawables, data);
  
@@ -392,7 +414,7 @@ index 78a5b9c..265950f 100644
    for (iter = drawables; iter; iter = iter->next)
      /* Return if any has a locked alpha. */
      if (! check_drawable_alpha (iter->data, data))
-@@ -648,7 +897,23 @@ edit_fill_cmd_callback (GimpAction *action,
+@@ -648,7 +908,23 @@ edit_fill_cmd_callback (GimpAction *action,
              }
            else
              {

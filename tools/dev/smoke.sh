@@ -6,7 +6,7 @@ rm -rf "$D"; mkdir -p "$D/cfg"
 mkdir -p "$D/cfg/ia-modeles"; cp $DEV/models/u2netp.onnx "$D/cfg/ia-modeles/u2netp.onnx"; cp $DEV/models/super-resolution-10.onnx "$D/cfg/ia-modeles/superres.onnx"; echo '{"segmentation": "u2netp"}' > "$D/cfg/ia-modeles/reglages.json"
 timeout 600 flatpak run --env=GIMP3_DIRECTORY=$D/cfg --env=SMOKE_OUT=$D/out.txt --env=SMOKE_TMP=$D/tmp \
   --filesystem=$D --filesystem=$HOME/DOCKER/photogimp-pro:ro \
-  --command=gimp-console-3.2 org.cen_na.ChopGimp -i --batch-interpreter=python-fu-eval \
+  --command=gimp-console-3.2 ${CHOPGIMP_REF:-org.cen_na.ChopGimp} -i --batch-interpreter=python-fu-eval \
   -b "exec(open('$HOME/DOCKER/photogimp-pro/tools/smoke_test.py').read())" > $D/log.txt 2>&1
 # 3.31.0 (lot 4b) : le PSD exporté relu par un lecteur indépendant (psd-tools)
 V=$DEV/venv-psd-tools

@@ -23,7 +23,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/paint/gimpmybrushoptions.h       |  22 +
  app/paint/gimpmybrushsurface.c       |  68 ++-
  app/paint/gimpmybrushsurface.h       |  10 +
- app/paint/gimppaintcore.c            |  44 +-
+ app/paint/gimppaintcore.c            |  58 ++-
  app/paint/gimppaintcore.h            |   6 +
  app/paint/gimppaintoptions.c         | 118 ++++-
  app/paint/gimppaintoptions.h         |  16 +
@@ -45,7 +45,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/tools/gimppainttool.c            | 288 ++++++++++-
  app/tools/gimppainttool.h            |   8 +
  app/tools/gimpsmudgetool.c           |   4 +
- 36 files changed, 3617 insertions(+), 80 deletions(-)
+ 36 files changed, 3629 insertions(+), 82 deletions(-)
  create mode 100644 app/display/chopgimp-popup-palette.c
  create mode 100644 app/display/chopgimp-popup-palette.h
  create mode 100644 app/tools/chopgimp-spothealtool.c
@@ -1953,18 +1953,19 @@ index 7513aa2..89b9137 100644
 +
  #endif  /*  __GIMP_MYBRUSH_SURFACE_H__  */
 diff --git a/app/paint/gimppaintcore.c b/app/paint/gimppaintcore.c
-index 408b9f3..73e04e3 100644
+index 408b9f3..35b65df 100644
 --- a/app/paint/gimppaintcore.c
 +++ b/app/paint/gimppaintcore.c
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,8 @@
  #include "core/gimpprojection.h"
  #include "core/gimpsymmetry.h"
  #include "core/gimptempbuf.h"
 +#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-rig.h"
  
  #include "gimppaintcore.h"
  #include "gimppaintcoreundo.h"
-@@ -388,6 +389,9 @@ gimp_paint_core_start (GimpPaintCore     *core,
+@@ -388,6 +390,9 @@ gimp_paint_core_start (GimpPaintCore     *core,
                                             sizeof (GimpCoords),
                                             STROKE_BUFFER_INIT_SIZE);
  
@@ -1974,8 +1975,24 @@ index 408b9f3..73e04e3 100644
    /* remember the last stroke's endpoint for later undo */
    core->start_coords = core->last_coords;
    core->cur_coords   = *coords;
-@@ -936,7 +940,11 @@ gimp_paint_core_expand_drawable (GimpPaintCore    *core,
-   if (!gimp_paint_core_get_show_all (core) && outside_image)
+@@ -921,6 +926,11 @@ gimp_paint_core_expand_drawable (GimpPaintCore    *core,
+ 
+   expand_amount = options->expand_amount;
+   show_all      = gimp_paint_core_get_show_all (core);
++  /*  ChopGimp 4.6.1: a cell under a motion is painted where it is before
++   *  the motion: it may grow out of the canvas (the stroke was cut)
++   */
++  if (! show_all && chopgimp_rig_paint_moved (drawable))
++    show_all = TRUE;
+   outside_image = x2 < -drawable_offset_x || x1 > image_width - drawable_offset_x ||
+                   y2 < -drawable_offset_y || y1 > image_height - drawable_offset_y;
+ 
+@@ -933,10 +943,14 @@ gimp_paint_core_expand_drawable (GimpPaintCore    *core,
+   else
+     return FALSE;
+ 
+-  if (!gimp_paint_core_get_show_all (core) && outside_image)
++  if (! show_all && outside_image)
      return FALSE;
  
 -  if (!options->expand_use)
@@ -1987,7 +2004,20 @@ index 408b9f3..73e04e3 100644
      return FALSE;
  
    if (x1 < 0)
-@@ -1667,6 +1675,40 @@ gimp_paint_core_smooth_coords (GimpPaintCore    *core,
+@@ -1008,7 +1022,11 @@ gimp_paint_core_expand_drawable (GimpPaintCore    *core,
+       GeglColor    *color;
+       GimpPattern  *pattern;
+       GimpContext  *context   = GIMP_CONTEXT (options);
+-      GimpFillType  fill_type = options->expand_fill_type;
++      /*  ChopGimp 4.6.1: a cell growing without « Agrandir les calques »
++       *  (10.5) grows with transparency, never with a color (blocks)
++       */
++      GimpFillType  fill_type = options->expand_use ? options->expand_fill_type :
++                                                      GIMP_FILL_TRANSPARENT;
+       gboolean      context_has_image;
+       GimpFillType  mask_fill_type;
+       GeglBuffer   *undo_buffer;
+@@ -1667,6 +1685,40 @@ gimp_paint_core_smooth_coords (GimpPaintCore    *core,
    if (core->stroke_buffer == NULL)
      return; /* Paint core has not initialized yet */
  

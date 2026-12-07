@@ -1079,29 +1079,23 @@
                         "../patches/gimp-3.2.8/0023-ChopGimp-T22-menus-Satin-Incrustation-de-motif-tradu.patch",
                         "../patches/gimp-3.2.8/0024-ChopGimp-T23-animation-et-BD.patch"
                     ]
-                },
-                {
-                    "type": "file",
-                    "path": "../tools/dev/pgo_train.py"
                 }
             ],
-            "buildsystem": "simple",
+            "buildsystem": "meson",
+            "config-opts": [
+                "-Dicc-directory=/run/host/usr/share/color/icc/",
+                "-Dgi-docgen=disabled",
+                "-Dcheck-update=no",
+                "-Denable-default-bin=enabled",
+                "-Dbuild-id=org.cen_na.ChopGimp.flatpak"
+            ],
             "post-install": [
                 "for gimp_api_version in ${FLATPAK_DEST}/share/gimp/*; do install -d $gimp_api_version/help; done"
             ],
             "build-options": {
                 "cflags": "-fno-semantic-interposition",
                 "cxxflags": "-fno-semantic-interposition"
-            },
-            "build-commands": [
-                "CFLAGS=\"$CFLAGS -fprofile-generate -fprofile-update=atomic\" CXXFLAGS=\"$CXXFLAGS -fprofile-generate -fprofile-update=atomic\" LDFLAGS=\"$LDFLAGS -fprofile-generate -fprofile-update=atomic -Wl,--exclude-libs,libgcov.a\" meson setup _pgo --prefix=${FLATPAK_DEST} --libdir=${FLATPAK_DEST}/lib -Dwrap_mode=nodownload '-Dicc-directory=/run/host/usr/share/color/icc/' '-Dgi-docgen=disabled' '-Dcheck-update=no' '-Denable-default-bin=enabled' '-Dbuild-id=org.cen_na.ChopGimp.flatpak' '-Db_lto=true'",
-                "ninja -C _pgo -j${FLATPAK_BUILDER_N_JOBS} install",
-                "mkdir -p _train/home _train/cfg && echo '(num-processors 2)' > _train/cfg/gimprc && for pass in 1 2; do HOME=$PWD/_train/home GIMP3_DIRECTORY=$PWD/_train/cfg PGO_DIR=$PWD/_train PGO_SIZE=1000 XDG_CONFIG_HOME=$PWD/_train/home/.config XDG_CACHE_HOME=$PWD/_train/home/.cache GI_TYPELIB_PATH=${FLATPAK_DEST}/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH} timeout 1800 ${FLATPAK_DEST}/bin/gimp-console-3.2 -i --quit --batch-interpreter=python-fu-eval -b \"exec(open('pgo_train.py').read())\" > _train/console-$pass.log 2>&1 || { echo \"PGO : passe $pass incomplète\"; tail -30 _train/console-$pass.log; }; cat _train/pgo_train.log || true; done",
-                "echo \"PGO : $(find _pgo -name '*.gcda' | wc -l) profils\"",
-                "meson configure _pgo -Dc_args=\"$CFLAGS -fprofile-use -fprofile-partial-training -Wno-missing-profile\" -Dcpp_args=\"$CXXFLAGS -fprofile-use -fprofile-partial-training -Wno-missing-profile\" -Dc_link_args=\"$LDFLAGS -fprofile-use -fprofile-partial-training -Wno-missing-profile\" -Dcpp_link_args=\"$LDFLAGS -fprofile-use -fprofile-partial-training -Wno-missing-profile\"",
-                "ninja -C _pgo -j${FLATPAK_BUILDER_N_JOBS} install",
-                "rm -rf _train"
-            ]
+            }
         },
         {
             "name": "resynthesizer",

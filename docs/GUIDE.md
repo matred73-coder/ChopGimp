@@ -232,10 +232,10 @@ bleu = image par image, vert = mouvement, violet = vectoriel, orange = texte.
 Tout tient sur une barre au-dessus de la grille :
 - transport (début, clé précédente, image précédente, lire, arrêter…, boucle ⟳,
   aller-retour ⇄, feuilleter), **Image**, temps, **i/s**, **● Enreg.**, **1:1** ;
-- **+ Calque ▾** : calque animé, brouillon, convertir le calque sélectionné,
-  substitution (aussi au clic droit dans la ligne de temps) ;
-- **Ajouter ▾** : Mouvement, Effets, Caméra, Son, Pose, Automatismes, Préréglages,
-  Contrôleurs, chacun en sous-menu (‹ pour revenir) ;
+- **+ Calque ▾** : **Animer ce calque**, calque animé, brouillon, convertir le calque
+  sélectionné, substitution (aussi au clic droit dans la ligne de temps) ;
+- **Ajouter ▾** : Animer ce calque, puis Mouvement, Effets, Caméra, Son, Pose,
+  Automatismes, Préréglages, Contrôleurs, chacun en sous-menu (‹ pour revenir) ;
 - **◐** pelure d'oignon, **Affichage ▾** (pivots et trajectoires, marges de sécurité,
   lecture en cache, **plage de lecture**, **Ajuster** : toute la plage dans la vue) ;
 - le zoom horizontal, à droite.
@@ -245,6 +245,12 @@ nom, **valeur** (un clic dessus pour la taper : une clé est posée à l'image c
 et **⏱** ; leurs clés sont sur la même ligne de la grille. Les effets animés et la
 caméra (centre du cadre, zoom, rotation) ont aussi leurs sous-lignes. Les images
 (nouvelle, dupliquer, supprimer, insérer, retirer) sont au clic droit sur une cellule.
+Le **clic droit** commence par les actions courantes : **Animer ce calque**, puis
+Mouvement, Effets animés, Préréglages, Caméra, Son (ouvrent la page d'Ajouter ▾).
+La ligne du **calque actif** est surlignée (bandeau bleu, nom en gras) ; s'il n'est pas
+encore animé, son nom s'affiche sous les lignes (« Calque actif : … (pas animé) ») :
+vérifiez-le avant d'animer. L'infobulle de la grille résume les gestes en 4 lignes ;
+sans image ouverte, la ligne de temps propose **Nouvelle image…**.
 Pour retrouver l'ancienne disposition (barre de propriétés et quatre rangées) :
 lancer ChopGimp avec `CHOPGIMP_NO_TIMELINE_COMPACT=1`.
 
@@ -264,11 +270,21 @@ Sur une image sans animation, trois gros boutons s'affichent au milieu de la gri
 4. **Espace** : lire / arrêter. ← → : image par image.
 Clic droit sur une cellule ▮ : exposer en 2 ou en 3, dupliquer, inverser, répéter,
 brouillon (bleu, jamais exporté), convertir, substitution.
+**Durée d'une image** : glissez la petite poignée au bout de sa cellule (le pointeur
+devient ↔) ; les images suivantes se décalent (une seule annulation). Raccourcie, la
+dernière image laisse une cellule vide : le calque disparaît ensuite. Clic droit >
+**Prolonger jusqu'à la fin de la séquence**. Quand la séquence s'allonge (règle, Fin
+de la plage), ChopGimp propose de prolonger la dernière image des calques qui
+s'arrêtaient pile à la fin.
+Le **▸** d'une ligne bleue (image par image) déplie Position, Rotation, Échelle et
+Opacité : leur ⏱ crée le mouvement du calque animé entier dès le premier clic.
 Un calque image par image peut aussi bouger : déplacer une de ses images (outil
 Déplacement avec ● Enreg., valeurs de ses propriétés) pose la clé sur le calque
 animé entier, jamais sur l'image seule.
 
 ### Faire bouger un calque
+Le plus simple : sélectionnez le calque, puis **Animer ce calque** (+ Calque ▾ ou clic
+droit) : une clé ◆ est posée et ses propriétés se déplient. En détail :
 1. Sélectionnez le calque, placez la tête de lecture (cliquez sur la règle ; un clic
    au-delà de la plage de lecture l'agrandit jusque-là).
 2. Cliquez le **⏱** de la propriété (Position, Rotation, Échelle, Opacité, effet…) :
@@ -277,6 +293,10 @@ animé entier, jamais sur l'image seule.
    valeur de la sous-ligne, ou réglage de l'effet) : nouvelle clé.
 4. **● Enreg.** (cadre rouge autour de l'image) : tout geste pose la clé tout seul,
    flèches du clavier comprises ; changer le mode d'un calque pose une clé de mode.
+
+Outil Déplacement en « Sélection automatique du calque » : si le clic prend un calque
+non animé à la place du calque animé actif, la barre d'état le signale ; **Ctrl+glisser**
+déplace le calque actif sans en changer (ou choisissez « Déplacer le calque actif »).
 
 Les clés : glisser pour déplacer, **Maj** pour en prendre plusieurs, **Alt+glisser**
 pour dupliquer, Ctrl+C / Ctrl+V (pointeur sur la ligne de temps ; ailleurs, ce sont

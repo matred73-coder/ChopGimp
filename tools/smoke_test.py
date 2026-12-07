@@ -6208,6 +6208,236 @@ try:
     except Exception:
         report(False, "4.6.0 Mouvement en translation", traceback.format_exc().replace("\n", " | ")[:300])
 
+    # 4.6.1 — défauts de la 4.6.0 : peinture sur un calque en mouvement,
+    # lecture (fermeture), vitesse, coller une image (tenue, autre calque
+    # animé), Alt+N / collage flottant sur une cellule
+    try:
+        def acmd6(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def ptext6(it, name):
+            p = it.get_parasite(name)
+            return bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0") if p else ""
+
+        def starts6(group):
+            return sorted(int(ptext6(k, "chopgimp-anim-start") or -1) for k in group.get_children())
+
+        Gimp.context_push()
+        im6 = Gimp.Image.new(200, 150, Gimp.ImageBaseType.RGB)
+        bg6 = Gimp.Layer.new(im6, "Fond", 200, 150, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im6.insert_layer(bg6, None, 0)
+        bg6.fill(Gimp.FillType.WHITE)
+        g6 = Gimp.Item.get_by_id(int(acmd6(im6, "new")))
+        k0 = g6.get_children()[0]
+        Gimp.context_set_foreground(color(1, 0, 0))
+        im6.select_rectangle(Gimp.ChannelOps.REPLACE, 20, 60, 30, 30)
+        k0.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.Selection.none(im6)
+        k10 = Gimp.Item.get_by_id(int(acmd6(im6, "key:10:1", g6)))
+        acmd6(im6, "record-affine:0:1:0:0:1:0:0", g6)
+        acmd6(im6, "record-affine:10:1:0:0:1:100:0", g6)
+        acmd6(im6, "frame:5")                       # le calque est déplacé
+
+        # 1. la peinture tombe sous le pinceau (coordonnées inverses du
+        #    mouvement), la cellule grandit hors du cadre, aucune autre
+        #    cellule ni aucun autre pixel ne bouge (octet par octet)
+        xy1 = acmd6(im6, "paint-xy:60:75", k0)
+        xy2 = acmd6(im6, "paint-xy:30:75", k0)
+        before0 = layer_bytes(k0)
+        before10 = layer_bytes(k10)
+        Gimp.context_set_foreground(color(0, 0, 0))
+        Gimp.context_set_brush_size(5.0)
+        sx = 60.0 - float(xy1.split(":")[0]) if xy1 else 0.0
+        x1, x2 = 60.0 - sx, 30.0 - sx                # sous le pinceau, hors cadre
+        Gimp.pencil(k0, [x1, 75.0, x2, 75.0])
+        after0 = layer_bytes(k0)
+        (ox, oy), w0, h0, px0 = after0
+        (bx, by), bw, bh, bpx = before0
+        bad = 0
+        for j in range(h0):
+            for i in range(w0):
+                x, y = i + ox, j + oy
+                p = px0[4 * (j * w0 + i): 4 * (j * w0 + i) + 4]
+                stroke = abs(y - 75) <= 4 and x2 - 5 <= x <= x1 + 5
+                if stroke:
+                    continue
+                if bx <= x < bx + bw and by <= y < by + bh:
+                    q = 4 * ((y - by) * bw + (x - bx))
+                    if p != bpx[q:q + 4]:
+                        bad += 1
+                elif p[3] != 0:
+                    bad += 1
+        inked = rgba_at(k0, int((x1 + x2) / 2), 75)
+        report(sx > 0 and xy2 == "%.2f:75.00" % x2 and ox < 0 and bad == 0 and
+               layer_bytes(k10) == before10 and inked[3] == 255 and inked[:3] == (0, 0, 0),
+               "4.6.1 Peinture sur un calque en mouvement : sous le pinceau, hors cadre, cellules intactes",
+               "xy=%s %s off=%d bad=%d encre=%s" % (xy1, xy2, ox, bad, inked))
+
+        # 2. lecture arrêtée par la fermeture de l'image (plus de minuterie
+        #    sur une image détruite)
+        im7 = im6.duplicate()
+        ok_play = acmd6(im7, "play:1") == "1"
+        time.sleep(0.6)
+        im7.delete()
+        time.sleep(0.4)
+        alive = acmd6(im6, "draftable") is not None
+        report(ok_play and alive, "4.6.1 Lecture puis fermeture de l'image : pas de plantage",
+               "lecture=%s vivant=%s" % (ok_play, alive))
+
+        # 3. vitesse : un calque en mouvement reste rendu en brouillon
+        #    (niveaux de mipmap) pendant un geste et pour le précalcul
+        report(acmd6(im6, "draftable") == "1",
+               "4.6.1 Calque en mouvement : rendu par niveaux (glisser, précalcul de la lecture)",
+               str(acmd6(im6, "draftable")))
+
+        # 4. coller l'image dans la tenue de la cellule précédente : elle
+        #    s'arrête juste avant, elle ne disparaît pas
+        r4 = acmd6(im6, "paste-key:%d:4" % k10.get_id(), g6)
+        acmd6(im6, "frame:3")
+        v3 = [k.get_name() for k in g6.get_children() if k.get_visible()]
+        acmd6(im6, "frame:4")
+        v4 = [k.get_name() for k in g6.get_children() if k.get_visible()]
+        report(r4 is not None and starts6(g6) == [0, 4, 10] and v3 == [k0.get_name()] and
+               len(v4) == 1 and v4 != v3,
+               "4.6.1 Coller l'image dans une tenue : la cellule précédente s'arrête juste avant",
+               "%s 3=%s 4=%s" % (starts6(g6), v3, v4))
+
+        # 5. coller une image dans un AUTRE calque animé : une copie, une
+        #    seule étape d'annulation
+        im6.set_selected_layers([bg6])
+        g7 = Gimp.Item.get_by_id(int(acmd6(im6, "new")))
+        s6 = starts6(g6)
+        r5 = acmd6(im6, "paste-key:%d:6" % k0.get_id(), g7)
+        k5 = Gimp.Item.get_by_id(int(r5)) if r5 else None
+        report(k5 is not None and k5.get_parent().get_id() == g7.get_id() and
+               6 in starts6(g7) and starts6(g6) == s6 and layer_bytes(k5)[3] == layer_bytes(k0)[3],
+               "4.6.1 Coller l'image dans un autre calque animé (copie de la cellule)",
+               "%s / %s" % (starts6(g7), starts6(g6)))
+
+        # 6. Alt+N sur le calque animé sélectionné (il devient actif), et un
+        #    collage flottant sur sa cellule : enregistré, relu dans le bon
+        #    calque animé (le chargeur XCF le croyait au premier niveau)
+        im6.set_selected_layers([g7])
+        kn = acmd6(im6, "key:8", g7)
+        sel = im6.get_selected_layers()
+        Gimp.edit_copy([k0])
+        fl = Gimp.edit_paste(Gimp.Item.get_by_id(int(kn)), False) if kn else None
+        p6 = os.path.join(GLib.get_tmp_dir(), "chopgimp-smoke-461.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im6, Gio.File.new_for_path(p6), None)
+        ir = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(p6))
+
+        def tree(im):
+            return [(l.get_name(), sorted(c.get_name() for c in l.get_children()) if l.is_group() else None)
+                    for l in im.get_layers()]
+        same6 = tree(ir) == tree(im6)
+        report(kn is not None and len(sel) == 1 and sel[0].get_id() == int(kn) and fl and same6,
+               "4.6.1 Alt+N sur le calque animé choisi, collage flottant enregistré et relu en place",
+               "sel=%s %s" % ([s.get_name() for s in sel], tree(ir)[:2]))
+        ir.delete()
+        os.remove(p6)
+        im6.delete()
+        Gimp.context_pop()
+    except Exception:
+        report(False, "4.6.1 Défauts de la 4.6.0", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.1 — ligne de temps, ergonomie (essais d'un débutant) : Animer ce
+    # calque, ▸ des lignes image par image, durée des cellules, sans image,
+    # infobulle courte, calque actif en évidence, aide de l'outil Déplacement
+    try:
+        def acmd7(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def ptext7(it, name):
+            p = it.get_parasite(name)
+            return bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0") if p else ""
+
+        def starts7(group):
+            return sorted(int(ptext7(k, "chopgimp-anim-start") or -1) for k in group.get_children())
+
+        repo7 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        src7 = os.path.join(repo7, "build", "gimp-src", "app")
+        tl7 = open(os.path.join(src7, "widgets", "chopgimp-timeline.c"), encoding="utf-8").read()
+        mv7 = open(os.path.join(src7, "tools", "gimpmovetool.c"), encoding="utf-8").read()
+
+        im8 = Gimp.Image.new(200, 150, Gimp.ImageBaseType.RGB)
+        bg8 = Gimp.Layer.new(im8, "Fond", 200, 150, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im8.insert_layer(bg8, None, 0)
+        bg8.fill(Gimp.FillType.WHITE)
+        ball = Gimp.Layer.new(im8, "Balle", 40, 40, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im8.insert_layer(ball, None, 0)
+        ball.fill(Gimp.FillType.WHITE)
+        acmd7(im8, "settings:24:0:23")
+
+        # 1. « Animer ce calque » : une clé de mouvement, une étape
+        #    d'annulation ; un calque déjà animé reste tel quel
+        a1 = acmd7(im8, "animate-layer:0", ball)
+        tw1 = ptext7(ball, "chopgimp-anim-tween") != ""
+        a2 = acmd7(im8, "animate-layer:0", ball)
+        u1 = acmd7(im8, "undo")
+        tw0 = ptext7(ball, "chopgimp-anim-tween") == ""
+        report(a1 == str(ball.get_id()) and tw1 and a2 == a1 and u1 == "1" and tw0 and
+               "CHOPGIMP_NO_ANIMATE_LAYER" in tl7 and '"animate"' in tl7 and
+               "M_ADD_PAGE" in tl7,
+               "4.6.1 Animer ce calque : clé de mouvement en un geste, aussi au clic droit et dans + Calque",
+               "id=%s/%s tween=%s annulé=%s" % (a1, a2, tw1, tw0))
+
+        # 2. ▸ d'une ligne image par image : le ⏱ d'une propriété crée le
+        #    mouvement du calque animé (pas de la cellule)
+        im8.set_selected_layers([bg8])
+        g8 = Gimp.Item.get_by_id(int(acmd7(im8, "new")))
+        k80 = g8.get_children()[0]
+        k80.fill(Gimp.FillType.FOREGROUND)
+        a3 = acmd7(im8, "animate-layer:0", k80)
+        report(a3 == str(g8.get_id()) and ptext7(g8, "chopgimp-anim-tween") != "" and
+               ptext7(k80, "chopgimp-anim-tween") == "" and "CHOPGIMP_NO_ANIM_ROW_PROPS" in tl7 and
+               "anim_row_props" in tl7,
+               "4.6.1 ▸ des lignes image par image : Position, Rotation, Échelle, Opacité (⏱ = mouvement)",
+               "cible=%s groupe=%s" % (a3, g8.get_id()))
+        acmd7(im8, "undo")
+
+        # 3. durée d'une cellule (poignée), « Prolonger jusqu'à la fin »,
+        #    séquence allongée : la dernière image des calques suit
+        acmd7(im8, "key:4:1", g8)
+        d1 = acmd7(im8, "duration:0:6", g8)
+        s1 = starts7(g8)
+        acmd7(im8, "undo")
+        s1u = starts7(g8)
+        d2 = acmd7(im8, "duration:4:3", g8)
+        s2 = starts7(g8)
+        e1 = acmd7(im8, "extend-end:5", g8)
+        s3 = starts7(g8)
+        acmd7(im8, "key:24", g8)                    # fin du calque juste après la séquence
+        n0 = acmd7(im8, "extend-last:23:47:0")
+        n1 = acmd7(im8, "extend-last:23:47:1")
+        s4 = starts7(g8)
+        report(d1 == "1" and s1 == [0, 6] and s1u == [0, 4] and d2 == "1" and s2 == [0, 4, 7] and
+               e1 == "1" and s3 == [0, 4] and n0 == "1" and n1 == "1" and s4 == [0, 4, 48] and
+               "CHOPGIMP_NO_CELL_HANDLE" in open(os.path.join(src7, "core", "chopgimp-animation.c"),
+                                                 encoding="utf-8").read() and
+               "CHOPGIMP_NO_EXTEND_LAST_PROPOSE" in tl7,
+               "4.6.1 Durée d'une cellule (poignée), prolonger jusqu'à la fin, séquence allongée",
+               "%s %s %s %s %s n=%s/%s" % (s1, s1u, s2, s3, s4, n0, n1))
+        im8.delete()
+
+        # 4. à 7. : l'interface (vérifiée au banc graphique) et ses interrupteurs
+        tip = re.search(r'CHOPGIMP_NO_SHORT_TIMELINE_TIP.*?_\(((?:\s*"[^"]*")+)\)', tl7, re.S)
+        tip = "".join(re.findall(r'"([^"]*)"', tip.group(1))) if tip else ""
+        report("Ouvrez ou créez une image pour animer" in tl7 and "CHOPGIMP_NO_TIMELINE_NO_IMAGE" in tl7
+               and '"image-new"' in tl7,
+               "4.6.1 Sans image : message centré et bouton Nouvelle image")
+        report(tip.count("\\n") == 3 and "5 bis" in tip and len(tip) < 400,
+               "4.6.1 Infobulle de la ligne de temps : 4 lignes et renvoi au guide", "%d car." % len(tip))
+        report("CHOPGIMP_NO_ACTIVE_ROW_HIGHLIGHT" in tl7 and "Calque actif : « %s » (pas animé)" in tl7,
+               "4.6.1 Calque actif mis en évidence (bandeau, gras ; nommé s'il n'est pas animé)")
+        report("CHOPGIMP_NO_MOVE_ANIM_HINT" in mv7 and "chopgimp_move_anim_hint (tool" in mv7,
+               "4.6.1 Outil Déplacement : aide quand la sélection automatique prend un autre calque")
+    except Exception:
+        report(False, "4.6.1 Ligne de temps (ergonomie)", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

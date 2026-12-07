@@ -12,17 +12,17 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/actions/animation-commands.h            |   52 +
  app/core/chopgimp-animation-auto.c          | 2567 ++++++
  app/core/chopgimp-animation-auto.h          |  321 +
- app/core/chopgimp-animation-deform.c        | 2376 ++++++
+ app/core/chopgimp-animation-deform.c        | 2376 +++++
  app/core/chopgimp-animation-deform.h        |  275 +
- app/core/chopgimp-animation-ik.c            | 1438 ++++
+ app/core/chopgimp-animation-ik.c            | 1438 +++
  app/core/chopgimp-animation-ik.h            |  189 +
- app/core/chopgimp-animation-rig.c           | 2914 +++++++
- app/core/chopgimp-animation-rig.h           |  273 +
- app/core/chopgimp-animation.c               | 3218 +++++++
- app/core/chopgimp-animation.h               |  432 +
+ app/core/chopgimp-animation-rig.c           | 3032 +++++++
+ app/core/chopgimp-animation-rig.h           |  281 +
+ app/core/chopgimp-animation.c               | 3517 ++++++++
+ app/core/chopgimp-animation.h               |  452 +
  app/display/chopgimp-canvasonion.c          |  541 ++
  app/display/chopgimp-canvasonion.h          |   23 +
- app/display/chopgimp-canvasrig.c            | 1419 ++++
+ app/display/chopgimp-canvasrig.c            | 1679 ++++
  app/display/chopgimp-canvasrig.h            |   24 +
  app/operations/chopgimp-operationbones.c    |  568 ++
  app/operations/chopgimp-operationbones.h    |   38 +
@@ -39,9 +39,9 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/widgets/chopgimp-animauto.h             |   59 +
  app/widgets/chopgimp-rigpopover.c           | 1218 +++
  app/widgets/chopgimp-rigpopover.h           |   37 +
- app/widgets/chopgimp-timeline.c             | 8356 +++++++++++++++++++
+ app/widgets/chopgimp-timeline.c             | 9003 +++++++++++++++++++
  app/widgets/chopgimp-timeline.h             |   26 +
- 33 files changed, 32528 insertions(+)
+ 33 files changed, 33880 insertions(+)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-auto.c
@@ -7517,10 +7517,10 @@ index 0000000..c40491c
 +gboolean    chopgimp_pose_delete            (const gchar          *name);
 diff --git a/app/core/chopgimp-animation-rig.c b/app/core/chopgimp-animation-rig.c
 new file mode 100644
-index 0000000..d593f7f
+index 0000000..36eae16
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.c
-@@ -0,0 +1,2914 @@
+@@ -0,0 +1,3032 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -7576,6 +7576,7 @@ index 0000000..d593f7f
 +#include "gimpimage-undo.h"
 +#include "gimpitem.h"
 +#include "gimplayer.h"
++#include "gimplayermask.h"
 +#include "gimplist.h"
 +#include "gimpparasitelist.h"
 +
@@ -8125,6 +8126,97 @@ index 0000000..d593f7f
 +  return rig_world (layer, frame, out, 0);
 +}
 +
++static void to_layer_space   (GimpLayer            *layer,
++                             const ChopGimpAffine *m,
++                             ChopGimpAffine       *out);
++static void snap_translation (ChopGimpAffine       *m);
++
++/*  the transform the motion filter of @layer shows at @frame (as in
++ *  chopgimp_rig_apply), in image coordinates; FALSE: none or not a
++ *  plain transform (bones, mesh, a vector layer drawing its motion)
++ */
++static gboolean
++rig_shown_affine (GimpLayer      *layer,
++                  gint            frame,
++                  ChopGimpAffine *out)
++{
++  gdouble        xy[2 * (CHOPGIMP_ANIM_MAX_JOINTS + 1)];
++  gdouble        soft;
++  ChopGimpAffine world, m, to, from;
++  gint           ox, oy;
++
++  if (! chopgimp_anim_is_tweened (layer)                   ||
++      chopgimp_rig_get_bones (layer, xy, &soft) >= 2       ||
++      chopgimp_mesh_active (layer)                         ||
++      chopgimp_vanim_bakes_motion (layer)                  ||
++      ! chopgimp_rig_world (layer, frame, &world))
++    return FALSE;
++
++  /*  the filter's matrix, back to image coordinates  */
++  to_layer_space (layer, &world, &m);
++  snap_translation (&m);
++  gimp_item_get_offset (GIMP_ITEM (layer), &ox, &oy);
++  affine_translate (&to, -ox, -oy);
++  affine_translate (&from, ox, oy);
++  chopgimp_affine_multiply (&from, &m, out);
++  chopgimp_affine_multiply (out, &to, out);
++
++  return TRUE;
++}
++
++gboolean
++chopgimp_rig_paint_to_pixels (GimpDrawable *drawable,
++                              gdouble      *x,
++                              gdouble      *y)
++{
++  GimpItem  *item;
++  GimpImage *image;
++  GList     *chain = NULL;
++  gboolean   moved = FALSE;
++  gint       frame;
++
++  if (g_getenv ("CHOPGIMP_NO_ANIM_PAINT_UNDER_BRUSH"))
++    return FALSE;
++
++  item = GIMP_IS_LAYER_MASK (drawable) ?
++         GIMP_ITEM (gimp_layer_mask_get_layer (GIMP_LAYER_MASK (drawable))) :
++         GIMP_ITEM (drawable);
++  if (! GIMP_IS_LAYER (item))
++    return FALSE;
++
++  image = gimp_item_get_image (item);
++  if (! chopgimp_anim_has_animation (image))
++    return FALSE;
++
++  frame = chopgimp_anim_get_frame (image);
++
++  /*  the outermost motion is shown last: undone first  */
++  for (; item; item = gimp_item_get_parent (item))
++    chain = g_list_prepend (chain, item);
++
++  for (GList *l = chain; l; l = l->next)
++    {
++      ChopGimpAffine a, inv;
++
++      if (rig_shown_affine (l->data, frame, &a) && chopgimp_affine_invert (&a, &inv))
++        {
++          chopgimp_affine_apply (&inv, *x, *y, x, y);
++          moved = TRUE;
++        }
++    }
++  g_list_free (chain);
++
++  return moved;
++}
++
++gboolean
++chopgimp_rig_paint_moved (GimpDrawable *drawable)
++{
++  gdouble x = 0.0, y = 0.0;
++
++  return chopgimp_rig_paint_to_pixels (drawable, &x, &y);
++}
++
 +void
 +chopgimp_rig_segment_world (GimpLayer      *layer,
 +                            gint            frame,
@@ -8299,6 +8391,31 @@ index 0000000..d593f7f
 +                          g_ascii_formatd (b[3], sizeof b[3], "%.8f", m->d),
 +                          g_ascii_formatd (b[4], sizeof b[4], "%.5f", m->e),
 +                          g_ascii_formatd (b[5], sizeof b[5], "%.5f", m->f));
++}
++
++/*  4.6.0: a pure translation moves by whole pixels, as the Move tool: the
++ *  transform is then a mere buffer shift (GEGL's fast path), not a
++ *  resampling of the whole layer at each frame (« ça rame » on an A4).
++ *  The export goes through the same filter: same pixels.
++ *  (CHOPGIMP_NO_ANIM_PIXEL_SNAP: sub-pixel motion, resampled, as before)
++ */
++static void
++snap_translation (ChopGimpAffine *m)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIM_PIXEL_SNAP");
++
++  if (enabled &&
++      fabs (m->a - 1.0) < 1e-9 && fabs (m->d - 1.0) < 1e-9 &&
++      fabs (m->b) < 1e-9 && fabs (m->c) < 1e-9)
++    {
++      m->a = m->d = 1.0;
++      m->b = m->c = 0.0;
++      m->e = floor (m->e + 0.5);
++      m->f = floor (m->f + 0.5);
++    }
 +}
 +
 +/*  image coordinates → layer coordinates and back around @m  */
@@ -8657,6 +8774,7 @@ index 0000000..d593f7f
 +          gchar         *t;
 +
 +          to_layer_space (layer, &world, &m);
++          snap_translation (&m);
 +          t = moves ? matrix_string (&m) : g_strdup ("");
 +          set_filter_string (tween, "transform", t);
 +          g_free (t);
@@ -10437,10 +10555,10 @@ index 0000000..d593f7f
 +}
 diff --git a/app/core/chopgimp-animation-rig.h b/app/core/chopgimp-animation-rig.h
 new file mode 100644
-index 0000000..f7ef84f
+index 0000000..52f1b4c
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,281 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -10534,6 +10652,14 @@ index 0000000..f7ef84f
 +                                             const gdouble        *xy,
 +                                             gint                  n_points,
 +                                             gdouble               soft);
++/*  4.6.1: a point under the pointer (image coordinates) → where it is
++ *  in the pixels of @drawable before the motion of the current frame
++ *  (its layer and its parents moved by a plain transform); FALSE: none
++ */
++gboolean    chopgimp_rig_paint_to_pixels    (GimpDrawable         *drawable,
++                                             gdouble              *x,
++                                             gdouble              *y);
++gboolean    chopgimp_rig_paint_moved        (GimpDrawable         *drawable);
 +/*  the transform of the layer at @frame (image coordinates, with its
 + *  parents); FALSE: it does not move
 + */
@@ -10716,10 +10842,10 @@ index 0000000..f7ef84f
 +                                                    const gchar        *value);
 diff --git a/app/core/chopgimp-animation.c b/app/core/chopgimp-animation.c
 new file mode 100644
-index 0000000..22facb0
+index 0000000..0cb37eb
 --- /dev/null
 +++ b/app/core/chopgimp-animation.c
-@@ -0,0 +1,3218 @@
+@@ -0,0 +1,3517 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -11102,8 +11228,12 @@ index 0000000..22facb0
 +
 +  children = gimp_viewable_get_children (GIMP_VIEWABLE (group));
 +
++  /*  4.6.0: a paste floating over a cell is not a cell (it was hidden
++   *  as a cell of another frame; CHOPGIMP_NO_ANIM_FLOAT_NOT_KEY)
++   */
 +  for (GList *l = GIMP_LIST (children)->queue->head; l; l = l->next)
-+    if (GIMP_IS_LAYER (l->data))
++    if (GIMP_IS_LAYER (l->data) &&
++        (! gimp_layer_is_floating_sel (l->data) || g_getenv ("CHOPGIMP_NO_ANIM_FLOAT_NOT_KEY")))
 +      keys = g_list_prepend (keys, l->data);
 +
 +  return g_list_sort (keys, key_compare);
@@ -11783,6 +11913,71 @@ index 0000000..22facb0
 +  return TRUE;
 +}
 +
++/*  4.6.0: « Coller l'image ici »: a copy of @key starts at @frame of
++ *  @group (its animated layer or another one); the cell shown before
++ *  @frame keeps its drawing and stops just before, a key exactly at
++ *  @frame is replaced; one undo step.  The copy keeps its place in the
++ *  image (layers are in image coordinates, whatever their group).
++ *  (CHOPGIMP_NO_ANIM_PASTE_OTHER: only within the same animated layer)
++ */
++GimpLayer *
++chopgimp_anim_paste_key (GimpImage *image,
++                         GimpLayer *key,
++                         GimpLayer *group,
++                         gint       frame)
++{
++  GimpLayer *from = chopgimp_anim_group_of (key);
++  GimpLayer *there;
++  GimpLayer *shown;
++  GimpLayer *dup;
++  gchar     *name;
++  gint       index = 0;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++
++  if (! from || from == key || ! chopgimp_anim_is_animated (group))
++    return NULL;
++
++  frame = MAX (0, frame);
++
++  if (from == group)
++    return chopgimp_anim_move_key (image, key, frame, TRUE) ?
++           chopgimp_anim_key_at (group, frame, TRUE) : NULL;
++
++  if (g_getenv ("CHOPGIMP_NO_ANIM_PASTE_OTHER"))
++    return NULL;
++
++  there = chopgimp_anim_key_at (group, frame, TRUE);
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Coller l'image"));
++
++  if (there)
++    {
++      index = gimp_item_get_index (GIMP_ITEM (there));
++      gimp_image_remove_layer (image, there, TRUE, NULL);
++    }
++  else if ((shown = chopgimp_anim_key_at (group, frame, FALSE)))
++    {
++      index = gimp_item_get_index (GIMP_ITEM (shown));
++    }
++
++  dup  = GIMP_LAYER (gimp_item_duplicate (GIMP_ITEM (key), G_TYPE_FROM_INSTANCE (key)));
++  name = g_strdup_printf (_("Image %d"), frame + 1);
++  gimp_object_set_name (GIMP_OBJECT (dup), name);
++  g_free (name);
++
++  gimp_image_add_layer (image, dup, group, index, TRUE);
++  key_set_start (dup, frame, TRUE);
++
++  gimp_image_undo_group_end (image);
++
++  anim_apply_frame (image, chopgimp_anim_get_frame (image));
++  gimp_image_flush (image);
++  anim_changed (image);
++
++  return dup;
++}
++
 +/*  insert (@delta > 0) or remove (@delta < 0) frames at @from: the keys
 + *  after it move; @group NULL: every animated layer, and the motion,
 + *  effects and camera of the image
@@ -11820,6 +12015,212 @@ index 0000000..22facb0
 +
 +  chopgimp_anim_remap_all (image, groups, map_shift, &sh);
 +  g_list_free (groups);
++}
++
++/*  4.6.1: the handle at the end of a cell (its length dragged), « Prolonger
++ *  jusqu'à la fin de la séquence » (CHOPGIMP_NO_CELL_HANDLE: neither)
++ */
++gboolean
++chopgimp_anim_cell_handle_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_CELL_HANDLE");
++
++  return enabled;
++}
++
++/*  the key after the one starting at @start (NULL: the last one)  */
++static GimpLayer *
++key_after (GimpLayer *group,
++           gint       start)
++{
++  GList     *keys = chopgimp_anim_get_keys (group);
++  GimpLayer *next = NULL;
++
++  for (GList *l = keys; l && ! next; l = l->next)
++    if (chopgimp_anim_key_get_start (l->data) > start)
++      next = l->data;
++  g_list_free (keys);
++
++  return next;
++}
++
++/*  the end-cell of a layer: an empty key, its last one (the layer is
++ *  not shown after it)
++ */
++static GimpLayer *
++key_end_cell (GimpLayer *group)
++{
++  GList     *keys = chopgimp_anim_get_keys (group);
++  GimpLayer *last = keys ? g_list_last (keys)->data : NULL;
++
++  if (last && keys->next && chopgimp_anim_key_is_empty (last))
++    {
++      g_list_free (keys);
++      return last;
++    }
++  g_list_free (keys);
++
++  return NULL;
++}
++
++/*  the cell (key) starting at @start lasts @duration frames: the keys
++ *  after it move (one undo step); the last cell ends with an empty
++ *  end-cell.  FALSE: nothing changed.
++ */
++gboolean
++chopgimp_anim_set_duration (GimpImage *image,
++                            GimpLayer *group,
++                            gint       start,
++                            gint       duration)
++{
++  GimpLayer *next;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), FALSE);
++
++  if (! chopgimp_anim_is_animated (group) || ! chopgimp_anim_key_at (group, start, TRUE))
++    return FALSE;
++
++  duration = MAX (1, duration);
++  next     = key_after (group, start);
++
++  if (next)
++    {
++      gint delta = start + duration - chopgimp_anim_key_get_start (next);
++
++      if (! delta)
++        return FALSE;
++      chopgimp_anim_shift_frames (image, group, start, delta);
++    }
++  else
++    {
++      ChopGimpAnimSettings s;
++      GList               *sel;
++
++      /*  the last cell holds until the end of the sequence: shorter,
++       *  an empty end-cell (the selection stays)
++       */
++      chopgimp_anim_get_settings (image, &s);
++      if (start + duration >= MAX (s.end + 1, start + 1))
++        return FALSE;
++
++      sel = g_list_copy (gimp_image_get_selected_layers (image));
++      chopgimp_anim_add_key (image, group, start + duration, FALSE);
++      gimp_image_set_selected_layers (image, sel);
++      g_list_free (sel);
++    }
++
++  anim_apply_frame (image, chopgimp_anim_get_frame (image));
++  gimp_image_flush (image);
++  anim_changed (image);
++
++  return TRUE;
++}
++
++/*  « Prolonger jusqu'à la fin de la séquence »: the cell shown at @frame
++ *  holds until the end of the play range (its end-cell goes, or the
++ *  keys after it move there); one undo step
++ */
++gboolean
++chopgimp_anim_extend_to_end (GimpImage *image,
++                             GimpLayer *group,
++                             gint       frame)
++{
++  ChopGimpAnimSettings s;
++  GimpLayer           *key;
++  GimpLayer           *next;
++  gint                 start, at;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), FALSE);
++
++  if (! chopgimp_anim_is_animated (group) || ! (key = chopgimp_anim_key_at (group, frame, FALSE)))
++    return FALSE;
++
++  chopgimp_anim_get_settings (image, &s);
++  start = chopgimp_anim_key_get_start (key);
++  next  = key_after (group, start);
++  if (! next || (at = chopgimp_anim_key_get_start (next)) > s.end)
++    return FALSE;
++
++  if (next == key_end_cell (group))
++    return chopgimp_anim_remove_key (image, group, at);
++
++  return chopgimp_anim_set_duration (image, group, start, s.end + 1 - start);
++}
++
++/*  the sequence goes from @old_end to @new_end (last frames): the layers
++ *  whose end-cell was just after @old_end (they lasted the whole
++ *  sequence) keep lasting it; one undo step.  Returns their number
++ *  (@apply FALSE: only counts them).
++ */
++gint
++chopgimp_anim_extend_last (GimpImage *image,
++                           gint       old_end,
++                           gint       new_end,
++                           gboolean   apply)
++{
++  GList *groups;
++  GList *ends = NULL;
++  gint   n;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), 0);
++
++  if (new_end <= old_end)
++    return 0;
++
++  groups = chopgimp_anim_get_layers (image);
++  for (GList *g = groups; g; g = g->next)
++    {
++      GimpLayer *end = key_end_cell (g->data);
++
++      if (end && chopgimp_anim_key_get_start (end) == old_end + 1)
++        ends = g_list_prepend (ends, end);
++    }
++  g_list_free (groups);
++
++  n = g_list_length (ends);
++  if (apply && n)
++    {
++      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC,
++                                   _("Prolonger la dernière image des calques"));
++      for (GList *e = ends; e; e = e->next)
++        chopgimp_anim_move_key (image, e->data, new_end + 1, FALSE);
++      gimp_image_undo_group_end (image);
++      gimp_image_flush (image);
++    }
++  g_list_free (ends);
++
++  return n;
++}
++
++/*  « Animer ce calque »: a first motion key on @layer (a cell: its
++ *  animated layer) at @frame, one undo step; the layer moved (NULL:
++ *  none).  A layer already in motion is left as it is.
++ */
++GimpLayer *
++chopgimp_anim_animate_layer (GimpImage *image,
++                             GimpLayer *layer,
++                             gint       frame)
++{
++  GimpLayer       *t = chopgimp_anim_motion_target (layer);
++  ChopGimpTweenKey k;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++
++  if (! t || gimp_layer_is_floating_sel (t) ||
++      (chopgimp_anim_is_animated (t) && ! chopgimp_anim_cell_parent_enabled ()))
++    return NULL;
++
++  if (chopgimp_anim_is_tweened (t))
++    return t;
++
++  chopgimp_anim_tween_eval (t, frame, &k);
++  k.frame = frame;
++  chopgimp_anim_tween_set (image, t, &k);
++
++  return t;
 +}
 +
 +/*  the layers of @group become keys lasting @durations frames (bottom
@@ -13659,6 +14060,10 @@ index 0000000..22facb0
 +  gint       flip_from;
 +  gint       flip_to;
 +  gint       flip_home;
++  gint       shown;       /*  frames shown in this loop (CHOPGIMP_ANIM_STATS)  */
++  gint       hits;        /*  … of which from the playback cache  */
++  gint       loop;
++  gint64     loop_t0;
 +} Player;
 +
 +static ChopGimpAnimCacheHas cache_has = NULL;
@@ -13752,14 +14157,28 @@ index 0000000..22facb0
 +  if (frame < p->last && ! p->flip && s.mode == CHOPGIMP_ANIM_LOOP)
 +    chopgimp_sound_play (p->image, frame, s.fps);
 +
++  /*  CHOPGIMP_ANIM_STATS: the frames really shown, loop by loop (bench)  */
++  if (frame < p->last && g_getenv ("CHOPGIMP_ANIM_STATS"))
++    {
++      gdouble t = (g_get_monotonic_time () - p->loop_t0) / (gdouble) G_USEC_PER_SEC;
++
++      g_printerr ("chopgimp-anim-stats: loop %d shown %d cached %d in %.2f s = %.1f fps\n",
++                  p->loop, p->shown, p->hits, t, t > 0 ? p->shown / t : 0.0);
++      p->loop++;
++      p->shown = p->hits = 0;
++      p->loop_t0 = g_get_monotonic_time ();
++    }
++
 +  if (frame != p->last)
 +    {
 +      p->last = frame;
++      p->shown++;
 +
 +      if (s.cache && cache_has && cache_has (p->image, frame))
 +        {
 +          /*  a rendered frame: shown by the display, the layers stay  */
 +          g_object_set_data (G_OBJECT (p->image), FRAME_KEY, GINT_TO_POINTER (frame + 1));
++          p->hits++;
 +          ANIM_EMIT (FRAME_CHANGED, p->image);
 +        }
 +      else
@@ -13770,7 +14189,12 @@ index 0000000..22facb0
 +           *  10.1: a reduced preview is rendered by the display itself, at
 +           *  a mipmap level, from the image graph (when it can be)
 +           */
-+          if (! s.cache || ! s.preview || ! cache_has || p->flip ||
++          /*  4.6.1: without a reduced preview, a frame the warm-up has
++           *  not rendered yet is drawn at ½ by the display too
++           *  (CHOPGIMP_NO_ANIM_DRAFT: the full projection, as before)
++           */
++          if (! s.cache || (! s.preview && g_getenv ("CHOPGIMP_NO_ANIM_DRAFT")) ||
++              ! cache_has || p->flip ||
 +              ! gimp_gegl_graph_is_draftable (gimp_projectable_get_graph (GIMP_PROJECTABLE (p->image)),
 +                                              NULL))
 +            gimp_projection_flush_now (gimp_image_get_projection (p->image), TRUE);
@@ -13812,6 +14236,7 @@ index 0000000..22facb0
 +      p->image = image;
 +      p->f0    = (frame < s.start || frame >= s.end) ? s.start : frame;
 +      p->t0    = g_get_monotonic_time ();
++      p->loop_t0 = p->t0;
 +      p->last  = -1;
 +      /*  ticks faster than the frames: the frame is computed from the
 +       *  time, a slow frame does not slow the animation down
@@ -13940,10 +14365,10 @@ index 0000000..22facb0
 +}
 diff --git a/app/core/chopgimp-animation.h b/app/core/chopgimp-animation.h
 new file mode 100644
-index 0000000..55dd117
+index 0000000..d6434c9
 --- /dev/null
 +++ b/app/core/chopgimp-animation.h
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,452 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -14179,10 +14604,30 @@ index 0000000..55dd117
 +                                                 GimpLayer            *key,
 +                                                 gint                  frame,
 +                                                 gboolean              copy);
++GimpLayer     * chopgimp_anim_paste_key         (GimpImage            *image,
++                                                 GimpLayer            *key,
++                                                 GimpLayer            *group,
++                                                 gint                  frame);
 +void            chopgimp_anim_shift_frames      (GimpImage            *image,
 +                                                 GimpLayer            *group,
 +                                                 gint                  from,
 +                                                 gint                  delta);
++/*  4.6.1: the length of a cell, the end of the layers  */
++gboolean        chopgimp_anim_cell_handle_enabled (void);
++gboolean        chopgimp_anim_set_duration      (GimpImage            *image,
++                                                 GimpLayer            *group,
++                                                 gint                  start,
++                                                 gint                  duration);
++gboolean        chopgimp_anim_extend_to_end     (GimpImage            *image,
++                                                 GimpLayer            *group,
++                                                 gint                  frame);
++gint            chopgimp_anim_extend_last       (GimpImage            *image,
++                                                 gint                  old_end,
++                                                 gint                  new_end,
++                                                 gboolean              apply);
++GimpLayer     * chopgimp_anim_animate_layer     (GimpImage            *image,
++                                                 GimpLayer            *layer,
++                                                 gint                  frame);
 +GimpLayer     * chopgimp_anim_from_layers       (GimpImage            *image,
 +                                                 GimpLayer            *group,
 +                                                 const gint           *durations,
@@ -14954,10 +15399,10 @@ index 0000000..e2aa24b
 +void   chopgimp_canvas_onion_add (GimpDisplayShell *shell);
 diff --git a/app/display/chopgimp-canvasrig.c b/app/display/chopgimp-canvasrig.c
 new file mode 100644
-index 0000000..3330127
+index 0000000..32ef3d4
 --- /dev/null
 +++ b/app/display/chopgimp-canvasrig.c
-@@ -0,0 +1,1419 @@
+@@ -0,0 +1,1679 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -15011,6 +15456,9 @@ index 0000000..3330127
 +#include "core/gimp.h"
 +#include "core/gimp-utils.h"
 +#include "core/gimpimage.h"
++#include "core/gimpimage-duplicate.h"
++#include "core/gimpimage-undo.h"
++#include "core/gimplist.h"
 +#include "core/gimpitem.h"
 +#include "core/gimplayer.h"
 +#include "core/gimppickable.h"
@@ -15032,6 +15480,8 @@ index 0000000..3330127
 +
 +
 +#define CACHE_KEY      "chopgimp-anim-cache"
++#define WARM_KEY       "chopgimp-anim-warm"
++#define WARM_DELAY_MS  400
 +#define CACHE_MAX_MB   1024
 +#define DISK_MAX_MB    4096     /*  CHOPGIMP_ANIM_DISK_CACHE_MB  */
 +#define DISK_MAGIC     0x31464743 /*  "CGF1"  */
@@ -15051,6 +15501,7 @@ index 0000000..3330127
 +{
 +  cairo_surface_t *surface;
 +  gint             x, y;       /*  canvas position (unscrolled)  */
++  gboolean         draft;      /*  4.6.1: the ½ render of a first loop  */
 +} Frame;
 +
 +typedef struct
@@ -15477,6 +15928,72 @@ index 0000000..3330127
 +  return level;
 +}
 +
++/*  4.6.1: the first loop at ½ while the cache is not ready  */
++static gboolean
++draft_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIM_DRAFT");
++
++  return enabled;
++}
++
++/*  a frame of the cache, rendered at the size of the view (no draft)  */
++static gboolean
++cache_has_full (Cache *c,
++                gint   frame)
++{
++  if (frame < (gint) c->frames->len && c->frames->pdata[frame])
++    return ! ((Frame *) c->frames->pdata[frame])->draft;
++
++  return frame < (gint) c->on_disk->len && g_array_index (c->on_disk, gboolean, frame);
++}
++
++/*  @surface becomes @frame of @c (replacing a draft)  */
++static void
++cache_put (Cache           *c,
++           gint             frame,
++           cairo_surface_t *surface,
++           gint             x,
++           gint             y,
++           gboolean         draft)
++{
++  Frame *f    = g_new0 (Frame, 1);
++  gsize  size = (gsize) cairo_image_surface_get_stride (surface) *
++                cairo_image_surface_get_height (surface);
++
++  f->surface = surface;
++  f->x       = x;
++  f->y       = y;
++  f->draft   = draft;
++
++  if (frame < (gint) c->frames->len && c->frames->pdata[frame])
++    {
++      Frame *old = c->frames->pdata[frame];
++
++      c->bytes -= (gsize) cairo_image_surface_get_stride (old->surface) *
++                  cairo_image_surface_get_height (old->surface);
++      frame_free (old);
++      c->frames->pdata[frame] = NULL;
++    }
++
++  /*  10.2: beyond the memory budget, to a file (never a draft)  */
++  if (c->bytes + size > cache_max_bytes ())
++    {
++      if (! draft && c->dir)
++        disk_write (c, frame, f);
++      frame_free (f);
++      return;
++    }
++
++  if ((gint) c->frames->len <= frame)
++    g_ptr_array_set_size (c->frames, frame + 1);
++  c->frames->pdata[frame] = f;
++  c->bytes += size;
++}
++
 +/*  10.1: the visible part of the frame, rendered from the image graph at
 + *  a mipmap level (much less to compute), shown enlarged
 + */
@@ -15488,6 +16005,7 @@ index 0000000..3330127
 +                gint             *y)
 +{
 +  GeglNode        *graph = gimp_projectable_get_graph (GIMP_PROJECTABLE (image));
++  /*  4.6.1: @image may be the hidden copy of the warm-up (same size)  */
 +  gdouble          scale = shell->scale_x;
 +  gint             level = preview_level (scale, preview);
 +  gdouble          f     = (gdouble) (1 << level);
@@ -15542,8 +16060,7 @@ index 0000000..3330127
 +  gint             ih    = gimp_image_get_height (image);
 +  gint             vx, vy, vw, vh;
 +  cairo_surface_t *surface = NULL;
-+  Frame           *f;
-+  gsize            size;
++  gboolean         draft   = FALSE;
 +
 +  if (! cache_matches (c, shell, preview))
 +    c = cache_new (shell, image, preview);
@@ -15557,6 +16074,14 @@ index 0000000..3330127
 +  if (preview)
 +    surface = render_preview (shell, image, preview, &vx, &vy);
 +
++  /*  4.6.1: a frame the warm-up has not rendered yet, during playback:
++   *  rendered at ½ (4 times less to compute), replaced by the warm-up
++   *  (CHOPGIMP_NO_ANIM_DRAFT: at full size, as before)
++   */
++  if (! preview && draft_enabled () && chopgimp_anim_is_playing (image) &&
++      (surface = render_preview (shell, image, 1, &vx, &vy)))
++    draft = TRUE;
++
 +  if (! surface)
 +    {
 +      vx = MAX (0, shell->offset_x);
@@ -15566,7 +16091,7 @@ index 0000000..3330127
 +      if (vw <= 0 || vh <= 0)
 +        return;
 +
-+      if (preview)
++      if (preview || draft_enabled ())
 +        gimp_projection_flush_now (gimp_image_get_projection (image), TRUE);
 +
 +      buffer  = gimp_pickable_get_buffer (GIMP_PICKABLE (gimp_image_get_projection (image)));
@@ -15578,27 +16103,195 @@ index 0000000..3330127
 +      cairo_surface_mark_dirty (surface);
 +    }
 +
-+  f          = g_new0 (Frame, 1);
-+  f->surface = surface;
-+  f->x       = vx;
-+  f->y       = vy;
-+  size       = (gsize) cairo_image_surface_get_stride (surface) *
-+               cairo_image_surface_get_height (surface);
-+
-+  /*  10.2: beyond the memory budget, to a file  */
-+  if (c->bytes + size > cache_max_bytes ())
-+    {
-+      disk_write (c, frame, f);
-+      frame_free (f);
-+      return;
-+    }
-+
-+  if ((gint) c->frames->len <= frame)
-+    g_ptr_array_set_size (c->frames, frame + 1);
-+  c->frames->pdata[frame] = f;
-+  c->bytes += size;
++  cache_put (c, frame, surface, vx, vy, draft);
 +}
 +
++
++/*  ─── 4.6.1: the warm-up ──────────────────────────────────────────── */
++
++/*  Once a key (or anything) changed and nothing else happened for a
++ *  moment, the frames of the playback are rendered in the background,
++ *  one per idle, from a hidden copy of the image (the user's image and
++ *  its layers are never touched): the first loop no longer stutters.
++ *  CHOPGIMP_NO_ANIM_WARM: rendered by the playback only, as before.
++ */
++typedef struct
++{
++  GimpImage        *image;
++  GimpDisplayShell *shell;    /*  weak  */
++  GimpImage        *copy;
++  guint             id;
++  gint              next;
++} Warm;
++
++static void
++warm_free (Warm *w)
++{
++  if (w->id)
++    g_source_remove (w->id);
++  if (w->shell)
++    g_object_remove_weak_pointer (G_OBJECT (w->shell), (gpointer *) &w->shell);
++  g_clear_object (&w->copy);
++  g_free (w);
++}
++
++/*  as « export-copy »: the items keep their tattoos (the parasites of
++ *  the animation name layers and paths by them)
++ */
++static GimpImage *
++warm_copy (GimpImage *image)
++{
++  GimpImage *copy = gimp_image_duplicate (image);
++  GList     *a    = gimp_image_get_layer_list (image);
++  GList     *b    = gimp_image_get_layer_list (copy);
++
++  for (GList *i = a, *j = b; i && j; i = i->next, j = j->next)
++    gimp_item_set_tattoo (j->data, gimp_item_get_tattoo (i->data));
++  g_list_free (a);
++  g_list_free (b);
++
++  a = gimp_image_get_path_list (image);
++  b = gimp_image_get_path_list (copy);
++  for (GList *i = a, *j = b; i && j; i = i->next, j = j->next)
++    gimp_item_set_tattoo (j->data, gimp_item_get_tattoo (i->data));
++  g_list_free (a);
++  g_list_free (b);
++
++  gimp_image_set_tattoo_state (copy, gimp_image_get_tattoo_state (image));
++  gimp_image_undo_disable (copy);
++
++  return copy;
++}
++
++static gboolean
++warm_step (gpointer data)
++{
++  Warm                *w     = data;
++  GimpImage           *image = w->image;
++  ChopGimpAnimSettings s;
++  Cache               *c;
++  cairo_surface_t     *surface;
++  gint                 preview, n, x, y;
++  gint                 frame = -1;
++  gint64               t0    = g_get_monotonic_time ();
++
++  if (! w->shell || ! w->shell->display ||
++      gimp_display_get_image (w->shell->display) != image)
++    goto stop;
++
++  chopgimp_anim_get_settings (image, &s);
++  if (! s.cache || ! chopgimp_anim_has_animation (image) || chopgimp_anim_is_flipping (image))
++    goto stop;
++
++  if (g_getenv ("CHOPGIMP_ANIM_STATS") && w->next == 0)
++    g_printerr ("chopgimp-anim-stats: warm-up starts\n");
++
++  preview = chopgimp_anim_get_preview (image);
++  c       = cache_get (image);
++  if (! cache_matches (c, w->shell, preview))
++    c = cache_new (w->shell, image, preview);
++  if (c->bytes > cache_max_bytes () && ! c->dir)
++    goto stop;
++
++  /*  the next frame not rendered, from the one after the last  */
++  n = MAX (1, s.end - s.start + 1);
++  for (gint i = 0; i < n; i++)
++    {
++      gint f = s.start + (w->next + i) % n;
++
++      if (! cache_has_full (c, f))
++        {
++          frame = f;
++          break;
++        }
++    }
++  if (frame < 0)
++    goto stop;
++  w->next = frame - s.start + 1;
++
++  if (! w->copy)
++    w->copy = warm_copy (image);
++
++  chopgimp_anim_set_frame (w->copy, frame);
++  surface = render_preview (w->shell, w->copy, preview, &x, &y);
++  if (! surface)
++    goto stop;
++
++  cache_put (c, frame, surface, x, y, FALSE);
++
++  if (g_getenv ("CHOPGIMP_ANIM_STATS"))
++    g_printerr ("chopgimp-anim-stats: warm-up frame %d in %.1f ms\n", frame,
++                (g_get_monotonic_time () - t0) / 1000.0);
++
++  return G_SOURCE_CONTINUE;
++
++ stop:
++  /*  done (or impossible): the copy goes, the warm-up waits for a change  */
++  if (g_getenv ("CHOPGIMP_ANIM_STATS"))
++    g_printerr ("chopgimp-anim-stats: warm-up stopped, %d frames ready\n",
++                cache_get (image) ? (gint) cache_get (image)->frames->len : -1);
++  w->id = 0;
++  g_clear_object (&w->copy);
++
++  return G_SOURCE_REMOVE;
++}
++
++static gboolean
++warm_start (gpointer data)
++{
++  Warm *w = data;
++
++  w->id = g_idle_add_full (G_PRIORITY_LOW, warm_step, w, NULL);
++
++  return G_SOURCE_REMOVE;
++}
++
++/*  @stale: the image changed, its copy is old  */
++static void
++warm_schedule (GimpDisplayShell *shell,
++               GimpImage        *image,
++               gboolean          stale)
++{
++  static gint  enabled = -1;
++  Warm        *w;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIM_WARM") && ! g_getenv ("CHOPGIMP_NO_ANIM_CACHE");
++  if (! enabled || ! image || ! shell->display ||
++      gimp_display_get_image (shell->display) != image ||
++      ! chopgimp_anim_has_animation (image))
++    return;
++
++  w = g_object_get_data (G_OBJECT (image), WARM_KEY);
++  if (! w)
++    {
++      w        = g_new0 (Warm, 1);
++      w->image = image;
++      g_object_set_data_full (G_OBJECT (image), WARM_KEY, w, (GDestroyNotify) warm_free);
++    }
++
++  if (w->shell != shell)
++    {
++      if (w->shell)
++        g_object_remove_weak_pointer (G_OBJECT (w->shell), (gpointer *) &w->shell);
++      w->shell = shell;
++      g_object_add_weak_pointer (G_OBJECT (shell), (gpointer *) &w->shell);
++    }
++
++  if (stale)
++    g_clear_object (&w->copy);
++
++  /*  during playback, at once; otherwise once things are quiet  */
++  if (w->id)
++    {
++      if (! stale)
++        return;
++      g_source_remove (w->id);
++    }
++  w->id = g_timeout_add_full (G_PRIORITY_LOW,
++                              chopgimp_anim_is_playing (image) ? 0 : WARM_DELAY_MS,
++                              warm_start, w, NULL);
++}
 +
 +/*  ─── the item ─────────────────────────────────────────────────────── */
 +
@@ -16096,6 +16789,7 @@ index 0000000..3330127
 +                 ChopGimpCanvasRig *rig)
 +{
 +  cache_clear (image);
++  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, TRUE);
 +}
 +
 +/*  follows the « dirty » signal of the displayed image  */
@@ -16112,6 +16806,9 @@ index 0000000..3330127
 +  if (image)
 +    g_signal_connect_object (image, "dirty", G_CALLBACK (rig_image_dirty), rig, 0);
 +  g_object_set_data (G_OBJECT (rig), "chopgimp-image", image);
++
++  /*  4.6.1: an image just shown: its frames are rendered in advance  */
++  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, FALSE);
 +}
 +
 +static void
@@ -16160,6 +16857,11 @@ index 0000000..3330127
 +          cairo_restore (cr);
 +        }
 +    }
++
++  /*  4.6.1: the view changed (zoom, scroll): rendered again in advance  */
++  if (s.cache && ! chopgimp_anim_is_playing (image) &&
++      ! cache_matches (cache_get (image), shell, chopgimp_anim_get_preview (image)))
++    warm_schedule (shell, image, FALSE);
 +
 +  draw_camera (cr, shell, image, frame, s.show_safe);
 +
@@ -16279,6 +16981,7 @@ index 0000000..3330127
 +{
 +  /*  keys or settings changed: the cached frames are old  */
 +  cache_clear (image);
++  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, TRUE);
 +  rig_redraw (rig, image);
 +}
 +
@@ -16288,6 +16991,8 @@ index 0000000..3330127
 +             gboolean           playing,
 +             ChopGimpCanvasRig *rig)
 +{
++  if (playing)
++    warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, FALSE);
 +  rig_redraw (rig, image);
 +}
 +
@@ -24428,10 +25133,10 @@ index 0000000..728d656
 +                                         GdkRectangle       *rect);
 diff --git a/app/widgets/chopgimp-timeline.c b/app/widgets/chopgimp-timeline.c
 new file mode 100644
-index 0000000..e4e5564
+index 0000000..00aa392
 --- /dev/null
 +++ b/app/widgets/chopgimp-timeline.c
-@@ -0,0 +1,8356 @@
+@@ -0,0 +1,9003 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -24708,6 +25413,7 @@ index 0000000..e4e5564
 +
 +  gboolean       updating;
 +  guint          idle_id;
++  gboolean       dead;        /*  4.6.0: the editor is destroyed  */
 +
 +  GimpLayer     *clip_key;    /*  « Copier l'image » (weak)  */
 +
@@ -24729,6 +25435,14 @@ index 0000000..e4e5564
 +  Row            value_row;
 +  GtkWidget     *value_link;
 +  gboolean       value_updating;
++  /*  4.6.1  */
++  GtkWidget     *noimage_box;  /*  no image open  */
++  gboolean       dur_drag;     /*  the handle at the end of a cell  */
++  gboolean       dur_hover;
++  GimpLayer     *dur_layer;
++  gint           dur_row, dur_start, dur_end, dur_to;
++  gint           range_end0;   /*  the end of the sequence at the press (-1)  */
++  GtkWidget     *extend_dialog;
 +} Panel;
 +
 +static gint row_at_y (Panel *p, gdouble y);
@@ -25160,6 +25874,56 @@ index 0000000..e4e5564
 +  return t;
 +}
 +
++/*  4.6.1: « Animer ce calque » in « + Calque ▾ », « Ajouter ▾ » and the
++ *  right click, the menus of « Ajouter ▾ » in the right click
++ *  (CHOPGIMP_NO_ANIMATE_LAYER: none of them)
++ */
++static gboolean
++animate_layer_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIMATE_LAYER");
++
++  return enabled;
++}
++
++/*  4.6.1: the ▸ of a frame by frame row without motion: Position,
++ *  Rotation, Échelle, Opacité and their ⏱, the first one creates the
++ *  motion (CHOPGIMP_NO_ANIM_ROW_PROPS: no ▸)
++ */
++static gboolean
++anim_row_foldable (GimpLayer *layer)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIM_ROW_PROPS");
++
++  return enabled && layer && pair_enabled () && chopgimp_anim_cell_parent_enabled () &&
++         ! chopgimp_anim_is_tweened (layer);
++}
++
++static const guint anim_row_props[] =
++{
++  CHOPGIMP_PROP_POSITION, CHOPGIMP_PROP_ROTATION, CHOPGIMP_PROP_SCALE, CHOPGIMP_PROP_OPACITY
++};
++
++/*  4.6.1: the row of the active layer stands out; a layer not animated
++ *  is named below the rows (CHOPGIMP_NO_ACTIVE_ROW_HIGHLIGHT: as before)
++ */
++static gboolean
++highlight_enabled (void)
++{
++  static gint enabled = -1;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ACTIVE_ROW_HIGHLIGHT");
++
++  return enabled;
++}
++
 +/*  4.6.0 (R2): every animatable effect setting in the timeline, ⏱ to
 + *  animate one (CHOPGIMP_NO_FX_ALL_SETTINGS: the animated ones only)
 + */
@@ -25266,6 +26030,15 @@ index 0000000..e4e5564
 +          {
 +            g_array_append_val (p->rows, r);
 +            drawn = TRUE;
++
++            /*  4.6.1: its motion properties before it has motion  */
++            if (anim_row_foldable (l->data) && row_expanded (p, &r))
++              for (guint n = 0; n < G_N_ELEMENTS (anim_row_props); n++)
++                {
++                  Row pr = { ROW_TWEEN, l->data, anim_row_props[n] };
++
++                  g_array_append_val (p->rows, pr);
++                }
 +          }
 +        else if (chopgimp_switch_is (l->data))
 +          {
@@ -26376,6 +27149,22 @@ index 0000000..e4e5564
 +}
 +
 +/*  the counter: frame, and time as minutes:seconds:frames  */
++/*  4.6.1: every value written into a spin of the panel goes through
++ *  here: never into a destroyed or missing spin (a frame-changed of the
++ *  playback, a queued refresh after the dock was closed: crash in
++ *  gtk_spin_button_set_value)
++ */
++static void
++panel_spin_set (Panel     *p,
++                GtkWidget *spin,
++                gdouble    value)
++{
++  if (p->dead || ! GTK_IS_SPIN_BUTTON (spin) || gtk_widget_in_destruction (spin))
++    return;
++
++  gtk_spin_button_set_value (GTK_SPIN_BUTTON (spin), value);
++}
++
 +static void
 +panel_sync_timecode (Panel *p)
 +{
@@ -26477,12 +27266,12 @@ index 0000000..e4e5564
 +      ChopGimpTweenKey k;
 +
 +      chopgimp_anim_tween_eval (mover, chopgimp_anim_get_frame (p->image), &k);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_x), k.x);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_y), k.y);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_rot), k.rotation);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_scale), fabs (k.scale * k.sx) * 100.0);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_scale_h), fabs (k.scale * k.sy) * 100.0);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->pb_opacity), k.opacity * 100.0);
++      panel_spin_set (p, p->pb_x, k.x);
++      panel_spin_set (p, p->pb_y, k.y);
++      panel_spin_set (p, p->pb_rot, k.rotation);
++      panel_spin_set (p, p->pb_scale, fabs (k.scale * k.sx) * 100.0);
++      panel_spin_set (p, p->pb_scale_h, fabs (k.scale * k.sy) * 100.0);
++      panel_spin_set (p, p->pb_opacity, k.opacity * 100.0);
 +    }
 +}
 +
@@ -26491,6 +27280,9 @@ index 0000000..e4e5564
 +{
 +  ChopGimpAnimSettings s;
 +  gboolean             has = p->image != NULL;
++
++  if (p->dead)
++    return;
 +
 +  p->updating = TRUE;
 +
@@ -26506,19 +27298,19 @@ index 0000000..e4e5564
 +
 +      chopgimp_anim_get_settings (p->image, &s);
 +
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->frame_spin),
++      panel_spin_set (p, p->frame_spin,
 +                                 chopgimp_anim_get_frame (p->image) + 1);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->fps_spin), s.fps);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->start_spin), s.start + 1);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->end_spin), s.end + 1);
++      panel_spin_set (p, p->fps_spin, s.fps);
++      panel_spin_set (p, p->start_spin, s.start + 1);
++      panel_spin_set (p, p->end_spin, s.end + 1);
 +      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->mode_loop),
 +                                    s.mode == CHOPGIMP_ANIM_LOOP);
 +      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->mode_pingpong),
 +                                    s.mode == CHOPGIMP_ANIM_PINGPONG);
 +      panel_sync_timecode (p);
 +      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->onion), s.onion);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->before_spin), s.before);
-+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->after_spin), s.after);
++      panel_spin_set (p, p->before_spin, s.before);
++      panel_spin_set (p, p->after_spin, s.after);
 +      gtk_range_set_value (GTK_RANGE (p->opacity_scale), s.opacity * 100.0);
 +      c = (GdkRGBA) { s.tint_before[0], s.tint_before[1], s.tint_before[2], 1.0 };
 +      gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (p->tint_before), &c);
@@ -26563,10 +27355,10 @@ index 0000000..e4e5564
 +
 +        chopgimp_camera_get (p->image, &w, &h, NULL);
 +        chopgimp_camera_eval (p->image, chopgimp_anim_get_frame (p->image), &k);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->cam_w), w);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->cam_h), h);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->cam_zoom), k.zoom * 100.0);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->cam_rot), k.rotation);
++        panel_spin_set (p, p->cam_w, w);
++        panel_spin_set (p, p->cam_h, h);
++        panel_spin_set (p, p->cam_zoom, k.zoom * 100.0);
++        panel_spin_set (p, p->cam_rot, k.rotation);
 +      }
 +    }
 +
@@ -26580,11 +27372,11 @@ index 0000000..e4e5564
 +        ChopGimpTweenKey k;
 +
 +        chopgimp_anim_tween_eval (mover, chopgimp_anim_get_frame (p->image), &k);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->tw_x), k.x);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->tw_y), k.y);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->tw_rot), k.rotation);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->tw_scale), k.scale * 100.0);
-+        gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->tw_opacity), k.opacity * 100.0);
++        panel_spin_set (p, p->tw_x, k.x);
++        panel_spin_set (p, p->tw_y, k.y);
++        panel_spin_set (p, p->tw_rot, k.rotation);
++        panel_spin_set (p, p->tw_scale, k.scale * 100.0);
++        panel_spin_set (p, p->tw_opacity, k.opacity * 100.0);
 +        gtk_combo_box_set_active (GTK_COMBO_BOX (p->tw_ease), MIN (k.ease, CHOPGIMP_EASE_ELASTIC));
 +        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->tw_flip_h), k.sx < 0);
 +        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->tw_flip_v), k.sy < 0);
@@ -26603,6 +27395,9 @@ index 0000000..e4e5564
 +static void
 +panel_refresh (Panel *p)
 +{
++  if (p->dead)
++    return;
++
 +  panel_rows_rebuild (p);
 +  panel_sync_controls (p);
 +
@@ -26620,11 +27415,16 @@ index 0000000..e4e5564
 +    }
 +
 +  gtk_widget_set_visible (p->start_box, p->image && p->rows->len == 0);
++  if (p->noimage_box)
++    gtk_widget_set_visible (p->noimage_box, ! p->image);
 +
-+  gtk_widget_set_size_request (p->grid, p->n_frames * p->cell_w,
-+                               HEADER_H + MAX (1, (gint) p->rows->len) * ROW_H + 2);
-+  gtk_widget_set_size_request (p->names, NAMES_W,
-+                               HEADER_H + MAX (1, (gint) p->rows->len) * ROW_H + 2);
++  {
++    /*  4.6.1: room for the active layer not animated, below the rows  */
++    gint n = MAX (1, (gint) p->rows->len + (highlight_enabled () && p->rows->len ? 1 : 0));
++
++    gtk_widget_set_size_request (p->grid, p->n_frames * p->cell_w, HEADER_H + n * ROW_H + 2);
++    gtk_widget_set_size_request (p->names, NAMES_W, HEADER_H + n * ROW_H + 2);
++  }
 +  gtk_widget_queue_draw (p->grid);
 +  gtk_widget_queue_draw (p->names);
 +}
@@ -26716,9 +27516,13 @@ index 0000000..e4e5564
 +static void
 +panel_queue_refresh (Panel *p)
 +{
-+  if (! p->idle_id)
++  if (! p->idle_id && ! p->dead)
 +    p->idle_id = g_idle_add (panel_refresh_idle, p);
 +}
++
++static void extend_propose (Panel *p,
++                            gint   old_end,
++                            gint   new_end);
 +
 +static void
 +panel_settings_changed (GtkWidget *widget,
@@ -26758,7 +27562,16 @@ index 0000000..e4e5564
 +  gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (p->tint_after), &c);
 +  s.tint_after[0] = c.red; s.tint_after[1] = c.green; s.tint_after[2] = c.blue;
 +
-+  chopgimp_anim_set_settings (p->image, &s);
++  {
++    ChopGimpAnimSettings old;
++
++    chopgimp_anim_get_settings (p->image, &old);
++    chopgimp_anim_set_settings (p->image, &s);
++
++    /*  4.6.1: the sequence grew  */
++    if (widget == p->end_spin)
++      extend_propose (p, old.end, s.end);
++  }
 +}
 +
 +static void
@@ -26877,6 +27690,9 @@ index 0000000..e4e5564
 +static void pose_clicked (GtkWidget *button,
 +                          Panel     *p);
 +
++static void animate_layer (Panel     *p,
++                           GimpLayer *layer);
++
 +static void
 +edit_do (Panel       *p,
 +         const gchar *what)
@@ -26904,7 +27720,11 @@ index 0000000..e4e5564
 +      return;
 +    }
 +
-+  if (! strcmp (what, "new-layer"))
++  if (! strcmp (what, "animate"))
++    {
++      animate_layer (p, layer);
++    }
++  else if (! strcmp (what, "new-layer"))
 +    {
 +      chopgimp_anim_new_layer (p->image, p->context);
 +    }
@@ -26947,6 +27767,14 @@ index 0000000..e4e5564
 +    chopgimp_anim_shift_frames (p->image, group, frame, 1);
 +  else if (! strcmp (what, "remove"))
 +    chopgimp_anim_shift_frames (p->image, group, frame, -1);
++}
++
++/*  4.6.1: « Nouvelle image » when none is open  */
++static void
++noimage_clicked (GtkWidget *button,
++                 Panel     *p)
++{
++  g_action_group_activate_action (G_ACTION_GROUP (p->gimp->app), "image-new", NULL);
 +}
 +
 +static void
@@ -27343,6 +28171,61 @@ index 0000000..e4e5564
 +        panel_message (p, _("Sélectionnez d'abord un calque vectoriel (dessiné à la Plume ou avec "
 +                            "un outil de forme) : une première clé de mouvement est posée."));
 +    }
++}
++
++/*  4.6.1: « Animer ce calque »: a first motion key on @layer (a cell: its
++ *  animated layer), its properties unfolded, always there (a layer
++ *  already in motion: its row unfolded); one undo step
++ */
++static void
++animate_layer (Panel     *p,
++               GimpLayer *layer)
++{
++  GimpLayer *t;
++  gint       frame;
++
++  if (! p->image)
++    return;
++
++  if (! layer)
++    {
++      panel_message (p, _("Sélectionnez d'abord le calque à animer (panneau Calques ou ligne de "
++                          "temps)."));
++      return;
++    }
++
++  /*  the objects of a vector layer, each on its own  */
++  if (gimp_item_is_vector_layer (GIMP_ITEM (layer)) && chopgimp_vanim_enabled () &&
++      chopgimp_vlayer_get_root (GIMP_VECTOR_LAYER (layer)) && ! chopgimp_vanim_has (layer))
++    {
++      start_vector_objects (p, layer);
++      return;
++    }
++
++  t = chopgimp_anim_motion_target (layer);
++  if (t && gimp_item_get_lock_content (GIMP_ITEM (t)))
++    {
++      panel_message (p, _("Ce calque est verrouillé."));
++      return;
++    }
++
++  frame = chopgimp_anim_get_frame (p->image);
++  t     = chopgimp_anim_animate_layer (p->image, layer, frame);
++  if (! t)
++    {
++      panel_message (p, _("Ce calque ne peut pas bouger (sélection flottante ?)."));
++      return;
++    }
++
++  {
++    Row r = { ROW_TWEEN, t };
++
++    row_set_expanded (p, &r, TRUE);
++  }
++  gimp_image_flush (p->image);
++  panel_queue_refresh (p);
++
++  /*  no message box: its row, unfolded and highlighted, says it  */
 +}
 +
 +
@@ -27783,7 +28666,7 @@ index 0000000..e4e5564
 +
 +  fp = g_strsplit (id, "\t", 2);
 +  if (fp[1] && chopgimp_fx_get_value (layer, fp[0], fp[1], &v))
-+    gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->fx_value), v);
++    panel_spin_set (p, p->fx_value, v);
 +  g_strfreev (fp);
 +}
 +
@@ -28630,6 +29513,9 @@ index 0000000..e4e5564
 +static gboolean
 +row_foldable (const Row *r)
 +{
++  if (r->kind == ROW_ANIM)
++    return r->prop == PROP_NONE && anim_row_foldable (r->layer);
++
 +  return (r->kind == ROW_TWEEN || r->kind == ROW_FX || r->kind == ROW_CAMERA) &&
 +         r->prop == PROP_NONE && ! r->fx;
 +}
@@ -28700,10 +29586,28 @@ index 0000000..e4e5564
 +      gdouble      c[3];
 +      PangoLayout *layout;
 +      gchar       *text;
++      gboolean     hl = r->layer && (r->layer == group || r->layer == sel);
 +
 +      row_type_color (r, c);
 +
-+      if (r->layer && (r->layer == group || r->layer == sel))
++      if (hl && highlight_enabled ())
++        {
++          /*  4.6.1: the active layer, clearly (a band, two lines, bold)  */
++          cairo_set_source_rgba (cr, 0.33, 0.55, 0.95, r->prop ? 0.16 : 0.42);
++          cairo_rectangle (cr, 0, y, w, ROW_H);
++          cairo_fill (cr);
++          if (! r->prop)
++            {
++              cairo_set_source_rgba (cr, 0.45, 0.68, 1.0, 0.95);
++              if (! r->pair)
++                cairo_rectangle (cr, 0, y, w, 2);
++              if (! row_paired_next (p, i))
++                cairo_rectangle (cr, 0, y + ROW_H - 2, w, 2);
++              cairo_rectangle (cr, w - 3, y, 3, ROW_H);
++              cairo_fill (cr);
++            }
++        }
++      else if (hl)
 +        {
 +          cairo_set_source_rgba (cr, 0.33, 0.55, 0.95, r->prop ? 0.12 : 0.25);
 +          cairo_rectangle (cr, 0, y, w, ROW_H);
@@ -28788,11 +29692,53 @@ index 0000000..e4e5564
 +      pango_layout_set_width (layout, (w - X_LABEL - 4 - (row_has_leash (r) ? LEASH_W : 0)) *
 +                                      PANGO_SCALE);
 +      pango_layout_set_ellipsize (layout, PANGO_ELLIPSIZE_END);
++      if (hl && highlight_enabled ())
++        {
++          PangoAttrList *attrs = pango_attr_list_new ();
++
++          pango_attr_list_insert (attrs, pango_attr_weight_new (PANGO_WEIGHT_BOLD));
++          pango_layout_set_attributes (layout, attrs);
++          pango_attr_list_unref (attrs);
++        }
 +      gdk_cairo_set_source_rgba (cr, &fg);
 +      cairo_move_to (cr, row_has_toggles (r) ? X_LABEL : X_EYE - 6, y + (ROW_H - 16) / 2);
 +      pango_cairo_show_layout (cr, layout);
 +      g_object_unref (layout);
 +      g_free (text);
++    }
++
++  /*  4.6.1: the active layer is not in the timeline: say which it is
++   *  (« Animer ce calque » would animate it)
++   */
++  if (highlight_enabled () && sel && p->rows->len)
++    {
++      GimpLayer *mover = chopgimp_anim_motion_target (sel);
++      gboolean   shown = FALSE;
++
++      for (guint i = 0; i < p->rows->len && ! shown; i++)
++        {
++          GimpLayer *l = g_array_index (p->rows, Row, i).layer;
++
++          shown = l && (l == sel || l == group || l == mover);
++        }
++      if (! shown)
++        {
++          gint   y    = HEADER_H + p->rows->len * ROW_H;
++          gchar *text = g_strdup_printf (_("Calque actif : « %s » (pas animé)"),
++                                         gimp_object_get_name (sel));
++          static const gdouble dash[] = { 3.0, 3.0 };
++
++          cairo_set_source_rgba (cr, 0.45, 0.68, 1.0, 0.9);
++          cairo_set_line_width (cr, 1.0);
++          cairo_set_dash (cr, dash, 2, 0);
++          cairo_rectangle (cr, 1.5, y + 1.5, w - 3, ROW_H - 3);
++          cairo_stroke (cr);
++          cairo_set_dash (cr, NULL, 0, 0);
++          cairo_set_source_rgba (cr, fg.red, fg.green, fg.blue, 0.75);
++          draw_small_text (widget, cr, text, X_EXPAND, y + (ROW_H - 14) / 2, w - X_EXPAND - 4,
++                           PANGO_SCALE_SMALL);
++          g_free (text);
++        }
 +    }
 +
 +  /*  2.6: the leash being dragged to the parent row  */
@@ -29120,7 +30066,24 @@ index 0000000..e4e5564
 +
 +      row_key_color (r, c);
 +
-+      if (r->layer && r->layer == group)
++      if (r->layer && highlight_enabled () &&
++          (r->layer == group || r->layer == panel_selected_layer (p)))
++        {
++          /*  4.6.1: the active layer, along the whole row  */
++          cairo_set_source_rgba (cr, 0.33, 0.55, 0.95, r->prop ? 0.08 : 0.18);
++          cairo_rectangle (cr, 0, y, w, ROW_H);
++          cairo_fill (cr);
++          if (! r->prop)
++            {
++              cairo_set_source_rgba (cr, 0.45, 0.68, 1.0, 0.6);
++              if (! r->pair)
++                cairo_rectangle (cr, 0, y, w, 1);
++              if (! row_paired_next (p, i))
++                cairo_rectangle (cr, 0, y + ROW_H - 1, w, 1);
++              cairo_fill (cr);
++            }
++        }
++      else if (r->layer && r->layer == group)
 +        {
 +          cairo_set_source_rgba (cr, 0.33, 0.55, 0.95, 0.12);
 +          cairo_rectangle (cr, 0, y, w, ROW_H);
@@ -29166,6 +30129,31 @@ index 0000000..e4e5564
 +                           chopgimp_anim_key_get_type (k->data),
 +                           chopgimp_anim_key_is_empty (k->data), kc,
 +                           (p->dragging && selected) ? 0.4 : 1.0, selected);
++
++                /*  4.6.1: the handle of its length (not on an end-cell)  */
++                if (chopgimp_anim_cell_handle_enabled () && ! row_locked (r) &&
++                    ! (k->prev && ! k->next && chopgimp_anim_key_is_empty (k->data)) &&
++                    (end - start) * cw >= 6)
++                  {
++                    cairo_set_source_rgba (cr, kc[0] * 0.6, kc[1] * 0.6, kc[2] * 0.6, 0.95);
++                    cairo_rectangle (cr, end * cw - 3, y + 5, 2, ROW_H - 10);
++                    cairo_fill (cr);
++                  }
++
++                /*  4.6.1: the new length, while its handle is dragged  */
++                if (p->dur_drag && (gint) i == p->dur_row && start == p->dur_start)
++                  {
++                    gchar *t = g_strdup_printf ("%d", p->dur_to - start);
++
++                    cairo_set_source_rgba (cr, 1, 1, 1, 0.9);
++                    cairo_set_line_width (cr, 1.5);
++                    cairo_rectangle (cr, start * cw + 0.75, y + 3.75,
++                                     (p->dur_to - start) * cw - 1.5, ROW_H - 7.5);
++                    cairo_stroke (cr);
++                    draw_small_text (widget, cr, t, p->dur_to * cw + 3, y + (ROW_H - 14) / 2,
++                                     40, PANGO_SCALE_SMALL);
++                    g_free (t);
++                  }
 +
 +                /*  the pinned reference of the onion skin  */
 +                if (s.onion_ref && (gint) gimp_item_get_tattoo (GIMP_ITEM (k->data)) == s.onion_ref)
@@ -29443,6 +30431,110 @@ index 0000000..e4e5564
 +static void marker_menu (Panel *p, GdkEvent *event, gint frame);
 +static void marker_edit (Panel *p, gint frame, gboolean remove);
 +
++/*  4.6.1: the cell of @r whose end (its handle) is under @x  */
++static gboolean
++cell_handle_at (Panel     *p,
++                const Row *r,
++                gdouble    x,
++                gint      *start,
++                gint      *end)
++{
++  ChopGimpAnimSettings s;
++  GList               *keys;
++  gboolean             found = FALSE;
++
++  if (! p->image || r->kind != ROW_ANIM || r->prop || ! r->layer ||
++      ! chopgimp_anim_cell_handle_enabled () || row_locked (r))
++    return FALSE;
++
++  chopgimp_anim_get_settings (p->image, &s);
++  keys = chopgimp_anim_get_keys (r->layer);
++  for (GList *k = keys; k && ! found; k = k->next)
++    {
++      gint    a  = chopgimp_anim_key_get_start (k->data);
++      gint    b  = k->next ? chopgimp_anim_key_get_start (k->next->data) : MAX (s.end + 1, a + 1);
++      gdouble ex = b * p->cell_w;
++      gdouble hw = b - a > 1 ? 5.0 : MIN (3.0, p->cell_w / 4.0);
++
++      /*  not the end-cell (empty, the last one)  */
++      if (k->prev && ! k->next && chopgimp_anim_key_is_empty (k->data))
++        break;
++      if ((b - a) * p->cell_w >= 6 && x >= ex - hw && x <= ex + 1)
++        {
++          *start = a;
++          *end   = b;
++          found  = TRUE;
++        }
++    }
++  g_list_free (keys);
++
++  return found;
++}
++
++static void
++extend_response (GtkDialog *dialog,
++                 gint       response,
++                 Panel     *p)
++{
++  GimpImage *image = g_object_get_data (G_OBJECT (dialog), "chopgimp-image");
++
++  if (response == GTK_RESPONSE_YES && ! p->dead && p->image && p->image == image)
++    {
++      chopgimp_anim_extend_last (p->image,
++                                 GPOINTER_TO_INT (g_object_get_data (G_OBJECT (dialog), "chopgimp-old")),
++                                 GPOINTER_TO_INT (g_object_get_data (G_OBJECT (dialog), "chopgimp-new")),
++                                 TRUE);
++      panel_queue_refresh (p);
++    }
++  if (! p->dead)
++    p->extend_dialog = NULL;
++  gtk_widget_destroy (GTK_WIDGET (dialog));
++}
++
++/*  4.6.1: the sequence grew from @old_end to @new_end: the layers which
++ *  lasted it all (an end-cell just after it) — prolong them?
++ *  (CHOPGIMP_NO_EXTEND_LAST_PROPOSE: no question)
++ */
++static void
++extend_propose (Panel *p,
++                gint   old_end,
++                gint   new_end)
++{
++  GtkWidget *dialog, *top;
++  gint       n;
++
++  if (g_getenv ("CHOPGIMP_NO_EXTEND_LAST_PROPOSE") || ! chopgimp_anim_cell_handle_enabled () ||
++      ! p->image || new_end <= old_end || p->extend_dialog)
++    return;
++
++  n = chopgimp_anim_extend_last (p->image, old_end, new_end, FALSE);
++  if (! n)
++    return;
++
++  top    = gtk_widget_get_toplevel (p->editor);
++  dialog = gtk_message_dialog_new (GTK_IS_WINDOW (top) ? GTK_WINDOW (top) : NULL,
++                                   GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION,
++                                   GTK_BUTTONS_NONE,
++                                   ngettext ("La séquence s'allonge : prolonger la dernière image "
++                                             "du calque qui s'arrêtait à la fin ?",
++                                             "La séquence s'allonge : prolonger la dernière image "
++                                             "des %d calques qui s'arrêtaient à la fin ?", n), n);
++  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
++                                            ngettext ("Sinon, il reste vide sur les images %d à %d.",
++                                                      "Sinon, ils restent vides sur les images %d à %d.",
++                                                      n),
++                                            old_end + 2, new_end + 1);
++  gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("_Garder vide"), GTK_RESPONSE_NO,
++                          _("_Prolonger"), GTK_RESPONSE_YES, NULL);
++  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_YES);
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-image", p->image);
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-old", GINT_TO_POINTER (old_end));
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-new", GINT_TO_POINTER (new_end));
++  g_signal_connect (dialog, "response", G_CALLBACK (extend_response), p);
++  p->extend_dialog = dialog;
++  gtk_widget_show (dialog);
++}
++
 +static gboolean
 +grid_press (GtkWidget      *widget,
 +            GdkEventButton *event,
@@ -29558,6 +30650,7 @@ index 0000000..e4e5564
 +
 +      /*  the ends of the play range, in the ruler  */
 +      chopgimp_anim_get_settings (p->image, &s);
++      p->range_end0  = s.end;
 +      p->ruler_frame = event->y >= RULER_Y && event->y < HEADER_H ? frame : -1;
 +      p->ruler_moved = FALSE;
 +      if (event->y >= RULER_Y && event->y < HEADER_H)
@@ -29575,6 +30668,18 @@ index 0000000..e4e5564
 +      p->scrubbing = TRUE;
 +      chopgimp_anim_set_frame (p->image, frame);
 +      chopgimp_sound_scrub (p->image, frame, s.fps);
++      return TRUE;
++    }
++
++  /*  4.6.1: the handle at the end of a cell: its length  */
++  if (! (event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK)) &&
++      cell_handle_at (p, &g_array_index (p->rows, Row, row), event->x, &p->dur_start, &p->dur_end))
++    {
++      p->dur_drag  = TRUE;
++      p->dur_row   = row;
++      p->dur_layer = g_array_index (p->rows, Row, row).layer;
++      p->dur_to    = p->dur_end;
++      gtk_widget_queue_draw (widget);
 +      return TRUE;
 +    }
 +
@@ -29684,6 +30789,38 @@ index 0000000..e4e5564
 +      return TRUE;
 +    }
 +
++  /*  4.6.1: the length of a cell, by its handle  */
++  if (p->dur_drag)
++    {
++      gint edge = MAX (p->dur_start + 1, (gint) floor (event->x / p->cell_w + 0.5));
++
++      if (edge != p->dur_to)
++        {
++          p->dur_to = edge;
++          gtk_widget_queue_draw (widget);
++        }
++      return TRUE;
++    }
++  if (p->image && ! (event->state & GDK_BUTTON1_MASK) && chopgimp_anim_cell_handle_enabled () &&
++      gtk_widget_get_realized (widget))
++    {
++      gint     row = row_at_y (p, event->y);
++      gint     a, b;
++      gboolean on  = row >= 0 &&
++                     cell_handle_at (p, &g_array_index (p->rows, Row, row), event->x, &a, &b);
++
++      if (on != p->dur_hover)
++        {
++          GdkCursor *c = on ? gdk_cursor_new_from_name (gtk_widget_get_display (widget),
++                                                        "col-resize") : NULL;
++
++          p->dur_hover = on;
++          gdk_window_set_cursor (gtk_widget_get_window (widget), c);
++          if (c)
++            g_object_unref (c);
++        }
++    }
++
 +  /*  4.6.0 (R8): the pointer over the ruler: the sound helper starts  */
 +  if (! p->scrubbing && p->image && ! (event->state & GDK_BUTTON1_MASK) &&
 +      event->y >= RULER_Y && event->y < HEADER_H)
@@ -29763,6 +30900,52 @@ index 0000000..e4e5564
 +  p->ruler_frame = -1;
 +  p->scrubbing   = FALSE;
 +  p->range_drag  = 0;
++
++  /*  4.6.1: the sequence grew (handle, click beyond it)  */
++  if (p->range_end0 >= 0 && p->image)
++    {
++      ChopGimpAnimSettings s;
++
++      chopgimp_anim_get_settings (p->image, &s);
++      extend_propose (p, p->range_end0, s.end);
++    }
++  p->range_end0 = -1;
++
++  /*  4.6.1: the new length of a cell (one undo step); the last one
++   *  dragged beyond the end lengthens the sequence
++   */
++  if (p->dur_drag)
++    {
++      p->dur_drag = FALSE;
++      if (p->image && p->dur_to != p->dur_end && p->dur_layer &&
++          gimp_item_is_attached (GIMP_ITEM (p->dur_layer)))
++        {
++          ChopGimpAnimSettings s;
++          GimpLayer           *key  = chopgimp_anim_key_at (p->dur_layer, p->dur_start, TRUE);
++          GList               *keys = chopgimp_anim_get_keys (p->dur_layer);
++          gboolean             last = key && g_list_last (keys)->data == (gpointer) key;
++
++          g_list_free (keys);
++          chopgimp_anim_get_settings (p->image, &s);
++          if (last && p->dur_to > s.end + 1)
++            {
++              gint old = s.end;
++
++              s.end = p->dur_to - 1;
++              chopgimp_anim_set_settings (p->image, &s);
++              extend_propose (p, old, s.end);
++            }
++          else
++            {
++              chopgimp_anim_set_duration (p->image, p->dur_layer, p->dur_start,
++                                          p->dur_to - p->dur_start);
++            }
++          gimp_image_flush (p->image);
++        }
++      p->dur_layer = NULL;
++      panel_queue_refresh (p);
++      return TRUE;
++    }
 +
 +  if (p->sound_drag)
 +    {
@@ -30421,7 +31604,10 @@ index 0000000..e4e5564
 +  M_MARK_EDIT, M_MARK_DEL, M_MARK_RANGE,
 +  M_VOBJ_KEY, M_VOBJ_DEL, M_VOBJ_VALUE, M_VOBJ_STOP, M_VOBJ_START,
 +  M_AUTO, M_PRESET,
-+  M_EDIT        /*  4.6.0 (compact timeline): edit_do (other: what)  */
++  M_EDIT,       /*  4.6.0 (compact timeline): edit_do (other: what)  */
++  M_ANIMATE,    /*  4.6.1: « Animer ce calque » (layer)  */
++  M_EXTEND_END, /*  4.6.1: « Prolonger jusqu'à la fin de la séquence »  */
++  M_ADD_PAGE    /*  4.6.1: a page of « Ajouter ▾ » (other: its name)  */
 +};
 +
 +static gchar *
@@ -30469,6 +31655,19 @@ index 0000000..e4e5564
 +    {
 +    case M_NEW:    chopgimp_anim_add_key (p->image, m->layer, m->frame, FALSE); break;
 +    case M_EDIT:   edit_do (p, m->other); break;
++    case M_ANIMATE: animate_layer (p, m->layer); break;
++    case M_EXTEND_END:
++      if (! chopgimp_anim_extend_to_end (p->image, m->layer, m->frame))
++        panel_message (p, _("Cette image dure déjà jusqu'à la fin de la séquence."));
++      break;
++    case M_ADD_PAGE:
++      /*  the menu of « Ajouter ▾ », opened at that page  */
++      if (p->add_menu)
++        {
++          gtk_popover_popup (GTK_POPOVER (p->add_menu));
++          gtk_popover_menu_open_submenu (GTK_POPOVER_MENU (p->add_menu), m->other);
++        }
++      break;
 +    case M_DUP:    chopgimp_anim_add_key (p->image, m->layer, m->frame, TRUE);  break;
 +    case M_DEL:    chopgimp_anim_remove_key (p->image, m->layer, m->frame);     break;
 +    case M_INSERT: chopgimp_anim_shift_frames (p->image, m->layer, m->frame, 1);  break;
@@ -30481,8 +31680,9 @@ index 0000000..e4e5564
 +        g_object_add_weak_pointer (G_OBJECT (p->clip_key), (gpointer *) &p->clip_key);
 +      break;
 +    case M_PASTE:
-+      if (p->clip_key && chopgimp_anim_group_of (p->clip_key) == m->layer)
-+        chopgimp_anim_move_key (p->image, p->clip_key, m->frame, TRUE);
++      /*  4.6.0: also into another animated layer  */
++      if (p->clip_key)
++        chopgimp_anim_paste_key (p->image, p->clip_key, m->layer, m->frame);
 +      break;
 +    case M_TAG:
 +    case M_TYPE:
@@ -30994,6 +32194,38 @@ index 0000000..e4e5564
 +  g_free (title);
 +  menu_sep (menu);
 +
++  /*  4.6.1: the common actions, at once (not only in « Ajouter ▾ »)  */
++  if (animate_layer_enabled ())
++    {
++      GimpLayer *target = r.layer && r.kind != ROW_CAMERA && r.kind != ROW_SOUND
++                          ? r.layer : panel_selected_layer (p);
++      gchar     *t;
++
++      t = target ? g_strdup_printf (_("Animer ce calque : « %s » (position, rotation, échelle, "
++                                      "opacité)"), gimp_object_get_name (target))
++                 : g_strdup (_("Animer ce calque (sélectionnez-le d'abord)"));
++      menu_add (menu, t, p, target, frame, M_ANIMATE, 0, target != NULL && ! locked);
++      g_free (t);
++      if (p->add_menu)
++        {
++          static const struct { const gchar *label, *page; } pages[] =
++          {
++            { N_("Mouvement : valeurs, clé, pivot…"), "Mouvement" },
++            { N_("Effets animés…"),                    "Effets"    },
++            { N_("Préréglages (fondu, glissement…)…"), "Préréglages" },
++            { N_("Caméra…"),                           "Caméra"    },
++            { N_("Son…"),                              "Son"       }
++          };
++
++          for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
++            if (gtk_stack_get_child_by_name (GTK_STACK (gtk_bin_get_child (GTK_BIN (p->add_menu))),
++                                             pages[i].page))
++              menu_add_full (menu, _(pages[i].label), p, NULL, (gpointer) pages[i].page, frame,
++                             M_ADD_PAGE, 0, TRUE);
++        }
++      menu_sep (menu);
++    }
++
 +  if (p->sel->len)
 +    {
 +      gchar *t = g_strdup_printf (_("Supprimer les %d clés sélectionnées"), p->sel->len);
@@ -31109,11 +32341,17 @@ index 0000000..e4e5564
 +      menu_sep (menu);
 +      menu_add (menu, _("Copier l'image"), p, group, frame, M_COPY, 0, group != NULL);
 +      menu_add (menu, _("Coller l'image ici"), p, group, frame, M_PASTE, 0,
-+                group && ! locked && p->clip_key && chopgimp_anim_group_of (p->clip_key) == group);
++                group && ! locked && p->clip_key && chopgimp_anim_group_of (p->clip_key) &&
++                (chopgimp_anim_group_of (p->clip_key) == group ||
++                 ! g_getenv ("CHOPGIMP_NO_ANIM_PASTE_OTHER")));
 +      menu_sep (menu);
 +      menu_add (menu, _("Insérer une image (tenir plus longtemps)"), p, group, frame, M_INSERT, 0,
 +                group && ! locked);
 +      menu_add (menu, _("Retirer une image"), p, group, frame, M_REMOVE, 0, group && ! locked);
++      /*  4.6.1 (its length: the handle at the end of the cell)  */
++      if (chopgimp_anim_cell_handle_enabled ())
++        menu_add (menu, _("Prolonger jusqu'à la fin de la séquence"), p, group, frame,
++                  M_EXTEND_END, 0, group && ! locked && chopgimp_anim_key_at (group, frame, FALSE));
 +      menu_sep (menu);
 +      {
 +        GtkWidget *sub = menu_sub (menu, _("Type d'image"));
@@ -31638,11 +32876,11 @@ index 0000000..e4e5564
 +                      GimpImage *image,
 +                      Panel     *p)
 +{
-+  if (image != p->image)
++  if (p->dead || image != p->image)
 +    return;
 +
 +  p->updating = TRUE;
-+  gtk_spin_button_set_value (GTK_SPIN_BUTTON (p->frame_spin),
++  panel_spin_set (p, p->frame_spin,
 +                             chopgimp_anim_get_frame (image) + 1);
 +  p->updating = FALSE;
 +  panel_sync_timecode (p);
@@ -31660,6 +32898,45 @@ index 0000000..e4e5564
 +
 +
 +/*  ─── construction ─────────────────────────────────────────────────── */
++
++/*  4.6.0: the editor destroyed (dock closed, workspace changed) may live
++ *  on until finalized: its widgets are gone, so nothing may reach them
++ *  any more (a frame-changed of the playback, a queued refresh: crash in
++ *  gtk_spin_button_set_value); CHOPGIMP_NO_TIMELINE_EARLY_TEARDOWN: as before
++ */
++static void
++panel_teardown (Panel *p)
++{
++  if (p->dead)
++    return;
++
++  p->dead = TRUE;
++
++  if (p->extend_dialog)
++    {
++      g_signal_handlers_disconnect_by_data (p->extend_dialog, p);
++      gtk_widget_destroy (p->extend_dialog);
++      p->extend_dialog = NULL;
++    }
++
++  if (p->idle_id)
++    {
++      g_source_remove (p->idle_id);
++      p->idle_id = 0;
++    }
++
++  g_signal_handlers_disconnect_by_data (chopgimp_anim_notifier (), p);
++  g_signal_handlers_disconnect_by_data (p->context, p);
++  panel_set_image (p, NULL);
++}
++
++static void
++panel_editor_destroy (GtkWidget *editor,
++                      Panel     *p)
++{
++  if (! g_getenv ("CHOPGIMP_NO_TIMELINE_EARLY_TEARDOWN"))
++    panel_teardown (p);
++}
 +
 +static void
 +panel_free (Panel *p)
@@ -31921,12 +33198,14 @@ index 0000000..e4e5564
 +  p->clip       = g_array_new (FALSE, TRUE, sizeof (Clip));
 +  p->leash_row  = -1;
 +  p->ruler_frame = -1;
++  p->range_end0  = -1;
 +  p->compact    = ! g_getenv ("CHOPGIMP_NO_TIMELINE_COMPACT");
 +
 +  gtk_style_context_add_class (gtk_widget_get_style_context (editor), "chopgimp-timeline");
 +  gtk_container_set_border_width (GTK_CONTAINER (vbox), 4);
 +  gtk_box_pack_start (GTK_BOX (editor), vbox, TRUE, TRUE, 0);
 +  g_object_set_data_full (G_OBJECT (editor), "chopgimp-panel", p, (GDestroyNotify) panel_free);
++  g_signal_connect (editor, "destroy", G_CALLBACK (panel_editor_destroy), p);
 +
 +  /*  ── E7: the property bar (4.6.0: on two lines if needed) ──  */
 +  flow = flow_new (vbox);
@@ -32239,8 +33518,11 @@ index 0000000..e4e5564
 +      mb  = gtk_menu_button_new ();
 +      gtk_button_set_label (GTK_BUTTON (mb), _("+ Calque ▾"));
 +      gtk_widget_set_can_focus (mb, FALSE);
-+      gimp_help_set_help_data (mb, _("Nouveau calque animé, brouillon, conversion, substitution "
-+                                     "(aussi au clic droit dans la ligne de temps)"), NULL);
++      gimp_help_set_help_data (mb, animate_layer_enabled ()
++                               ? _("Animer ce calque, nouveau calque animé, brouillon, conversion, "
++                                   "substitution (aussi au clic droit dans la ligne de temps)")
++                               : _("Nouveau calque animé, brouillon, conversion, substitution "
++                                   "(aussi au clic droit dans la ligne de temps)"), NULL);
 +      pack (calque_grp, mb);
 +      pop = gtk_popover_new (mb);
 +      gtk_menu_button_set_popover (GTK_MENU_BUTTON (mb), pop);
@@ -32265,6 +33547,26 @@ index 0000000..e4e5564
 +      gtk_container_add (GTK_CONTAINER (p->add_menu), main_box);
 +      gtk_container_child_set (GTK_CONTAINER (p->add_menu), main_box, "submenu", "main", NULL);
 +      g_object_set_data (G_OBJECT (p->add_menu), "chopgimp-main", main_box);
++
++      /*  4.6.1: the action itself first, then the menus  */
++      if (animate_layer_enabled ())
++        {
++          GtkWidget *item = g_object_new (GTK_TYPE_MODEL_BUTTON,
++                                          "text", _("Animer ce calque (mouvement)"), NULL);
++
++          gimp_help_set_help_data (item, _("Le calque sélectionné bouge : une première clé ici ; "
++                                           "ses propriétés se déplient sous sa ligne"), NULL);
++          g_object_set_data (G_OBJECT (item), "chopgimp-what", (gpointer) "animate");
++          g_signal_connect (item, "clicked", G_CALLBACK (edit_clicked), p);
++          gtk_widget_show (item);
++          gtk_box_pack_start (GTK_BOX (main_box), item, FALSE, FALSE, 0);
++          item = gtk_separator_new (GTK_ORIENTATION_HORIZONTAL);
++          gtk_widget_show (item);
++          gtk_box_pack_start (GTK_BOX (main_box), item, FALSE, FALSE, 3);
++          gimp_help_set_help_data (mb, _("Animer ce calque, et : mouvement, effets, caméra, son, "
++                                         "pose, automatismes, préréglages, contrôleurs (aussi au "
++                                         "clic droit dans la ligne de temps)"), NULL);
++        }
 +      edit_row = NULL;
 +    }
 +  else
@@ -32274,6 +33576,12 @@ index 0000000..e4e5564
 +      edit_row = flow;
 +    }
 +
++  /*  4.6.1: always there, the most common one  */
++  if (animate_layer_enabled ())
++    pack (row, text_button (p, _("Animer ce calque"),
++                            _("Le calque sélectionné bouge : une première clé de mouvement ici, "
++                              "ses propriétés dépliées (position, rotation, échelle, opacité)"),
++                            "animate", G_CALLBACK (edit_clicked)));
 +  pack (row, text_button (p, _("+ Calque animé"), _("Nouveau calque animé, avec une image vide"),
 +                          "new-layer", G_CALLBACK (edit_clicked)));
 +  pack (row, text_button (p, _("+ Brouillon"), _("Calque animé de recherche : bleu, jamais exporté"),
@@ -32655,6 +33963,38 @@ index 0000000..e4e5564
 +    gtk_widget_show (l);
 +  }
 +
++  /*  4.6.1: no image open: say so, in the middle, with a way to start
++   *  (CHOPGIMP_NO_TIMELINE_NO_IMAGE: an empty grid as before)
++   */
++  if (! g_getenv ("CHOPGIMP_NO_TIMELINE_NO_IMAGE"))
++    {
++      GtkWidget *l   = gtk_label_new (_("Ouvrez ou créez une image pour animer"));
++      GtkWidget *btn = gtk_button_new_with_mnemonic (_("_Nouvelle image…"));
++
++      p->noimage_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
++      gtk_container_set_border_width (GTK_CONTAINER (p->noimage_box), 12);
++      gtk_widget_set_no_show_all (p->noimage_box, TRUE);
++      gimp_label_set_attributes (GTK_LABEL (l), PANGO_ATTR_SCALE, PANGO_SCALE_LARGE, -1);
++      gtk_widget_set_halign (btn, GTK_ALIGN_CENTER);
++      gtk_widget_set_can_focus (btn, FALSE);
++      gimp_help_set_help_data (btn, _("Fichier > Nouvelle image (Ctrl+N)"), NULL);
++      g_signal_connect (btn, "clicked", G_CALLBACK (noimage_clicked), p);
++      gtk_box_pack_start (GTK_BOX (p->noimage_box), l, FALSE, FALSE, 0);
++      gtk_box_pack_start (GTK_BOX (p->noimage_box), btn, FALSE, FALSE, 0);
++      gtk_widget_show (l);
++      gtk_widget_show (btn);
++      if (grid_area)
++        {
++          gtk_widget_set_halign (p->noimage_box, GTK_ALIGN_CENTER);
++          gtk_widget_set_valign (p->noimage_box, GTK_ALIGN_CENTER);
++          gtk_overlay_add_overlay (GTK_OVERLAY (grid_area), p->noimage_box);
++        }
++      else
++        {
++          pack (vbox, p->noimage_box);
++        }
++    }
++
 +  /*  ── the timeline ──  */
 +  outer = gtk_scrolled_window_new (NULL, NULL);
 +  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (outer), GTK_POLICY_NEVER,
@@ -32711,16 +34051,28 @@ index 0000000..e4e5564
 +  /*  ── E5: the gestures in the tooltips; the horizontal zoom at the end
 +   *  of the editing row (no row of its own: the bottom dock is short)
 +   */
-+  gimp_help_set_help_data (p->grid,
-+                           _("Clic : aller à l'image, choisir la clé · Maj+clic : plusieurs · "
-+                             "glisser : déplacer les clés (Alt : dupliquer ; Ctrl sur la première "
-+                             "ou la dernière : étirer) · glisser dans le vide : rectangle · "
-+                             "Ctrl+C / Ctrl+V : copier / coller les clés · double-clic : "
-+                             "nouvelle clé · clic droit : menu · Suppr : supprimer · Espace : "
-+                             "lire / arrêter · ← → : image (Maj : clé) · Origine / Fin · M : "
-+                             "repère · Ctrl+molette : zoom · poignées bleues de la règle : plage "
-+                             "de lecture (clic au-delà : l'agrandit) · glisser la règle : écouter le son · glisser la forme "
-+                             "d'onde : décaler le son"), NULL);
++  /*  4.6.1: four short lines, the rest in the guide
++   *  (CHOPGIMP_NO_SHORT_TIMELINE_TIP: the whole list as before)
++   */
++  if (! g_getenv ("CHOPGIMP_NO_SHORT_TIMELINE_TIP"))
++    gimp_help_set_help_data (p->grid,
++                             _("Clic : aller à l'image · glisser une clé : la déplacer · "
++                               "double-clic : nouvelle clé\n"
++                               "Bout d'une cellule : sa durée · poignées bleues de la règle : "
++                               "plage de lecture\n"
++                               "Clic droit : animer ce calque, images, clés, et tout le reste\n"
++                               "Tous les gestes : guide, chapitre « 5 bis. Animer »"), NULL);
++  else
++    gimp_help_set_help_data (p->grid,
++                             _("Clic : aller à l'image, choisir la clé · Maj+clic : plusieurs · "
++                               "glisser : déplacer les clés (Alt : dupliquer ; Ctrl sur la première "
++                               "ou la dernière : étirer) · glisser dans le vide : rectangle · "
++                               "Ctrl+C / Ctrl+V : copier / coller les clés · double-clic : "
++                               "nouvelle clé · clic droit : menu · Suppr : supprimer · Espace : "
++                               "lire / arrêter · ← → : image (Maj : clé) · Origine / Fin · M : "
++                               "repère · Ctrl+molette : zoom · poignées bleues de la règle : plage "
++                               "de lecture (clic au-delà : l'agrandit) · glisser la règle : écouter le son · glisser la forme "
++                               "d'onde : décaler le son"), NULL);
 +  gimp_help_set_help_data (p->names,
 +                           _("▸ : déplier les propriétés · œil : visible · cadenas : clés "
 +                             "verrouillées · S : solo (seul calque visible) · ⏱ : animer la "

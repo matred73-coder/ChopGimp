@@ -38,7 +38,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/display/gimpdisplayshell-grab.c           |    7 +
  app/display/gimpdisplayshell-selection.c      |  296 +-
  app/display/gimpdisplayshell.c                |   41 +
- app/gegl/gimp-gegl-graph-lock.c               |  828 +++++
+ app/gegl/gimp-gegl-graph-lock.c               |  849 +++++
  app/gegl/gimp-gegl-graph-lock.h               |   60 +
  app/gegl/gimp-gegl.c                          |  177 +-
  app/gegl/gimp-gegl.h                          |    2 +
@@ -64,7 +64,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/tools/gimpfiltertool-widgets.c            |  255 ++
  app/tools/gimpoperationtool.c                 |    4 +
  app/tools/gimppaintoptions-gui.c              |   15 +
- app/tools/gimppainttool-paint.c               |  174 +-
+ app/tools/gimppainttool-paint.c               |  197 +-
  app/tools/gimppainttool-paint.h               |    3 +
  app/widgets/gimpdashboard.c                   |  179 +-
  app/widgets/gimpdrawabletreeview-filters.c    |   57 +-
@@ -74,11 +74,11 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/widgets/gimpitemtreeview.h                |    4 +
  app/widgets/gimprowdrawablefilter.c           |  126 +
  app/widgets/gimpviewrenderer.c                |  102 +-
- app/xcf/xcf-load.c                            |   70 +
+ app/xcf/xcf-load.c                            |  111 +-
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
  app/xcf/xcf.c                                 |  411 ++-
- 73 files changed, 17947 insertions(+), 289 deletions(-)
+ 73 files changed, 18029 insertions(+), 292 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -9857,10 +9857,10 @@ index 51f28da..d6229a9 100644
        gimp_projection_set_priority_rect (projection, x, y, width, height);
 diff --git a/app/gegl/gimp-gegl-graph-lock.c b/app/gegl/gimp-gegl-graph-lock.c
 new file mode 100644
-index 0000000..63e663d
+index 0000000..a0704c9
 --- /dev/null
 +++ b/app/gegl/gimp-gegl-graph-lock.c
-@@ -0,0 +1,828 @@
+@@ -0,0 +1,849 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -10616,6 +10616,27 @@ index 0000000..63e663d
 +
 +  if (! name)
 +    return FALSE;
++
++  /*  ChopGimp 4.6.1: the motion of animated layers (and the Transform
++   *  filters): GEGL's transform samples the input at the level (nearest,
++   *  a close draft, refined at full resolution); without it, a moving
++   *  layer made every frame and every drag step a full-size render
++   *  (CHOPGIMP_NO_DRAFT_TRANSFORM: not drafted, as before)
++   */
++  if (! strcmp (name, "gegl:transform"))
++    {
++      static gint enabled = -1;
++
++      if (enabled < 0)
++        enabled = (g_getenv ("CHOPGIMP_NO_DRAFT_TRANSFORM") == NULL);
++
++      if (enabled)
++        {
++          draft_exact = FALSE;
++
++          return TRUE;
++        }
++    }
 +
 +  if (gimp_gegl_graph_name_in (name, level_aware))
 +    {
@@ -18218,18 +18239,22 @@ index e7da9de..803533f 100644
    gtk_box_pack_start (GTK_BOX (hbox), scale, TRUE, TRUE, 0);
    gtk_widget_set_visible (scale, TRUE);
 diff --git a/app/tools/gimppainttool-paint.c b/app/tools/gimppainttool-paint.c
-index 35c7ee0..f5a003e 100644
+index 35c7ee0..c3cae29 100644
 --- a/app/tools/gimppainttool-paint.c
 +++ b/app/tools/gimppainttool-paint.c
-@@ -25,6 +25,7 @@
+@@ -25,8 +25,11 @@
  #include "tools-types.h"
  
  #include "core/gimpdrawable.h"
 +#include "core/gimpdrawable-filters.h"
  #include "core/gimpimage.h"
  #include "core/gimplayer.h"
++#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-rig.h"
  #include "core/gimplayermask.h"
-@@ -73,6 +74,9 @@ static gboolean   gimp_paint_tool_paint_use_thread  (GimpPaintTool   *paint_tool
+ #include "core/gimpprojection.h"
+ 
+@@ -73,6 +76,9 @@ static gboolean   gimp_paint_tool_paint_use_thread  (GimpPaintTool   *paint_tool
  static gpointer   gimp_paint_tool_paint_thread      (gpointer         data);
  
  static gboolean   gimp_paint_tool_paint_timeout     (GimpPaintTool   *paint_tool);
@@ -18239,7 +18264,7 @@ index 35c7ee0..f5a003e 100644
  
  static void       gimp_paint_tool_paint_interpolate (GimpPaintTool   *paint_tool,
                                                       InterpolateData *data);
-@@ -90,6 +94,7 @@ static GMutex             paint_queue_mutex;
+@@ -90,6 +96,7 @@ static GMutex             paint_queue_mutex;
  static GCond              paint_queue_cond;
  
  static guint              paint_timeout_id;
@@ -18247,7 +18272,7 @@ index 35c7ee0..f5a003e 100644
  static volatile gboolean  paint_timeout_pending;
  
  
-@@ -160,6 +165,74 @@ gimp_paint_tool_paint_thread (gpointer data)
+@@ -160,6 +167,74 @@ gimp_paint_tool_paint_thread (gpointer data)
    return NULL;
  }
  
@@ -18322,7 +18347,7 @@ index 35c7ee0..f5a003e 100644
  static gboolean
  gimp_paint_tool_paint_timeout (GimpPaintTool *paint_tool)
  {
-@@ -197,7 +270,7 @@ gimp_paint_tool_paint_timeout (GimpPaintTool *paint_tool)
+@@ -197,7 +272,7 @@ gimp_paint_tool_paint_timeout (GimpPaintTool *paint_tool)
        if (paint_tool->snap_brush)
          gimp_draw_tool_pause (draw_tool);
  
@@ -18331,7 +18356,7 @@ index 35c7ee0..f5a003e 100644
        gimp_display_flush_now (display);
  
        if (paint_tool->snap_brush)
-@@ -207,6 +280,37 @@ gimp_paint_tool_paint_timeout (GimpPaintTool *paint_tool)
+@@ -207,6 +282,37 @@ gimp_paint_tool_paint_timeout (GimpPaintTool *paint_tool)
    return G_SOURCE_CONTINUE;
  }
  
@@ -18369,17 +18394,35 @@ index 35c7ee0..f5a003e 100644
  static void
  gimp_paint_tool_paint_interpolate (GimpPaintTool   *paint_tool,
                                     InterpolateData *data)
-@@ -286,6 +390,9 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
+@@ -286,6 +392,27 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
    paint_tool->paint_x = curr_coords.x;
    paint_tool->paint_y = curr_coords.y;
  
++  /*  ChopGimp 4.6.0: on a moving layer, the paint lands under the brush
++   *  (the pixels before the motion of the current frame)
++   */
++  chopgimp_rig_paint_to_pixels (drawables->data, &curr_coords.x, &curr_coords.y);
++
++  /*  ChopGimp 4.6.0: a cell of an animated layer grows as it is painted
++   *  on (10.5); without alpha it grew with the background color (opaque
++   *  blocks over the other layers): it gets an alpha channel first
++   *  (CHOPGIMP_NO_ANIM_CELL_ALPHA: as before)
++   */
++  for (iter = drawables; iter; iter = iter->next)
++    if (GIMP_IS_LAYER (iter->data) &&
++        ! gimp_drawable_has_alpha (iter->data) &&
++        chopgimp_anim_autocrop_enabled () &&
++        chopgimp_anim_key_can_crop (iter->data) &&
++        ! g_getenv ("CHOPGIMP_NO_ANIM_CELL_ALPHA"))
++      gimp_layer_add_alpha (iter->data);
++
 +  /*  ChopGimp: bypass the painted layers' effects, before paint mode  */
 +  chopgimp_defer_filters_begin (paint_tool, paint_options, drawables);
 +
    /*  If we use a separate paint thread, enter paint mode before starting the
     *  paint core
     */
-@@ -306,6 +413,8 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
+@@ -306,6 +433,8 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
          gimp_drawable_end_paint (iter->data);
        g_list_free (drawables);
  
@@ -18388,7 +18431,7 @@ index 35c7ee0..f5a003e 100644
        return FALSE;
      }
  
-@@ -365,17 +474,31 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
+@@ -365,17 +494,31 @@ gimp_paint_tool_paint_start (GimpPaintTool     *paint_tool,
                               GIMP_PAINT_STATE_MOTION, time);
      }
  
@@ -18426,7 +18469,7 @@ index 35c7ee0..f5a003e 100644
      }
  
    return TRUE;
-@@ -397,6 +520,15 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
+@@ -397,6 +540,15 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
    core          = paint_tool->core;
    drawables     = paint_tool->drawables;
  
@@ -18442,7 +18485,7 @@ index 35c7ee0..f5a003e 100644
    /*  Process remaining paint items  */
    if (gimp_paint_tool_paint_use_thread (paint_tool))
      {
-@@ -406,8 +538,7 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
+@@ -406,8 +558,7 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
  
        g_return_if_fail (gimp_paint_tool_paint_is_active (paint_tool));
  
@@ -18452,7 +18495,7 @@ index 35c7ee0..f5a003e 100644
  
        item = g_slice_new (PaintItem);
  
-@@ -463,6 +594,29 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
+@@ -463,6 +614,29 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
  
    paint_tool->display = NULL;
    g_clear_pointer (&paint_tool->drawables, g_list_free);
@@ -18482,7 +18525,7 @@ index 35c7ee0..f5a003e 100644
  }
  
  gboolean
-@@ -520,7 +674,7 @@ gimp_paint_tool_paint_push (GimpPaintTool          *paint_tool,
+@@ -520,7 +694,7 @@ gimp_paint_tool_paint_push (GimpPaintTool          *paint_tool,
  
        func (paint_tool, data);
  
@@ -18491,6 +18534,16 @@ index 35c7ee0..f5a003e 100644
        gimp_display_flush_now (display);
  
        gimp_draw_tool_resume (draw_tool);
+@@ -554,6 +728,9 @@ gimp_paint_tool_paint_motion (GimpPaintTool    *paint_tool,
+   paint_tool->cursor_x = data->coords.x;
+   paint_tool->cursor_y = data->coords.y;
+ 
++  if (drawables)
++    chopgimp_rig_paint_to_pixels (drawables->data, &data->coords.x, &data->coords.y);
++
+   gimp_paint_core_smooth_coords (core, paint_options, &data->coords);
+ 
+   /*  Don't paint while the Shift key is pressed for line drawing  */
 diff --git a/app/tools/gimppainttool-paint.h b/app/tools/gimppainttool-paint.h
 index 57649b7..ff8f69e 100644
 --- a/app/tools/gimppainttool-paint.h
@@ -20144,7 +20197,7 @@ index 195e8d0..81dc01b 100644
  
    gimp_view_renderer_update (renderer);
 diff --git a/app/xcf/xcf-load.c b/app/xcf/xcf-load.c
-index 63e2a71..62cd836 100644
+index 63e2a71..4c3b1a4 100644
 --- a/app/xcf/xcf-load.c
 +++ b/app/xcf/xcf-load.c
 @@ -49,6 +49,8 @@
@@ -20173,7 +20226,77 @@ index 63e2a71..62cd836 100644
  
  static gboolean        xcf_item_path_is_parent (GList        *path,
                                                  GList        *parent_path);
-@@ -1431,6 +1436,9 @@ xcf_load_image (Gimp     *gimp,
+@@ -675,6 +680,7 @@ xcf_load_image (Gimp     *gimp,
+   gint                n_broken_effects        = 0;
+   GList              *layers;
+   GList              *broken_paths            = NULL;
++  GList              *fs_path                 = NULL;  /*  4.6.1  */
+   GList              *group_layers            = NULL;
+   GList              *syms;
+   GList              *iter;
+@@ -1093,11 +1099,37 @@ xcf_load_image (Gimp     *gimp,
+                    */
+                   gint toplevel_index;
+ 
+-                  toplevel_index = GPOINTER_TO_UINT (item_path->data);
++                  /*  ChopGimp 4.6.1: the floating selection may float
++                   *  in a layer group (over a cell of an animated
++                   *  layer): only its siblings after it are off by one,
++                   *  the layers after its group were put in the wrong
++                   *  group (CHOPGIMP_NO_XCF_FLOAT_PATH: as before)
++                   */
++                  if (fs_path && ! g_getenv ("CHOPGIMP_NO_XCF_FLOAT_PATH"))
++                    {
++                      GList *p = item_path;
++                      GList *q = fs_path;
++
++                      for (; p && q; p = p->next, q = q->next)
++                        {
++                          if (! q->next)
++                            {
++                              if (GPOINTER_TO_UINT (p->data) > GPOINTER_TO_UINT (q->data))
++                                p->data = GUINT_TO_POINTER (GPOINTER_TO_UINT (p->data) - 1);
++                              break;
++                            }
++                          if (p->data != q->data)
++                            break;
++                        }
++                    }
++                  else
++                    {
++                      toplevel_index = GPOINTER_TO_UINT (item_path->data);
+ 
+-                  toplevel_index--;
++                      toplevel_index--;
+ 
+-                  item_path->data = GUINT_TO_POINTER (toplevel_index);
++                      item_path->data = GUINT_TO_POINTER (toplevel_index);
++                    }
+                 }
+ 
+               parent = GIMP_LAYER
+@@ -1120,6 +1152,12 @@ xcf_load_image (Gimp     *gimp,
+                                 gimp_container_get_n_children (container),
+                                 FALSE);
+         }
++      else
++        {
++          /*  4.6.1: where the floating selection was  */
++          g_list_free (fs_path);
++          fs_path = item_path;
++        }
+ 
+       /* restore the saved position so we'll be ready to
+        *  read the next offset.
+@@ -1129,6 +1167,7 @@ xcf_load_image (Gimp     *gimp,
+     }
+   g_list_free_full (loop_files, g_object_unref);
+   loop_files = NULL;
++  g_clear_pointer (&fs_path, g_list_free);
+ 
+   /* resume layer-group size updates, in reverse order */
+   for (iter = group_layers; iter; iter = g_list_next (iter))
+@@ -1431,6 +1470,9 @@ xcf_load_image (Gimp     *gimp,
            if (floating)
              info->floating_sel = vlayer;
  
@@ -20183,7 +20306,7 @@ index 63e2a71..62cd836 100644
            layer = vlayer;
          }
  
-@@ -1477,6 +1485,14 @@ xcf_load_image (Gimp     *gimp,
+@@ -1477,6 +1519,14 @@ xcf_load_image (Gimp     *gimp,
      {
        xcf_load_add_masks (image);
        xcf_load_add_effects (info, image);
@@ -20198,7 +20321,15 @@ index 63e2a71..62cd836 100644
      }
  
    if (info->selected_layers)
-@@ -2882,6 +2898,11 @@ xcf_load_layer_props (XcfInfo    *info,
+@@ -1573,6 +1623,7 @@ error:
+     goto hard_error;
+ 
+   g_clear_pointer (&group_layers, g_list_free);
++  g_clear_pointer (&fs_path, g_list_free);
+   g_list_free_full (loop_files, g_object_unref);
+ 
+   if (broken_paths)
+@@ -2882,6 +2933,11 @@ xcf_load_layer_props (XcfInfo    *info,
              }
            break;
  
@@ -20210,7 +20341,7 @@ index 63e2a71..62cd836 100644
          default:
  #ifdef GIMP_UNSTABLE
            g_printerr ("unexpected/unknown layer property: %d (skipping)\n",
-@@ -2991,6 +3012,11 @@ xcf_check_layer_props (XcfInfo    *info,
+@@ -2991,6 +3047,11 @@ xcf_check_layer_props (XcfInfo    *info,
            /* Just ignore for now. */
            break;
  
@@ -20222,7 +20353,7 @@ index 63e2a71..62cd836 100644
          default:
  #ifdef GIMP_UNSTABLE
            g_printerr ("unexpected/unknown layer property: %d (skipping)\n",
-@@ -3970,6 +3996,15 @@ xcf_load_layer (XcfInfo    *info,
+@@ -3970,6 +4031,15 @@ xcf_load_layer (XcfInfo    *info,
    if (! floating && base_type == GIMP_GRAY)
      gimp_layer_fix_format_space (layer, FALSE, FALSE);
  
@@ -20238,7 +20369,7 @@ index 63e2a71..62cd836 100644
    /* read the hierarchy and layer mask offsets */
    cur_offset = info->cp;
    xcf_read_offset (info, &hierarchy_offset,  1);
-@@ -4110,6 +4145,8 @@ xcf_load_layer (XcfInfo    *info,
+@@ -4110,6 +4180,8 @@ xcf_load_layer (XcfInfo    *info,
    return layer;
  
   error:
@@ -20247,7 +20378,7 @@ index 63e2a71..62cd836 100644
    info->selected_layers = g_list_remove (info->selected_layers, layer);
    info->linked_layers   = g_list_remove (info->linked_layers, layer);
  
-@@ -5806,6 +5843,39 @@ xcf_skip_unknown_prop (XcfInfo *info,
+@@ -5806,6 +5878,39 @@ xcf_skip_unknown_prop (XcfInfo *info,
    return TRUE;
  }
  
