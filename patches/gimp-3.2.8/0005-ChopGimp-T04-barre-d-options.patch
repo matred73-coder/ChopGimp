@@ -7,12 +7,12 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 ---
  app/display/gimpoptionsbar.c       | 4540 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   52 +
- app/display/meson.build            |   11 +
+ app/display/meson.build            |   12 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 5692 insertions(+), 31 deletions(-)
+ 7 files changed, 5693 insertions(+), 31 deletions(-)
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
@@ -4623,16 +4623,17 @@ index 0000000..bb31c46
 +void        chopgimp_options_bar_set_global_hooks (GObject                        *options,
 +                                                   const ChopGimpGlobalColorHooks *hooks);
 diff --git a/app/display/meson.build b/app/display/meson.build
-index c8450bf..7a653e9 100644
+index c8450bf..2771994 100644
 --- a/app/display/meson.build
 +++ b/app/display/meson.build
-@@ -42,6 +42,15 @@ libappdisplay_sources = [
+@@ -42,6 +42,16 @@ libappdisplay_sources = [
    'gimpcanvasprogress.c',
    'gimpcanvasproxygroup.c',
    'gimpcanvasrectangle.c',
 +  'chopgimp-canvasartboards.c',
 +  'chopgimp-outline-view.c',
 +  'chopgimp-canvasonion.c',
++  'chopgimp-anim-infobar.c',
 +  'chopgimp-canvasrig.c',
 +  'chopgimp-canvashighlight.c',
 +  'chopgimp-canvastrace.c',
@@ -4642,7 +4643,7 @@ index c8450bf..7a653e9 100644
    'gimpcanvasrectangleguides.c',
    'gimpcanvassamplepoint.c',
    'gimpcanvastextcursor.c',
-@@ -86,6 +95,8 @@ libappdisplay_sources = [
+@@ -86,6 +96,8 @@ libappdisplay_sources = [
    'gimpdisplayshell.c',
    'gimpmodifiersmanager.c',
    'gimpimagewindow.c',

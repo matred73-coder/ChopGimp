@@ -756,7 +756,8 @@ selection = _S[:2] + \
                "select-feather", "select-flood"], 8), "Modify") + \
     sec_(acts(["paths-selection-from-paths", "paths-selection-to-path"], 8) +
          sub_block(_S, ">_Float<")) + \
-    sec_(acts(["quick-mask-toggle", "select-save"], 8)) + _S[-1:]
+    sec_(acts(["quick-mask-toggle", "select-save"], 8)) + \
+    sec_(acts(["layers-anim-animate-selection"], 8)) + _S[-1:]   # 4.6.2
 
 # Affichage : croquis et guides de perspective (plug-in chopgimp_atelier)
 # avec les guides
@@ -1030,6 +1031,7 @@ CONTEXT = [
         ["layers-vobjects-style-picker", "layers-vobjects-swap-fill-stroke"],
         ["layers-vobjects-lock", "layers-vobjects-hide", "layers-vobjects-delete"]]),
     ("/image-context-selection", [
+        ["layers-anim-animate-selection"],          # 4.6.2 (masqué hors sélection)
         ["select-none", "select-invert", "select-all"],
         ["select-feather", "select-grow", "select-shrink", "select-border"],
         ["edit-cut", "edit-copy", "edit-paste", "edit-clear"],

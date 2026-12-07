@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
 ---
- app/actions/layers-actions.c                 | 1489 ++++++-
+ app/actions/layers-actions.c                 | 1509 ++++++-
  app/actions/select-actions.c                 |   10 +-
  app/core/gimpimage-undo.c                    |  103 +
  app/core/gimpimage-undo.h                    |   11 +
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19192 insertions(+), 11 deletions(-)
+ 48 files changed, 19212 insertions(+), 11 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -92,7 +92,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  create mode 100644 app/widgets/chopgimp-width-profile-box.h
 
 diff --git a/app/actions/layers-actions.c b/app/actions/layers-actions.c
-index 4b03def..14f491f 100644
+index 4b03def..031ef47 100644
 --- a/app/actions/layers-actions.c
 +++ b/app/actions/layers-actions.c
 @@ -26,6 +26,7 @@
@@ -115,7 +115,7 @@ index 4b03def..14f491f 100644
  
  #include "widgets/gimphelp-ids.h"
  #include "widgets/gimpactiongroup.h"
-@@ -45,6 +50,16 @@
+@@ -45,6 +50,17 @@
  #include "items-actions.h"
  #include "layers-actions.h"
  #include "layers-commands.h"
@@ -128,11 +128,12 @@ index 4b03def..14f491f 100644
 +#include "path/chopgimp-vrepeat.h"
 +#include "path/chopgimp-vbrush.h"
 +#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-element.h"
 +#include "animation-commands.h"
  
  #include "gimp-intl.h"
  
-@@ -270,11 +285,715 @@ static const GimpActionEntry layers_actions[] =
+@@ -270,11 +286,715 @@ static const GimpActionEntry layers_actions[] =
      NC_("layers-action", "_Remove Alpha Channel"), NULL, { NULL },
      NC_("layers-action", "Remove transparency information from the layer"),
      layers_alpha_remove_cmd_callback,
@@ -849,7 +850,7 @@ index 4b03def..14f491f 100644
    { "layers-mask-edit", GIMP_ICON_EDIT,
      NC_("layers-action", "_Edit Layer Mask"), NULL, { NULL },
      NC_("layers-action", "Work on the layer mask"),
-@@ -409,6 +1128,347 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
+@@ -409,6 +1129,360 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
      NULL }
  };
  
@@ -994,6 +995,19 @@ index 4b03def..14f491f 100644
 +    "Ajouter la caméra", NULL, { NULL },
 +    "Un cadre animé (travelling, zoom, rotation) qui définit ce qui est exporté",
 +    CHOPGIMP_ANIM_CMD_CAMERA, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  /*  4.6.2: move one thing of a drawing without the whole layer  */
++  { "layers-anim-animate-selection", NULL,
++    "Animer la sélection", NULL, { NULL },
++    "L'objet sélectionné devient un élément qui bouge seul et suit son calque (un trou reste dans le dessin)",
++    CHOPGIMP_ANIM_CMD_ANIMATE_SELECTION, FALSE,
++    GIMP_HELP_LAYER_DIALOG },
++
++  { "layers-anim-new-part", NULL,
++    "Nouvelle partie mobile", NULL, { NULL },
++    "Un calque vide qui suit le calque animé sélectionné : on y dessine une partie qui bouge (bras, objet)",
++    CHOPGIMP_ANIM_CMD_NEW_PART, FALSE,
 +    GIMP_HELP_LAYER_DIALOG }
 +};
 +
@@ -1197,7 +1211,7 @@ index 4b03def..14f491f 100644
  static const GimpEnumActionEntry layers_color_tag_actions[] =
  {
    { "layers-color-tag-none", GIMP_ICON_EDIT_CLEAR,
-@@ -466,6 +1526,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
+@@ -466,6 +1540,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
      GIMP_HELP_LAYER_COLOR_TAG }
  };
  
@@ -1298,7 +1312,7 @@ index 4b03def..14f491f 100644
  static const GimpEnumActionEntry layers_mask_apply_actions[] =
  {
    { "layers-mask-apply", NULL,
-@@ -710,11 +1864,63 @@ layers_actions_setup (GimpActionGroup *group)
+@@ -710,11 +1878,63 @@ layers_actions_setup (GimpActionGroup *group)
                                         NULL, 0,
                                         layers_composite_mode_cmd_callback);
  
@@ -1362,7 +1376,7 @@ index 4b03def..14f491f 100644
    gimp_action_group_add_enum_actions (group, "layers-action",
                                        layers_mask_apply_actions,
                                        G_N_ELEMENTS (layers_mask_apply_actions),
-@@ -1037,9 +2243,277 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1037,9 +2257,283 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-new-last-values",  image);
    SET_SENSITIVE ("layers-new-from-visible", image);
    SET_SENSITIVE ("layers-new-group",        image && !indexed && !fs);
@@ -1635,12 +1649,18 @@ index 4b03def..14f491f 100644
 +        g_free (name);
 +      }
 +    SET_SENSITIVE ("layers-anim-convert", n_selected_layers == 1 && layer && ! in_anim && !ac);
++    /*  4.6.2 (CHOPGIMP_NO_ANIM_ELEMENT, CHOPGIMP_NO_ANIM_PART: hidden)  */
++    SET_VISIBLE   ("layers-anim-animate-selection", chopgimp_anim_element_enabled ());
++    SET_SENSITIVE ("layers-anim-animate-selection",
++                   n_selected_layers == 1 && chopgimp_anim_can_detach (image, layer));
++    SET_VISIBLE   ("layers-anim-new-part", chopgimp_anim_part_enabled ());
++    SET_SENSITIVE ("layers-anim-new-part", n_selected_layers == 1 && layer && !fs && !ac);
 +  }
 +
    SET_SENSITIVE ("layers-mode-first",       n_selected_layers > 0 && !ac && first_mode);
    SET_SENSITIVE ("layers-mode-last",        n_selected_layers > 0 && !ac && last_mode);
    SET_SENSITIVE ("layers-mode-previous",    n_selected_layers > 0 && !ac && prev_mode);
-@@ -1126,6 +2600,19 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1126,6 +2620,19 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-alpha-selection-intersect", n_selected_layers > 0 && !fs && !ac);
  
  #undef SET_VISIBLE

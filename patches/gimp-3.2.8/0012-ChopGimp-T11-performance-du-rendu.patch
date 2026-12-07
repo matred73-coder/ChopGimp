@@ -33,7 +33,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/core/gimpgrouplayer.c                     |   54 +-
  app/core/gimpprojection.c                     | 1837 +++++++++-
  app/core/gimpprojection.h                     |   12 +
- app/core/meson.build                          |   19 +
+ app/core/meson.build                          |   20 +
  app/display/gimpcanvasboundary.c              |   65 +-
  app/display/gimpdisplayshell-grab.c           |    7 +
  app/display/gimpdisplayshell-selection.c      |  296 +-
@@ -78,7 +78,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
  app/xcf/xcf.c                                 |  411 ++-
- 73 files changed, 18029 insertions(+), 292 deletions(-)
+ 73 files changed, 18030 insertions(+), 292 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -9215,7 +9215,7 @@ index ead2692..75590ce 100644
  
  void             gimp_projection_flush             (GimpProjection    *proj);
 diff --git a/app/core/meson.build b/app/core/meson.build
-index 2c8db3b..122e0a4 100644
+index 2c8db3b..fbfd4f9 100644
 --- a/app/core/meson.build
 +++ b/app/core/meson.build
 @@ -102,6 +102,7 @@ libappcore_sources = [
@@ -9226,7 +9226,7 @@ index 2c8db3b..122e0a4 100644
    'gimpdrawable-foreground-extract.c',
    'gimpdrawable-gradient.c',
    'gimpdrawable-histogram.c',
-@@ -219,6 +220,22 @@ libappcore_sources = [
+@@ -219,6 +220,23 @@ libappcore_sources = [
    'gimppatternclipboard.c',
    'gimppdbprogress.c',
    'gimppickable-auto-shrink.c',
@@ -9235,6 +9235,7 @@ index 2c8db3b..122e0a4 100644
 +  'chopgimp-animation-ik.c',
 +  'chopgimp-animation-deform.c',
 +  'chopgimp-animation-auto.c',
++  'chopgimp-animation-element.c',
 +  'chopgimp-alpha-bounds.c',
 +  'chopgimp-artboards.c',
 +  'chopgimp-behind-effects.c',
@@ -9249,7 +9250,7 @@ index 2c8db3b..122e0a4 100644
    'gimppickable-contiguous-region.cc',
    'gimppickable.c',
    'gimpprogress.c',
-@@ -278,6 +295,7 @@ libappcore = static_library('appcore',
+@@ -278,6 +296,7 @@ libappcore = static_library('appcore',
    dependencies: [
      cairo,
      gegl,
@@ -9257,7 +9258,7 @@ index 2c8db3b..122e0a4 100644
      gdk_pixbuf,
      libarchive,
      libmypaint,
-@@ -287,5 +305,6 @@ libappcore = static_library('appcore',
+@@ -287,5 +306,6 @@ libappcore = static_library('appcore',
      dl,
      libunwind,
      pango,

@@ -8,22 +8,27 @@ Content-Transfer-Encoding: 8bit
 
 Animation image par image (calques animés, clés, mouvement interpolé, lecture, pelure d'oignon, panneau Animation, actions Calque > Animation) ; Cutteur avec gouttière pour les cases de BD.
 ---
- app/actions/animation-commands.c            |  174 +
- app/actions/animation-commands.h            |   52 +
+ app/actions/animation-commands.c            |  192 +
+ app/actions/animation-commands.h            |   54 +
  app/core/chopgimp-animation-auto.c          | 2567 ++++++
  app/core/chopgimp-animation-auto.h          |  321 +
  app/core/chopgimp-animation-deform.c        | 2376 +++++
  app/core/chopgimp-animation-deform.h        |  275 +
+ app/core/chopgimp-animation-element.c       |  525 ++
+ app/core/chopgimp-animation-element.h       |   94 +
  app/core/chopgimp-animation-ik.c            | 1438 +++
  app/core/chopgimp-animation-ik.h            |  189 +
- app/core/chopgimp-animation-rig.c           | 3032 +++++++
- app/core/chopgimp-animation-rig.h           |  281 +
- app/core/chopgimp-animation.c               | 3517 ++++++++
+ app/core/chopgimp-animation-rig.c           | 3098 +++++++
+ app/core/chopgimp-animation-rig.h           |  289 +
+ app/core/chopgimp-animation.c               | 3517 +++++++
  app/core/chopgimp-animation.h               |  452 +
+ app/display/chopgimp-anim-infobar.c         |  613 ++
+ app/display/chopgimp-anim-infobar.h         |   73 +
  app/display/chopgimp-canvasonion.c          |  541 ++
  app/display/chopgimp-canvasonion.h          |   23 +
- app/display/chopgimp-canvasrig.c            | 1679 ++++
+ app/display/chopgimp-canvasrig.c            | 1696 ++++
  app/display/chopgimp-canvasrig.h            |   24 +
+ app/display/gimpcanvaslayerboundary.c       |   43 +-
  app/operations/chopgimp-operationbones.c    |  568 ++
  app/operations/chopgimp-operationbones.h    |   38 +
  app/operations/chopgimp-operationmesh.c     |  424 +
@@ -39,21 +44,25 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/widgets/chopgimp-animauto.h             |   59 +
  app/widgets/chopgimp-rigpopover.c           | 1218 +++
  app/widgets/chopgimp-rigpopover.h           |   37 +
- app/widgets/chopgimp-timeline.c             | 9003 +++++++++++++++++++
+ app/widgets/chopgimp-timeline.c             | 9076 +++++++++++++++++++
  app/widgets/chopgimp-timeline.h             |   26 +
- 33 files changed, 33880 insertions(+)
+ 38 files changed, 35396 insertions(+), 16 deletions(-)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-auto.c
  create mode 100644 app/core/chopgimp-animation-auto.h
  create mode 100644 app/core/chopgimp-animation-deform.c
  create mode 100644 app/core/chopgimp-animation-deform.h
+ create mode 100644 app/core/chopgimp-animation-element.c
+ create mode 100644 app/core/chopgimp-animation-element.h
  create mode 100644 app/core/chopgimp-animation-ik.c
  create mode 100644 app/core/chopgimp-animation-ik.h
  create mode 100644 app/core/chopgimp-animation-rig.c
  create mode 100644 app/core/chopgimp-animation-rig.h
  create mode 100644 app/core/chopgimp-animation.c
  create mode 100644 app/core/chopgimp-animation.h
+ create mode 100644 app/display/chopgimp-anim-infobar.c
+ create mode 100644 app/display/chopgimp-anim-infobar.h
  create mode 100644 app/display/chopgimp-canvasonion.c
  create mode 100644 app/display/chopgimp-canvasonion.h
  create mode 100644 app/display/chopgimp-canvasrig.c
@@ -77,10 +86,10 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
 
 diff --git a/app/actions/animation-commands.c b/app/actions/animation-commands.c
 new file mode 100644
-index 0000000..4722394
+index 0000000..44b6f24
 --- /dev/null
 +++ b/app/actions/animation-commands.c
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,192 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -118,6 +127,10 @@ index 0000000..4722394
 +#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-animation-rig.h"
 +#include "core/gimpgrouplayer.h"
++#include "core/chopgimp-animation-element.h"
++
++#include "display/gimpdisplay.h"
++#include "display/chopgimp-anim-infobar.h"
 +
 +#include "actions.h"
 +#include "animation-commands.h"
@@ -197,6 +210,20 @@ index 0000000..4722394
 +      if (layer && GIMP_IS_GROUP_LAYER (layer) && ! chopgimp_anim_is_animated (layer))
 +        chopgimp_switch_make (image, layer);
 +      break;
++    /*  4.6.2: « Animer la sélection », « + Partie » (a bar names them)  */
++    case CHOPGIMP_ANIM_CMD_ANIMATE_SELECTION:
++    case CHOPGIMP_ANIM_CMD_NEW_PART:
++      {
++        GimpDisplay *display = action_data_get_display (data);
++
++        if (! display || ! layer)
++          break;
++        if (g_variant_get_int32 (value) == CHOPGIMP_ANIM_CMD_ANIMATE_SELECTION)
++          chopgimp_anim_ui_detach (display, layer);
++        else
++          chopgimp_anim_ui_new_part (display, layer);
++      }
++      break;
 +    case CHOPGIMP_ANIM_CMD_CAMERA:
 +      if (! chopgimp_camera_get (image, NULL, NULL, NULL))
 +        {
@@ -257,10 +284,10 @@ index 0000000..4722394
 +}
 diff --git a/app/actions/animation-commands.h b/app/actions/animation-commands.h
 new file mode 100644
-index 0000000..b5adcd7
+index 0000000..147bebf
 --- /dev/null
 +++ b/app/actions/animation-commands.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,54 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -307,7 +334,9 @@ index 0000000..b5adcd7
 +  CHOPGIMP_ANIM_CMD_POSE_MIRROR,
 +  CHOPGIMP_ANIM_CMD_AUTO_RIG,
 +  CHOPGIMP_ANIM_CMD_SWITCH,
-+  CHOPGIMP_ANIM_CMD_CAMERA
++  CHOPGIMP_ANIM_CMD_CAMERA,
++  CHOPGIMP_ANIM_CMD_ANIMATE_SELECTION,   /*  4.6.2  */
++  CHOPGIMP_ANIM_CMD_NEW_PART
 +} ChopGimpAnimCommand;
 +
 +void   animation_cmd_callback (GimpAction *action,
@@ -5876,6 +5905,637 @@ index 0000000..803a654
 +gint        chopgimp_rig_retarget           (GimpImage            *image,
 +                                             GimpLayer            *from,
 +                                             GimpLayer            *to);
+diff --git a/app/core/chopgimp-animation-element.c b/app/core/chopgimp-animation-element.c
+new file mode 100644
+index 0000000..d8d3dd7
+--- /dev/null
++++ b/app/core/chopgimp-animation-element.c
+@@ -0,0 +1,525 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-animation-element.c — ChopGimp 4.6.2: move one thing of a
++ * drawing without the whole layer
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/*  « Animer la sélection » (model A of the 4.6.1 audit, Animate's F8):
++ *  the selected pixels are cut to a layer cropped to them, just above
++ *  the layer they come from, following it (the « parent » line of the
++ *  puppet, 4.4), pivot at their centre, a first ⏱ Position key.
++ *  « + Partie » (model C, Toon Boom's pegs): the same, empty, to draw a
++ *  moving part.  Everything reuses the motion parasite of 4.4.
++ */
++
++#include "config.h"
++
++#include <string.h>
++
++#include <gdk-pixbuf/gdk-pixbuf.h>
++#include <gegl.h>
++
++#include "libgimpbase/gimpbase.h"
++#include "libgimpmath/gimpmath.h"
++
++#include "core-types.h"
++
++#include "gimpchannel.h"
++#include "gimpcontext.h"
++#include "gimperror.h"
++#include "gimpimage.h"
++#include "gimpimage-undo.h"
++#include "gimpitem.h"
++#include "gimpitemtree.h"
++#include "gimplayer.h"
++#include "gimplayer-new.h"
++#include "gimppickable.h"
++#include "gimppickable-auto-shrink.h"
++#include "gimpselection.h"
++
++#include "path/gimpvectorlayer.h"
++#include "text/gimptextlayer.h"
++
++#include "chopgimp-animation.h"
++#include "chopgimp-animation-rig.h"
++#include "chopgimp-animation-element.h"
++
++#include "gimp-intl.h"
++
++
++#define UNFOLD_KEY "chopgimp-anim-unfold"
++
++
++static gboolean
++env_enabled (gint        *cache,
++             const gchar *name)
++{
++  if (*cache < 0)
++    *cache = ! g_getenv (name);
++
++  return *cache;
++}
++
++gboolean
++chopgimp_anim_element_enabled (void)
++{
++  static gint e = -1;
++
++  return env_enabled (&e, "CHOPGIMP_NO_ANIM_ELEMENT");
++}
++
++gboolean
++chopgimp_anim_part_enabled (void)
++{
++  static gint e = -1;
++
++  return env_enabled (&e, "CHOPGIMP_NO_ANIM_PART");
++}
++
++gboolean
++chopgimp_anim_copy_ask_enabled (void)
++{
++  static gint e = -1;
++
++  return env_enabled (&e, "CHOPGIMP_NO_ANIM_COPY_ASK");
++}
++
++gboolean
++chopgimp_anim_pivot_follow_enabled (void)
++{
++  static gint e = -1;
++
++  return env_enabled (&e, "CHOPGIMP_NO_ANIM_PIVOT_FOLLOW");
++}
++
++
++/*  ─── names ────────────────────────────────────────────────────────── */
++
++gchar *
++chopgimp_anim_unique_name (GimpImage   *image,
++                           const gchar *base)
++{
++  gchar *name = g_strdup (base && *base ? base : _("Élément"));
++
++  for (gint i = 2; gimp_image_get_layer_by_name (image, name); i++)
++    {
++      g_free (name);
++      name = g_strdup_printf ("%s %d", base && *base ? base : _("Élément"), i);
++    }
++
++  return name;
++}
++
++void
++chopgimp_anim_rename_quiet (GimpImage   *image,
++                            GimpLayer   *layer,
++                            const gchar *name)
++{
++  gchar *unique;
++
++  g_return_if_fail (GIMP_IS_LAYER (layer));
++
++  if (! name || ! *name || ! g_strcmp0 (name, gimp_object_get_name (layer)))
++    return;
++
++  unique = chopgimp_anim_unique_name (image, name);
++  gimp_item_tree_rename_item (gimp_item_get_tree (GIMP_ITEM (layer)), GIMP_ITEM (layer),
++                              unique, FALSE, NULL);
++  g_free (unique);
++}
++
++gchar *
++chopgimp_anim_copy_name (GimpImage *image,
++                         GimpLayer *source)
++{
++  gchar *base = g_strdup_printf (_("%s copie"), gimp_object_get_name (source));
++  gchar *name = chopgimp_anim_unique_name (image, base);
++
++  g_free (base);
++
++  return name;
++}
++
++
++/*  ─── the layer an element follows, where it goes ──────────────────── */
++
++/*  the layer whose motion the element follows: a cell → its animated
++ *  layer
++ */
++static GimpLayer *
++element_parent (GimpLayer *layer)
++{
++  GimpLayer *t = chopgimp_anim_motion_target (layer);
++
++  return t ? t : layer;
++}
++
++/*  a first ⏱ Position key at the start of the play range (the element
++ *  at rest there: a drag at another frame moves it from there), its
++ *  parent, the request to unfold its row
++ */
++static void
++element_animate (GimpImage *image,
++                 GimpLayer *element,
++                 GimpLayer *parent)
++{
++  ChopGimpAnimSettings s;
++  ChopGimpTweenKey     k;
++
++  chopgimp_anim_get_settings (image, &s);
++  chopgimp_anim_tween_eval (element, s.start, &k);
++  k.frame = s.start;
++  k.props = CHOPGIMP_PROP_POSITION;
++  k.ease  = CHOPGIMP_EASE_SMOOTH;
++  chopgimp_anim_tween_set_props (image, element, &k, _("Clé de mouvement"));
++
++  if (parent)
++    chopgimp_rig_set_parent (image, element, parent, -1);
++
++  chopgimp_anim_request_unfold (image, element);
++}
++
++static void
++element_insert (GimpImage *image,
++                GimpLayer *element,
++                GimpLayer *above)
++{
++  gimp_image_add_layer (image, element, gimp_layer_get_parent (above),
++                        gimp_item_get_index (GIMP_ITEM (above)), TRUE);
++}
++
++
++/*  ─── « Animer la sélection » ──────────────────────────────────────── */
++
++gboolean
++chopgimp_anim_can_detach (GimpImage *image,
++                          GimpLayer *layer)
++{
++  return GIMP_IS_IMAGE (image) && GIMP_IS_LAYER (layer)                    &&
++         chopgimp_anim_element_enabled ()                                  &&
++         ! gimp_channel_is_empty (gimp_image_get_mask (image))            &&
++         ! gimp_viewable_get_children (GIMP_VIEWABLE (layer))              &&
++         ! gimp_layer_is_floating_sel (layer)                              &&
++         ! gimp_item_is_text_layer (GIMP_ITEM (layer))                     &&
++         ! gimp_item_is_vector_layer (GIMP_ITEM (layer))                   &&
++         ! gimp_item_get_lock_content (GIMP_ITEM (layer))                  &&
++         gimp_item_is_attached (GIMP_ITEM (layer));
++}
++
++/*  the selection drawn over a moved layer: back to its pixels (the
++ *  inverse of what is shown at the current frame, as the brush does)
++ */
++static void
++selection_to_pixels (GimpImage   *image,
++                     GimpLayer   *layer,
++                     GimpContext *context)
++{
++  gdouble     p[3][2] = { { 0, 0 }, { 1000, 0 }, { 0, 1000 } };
++  GimpMatrix3 m;
++
++  if (! chopgimp_rig_paint_moved (GIMP_DRAWABLE (layer)))
++    return;
++
++  for (gint i = 0; i < 3; i++)
++    chopgimp_rig_paint_to_pixels (GIMP_DRAWABLE (layer), &p[i][0], &p[i][1]);
++
++  gimp_matrix3_identity (&m);
++  m.coeff[0][0] = (p[1][0] - p[0][0]) / 1000.0;
++  m.coeff[1][0] = (p[1][1] - p[0][1]) / 1000.0;
++  m.coeff[0][1] = (p[2][0] - p[0][0]) / 1000.0;
++  m.coeff[1][1] = (p[2][1] - p[0][1]) / 1000.0;
++  m.coeff[0][2] = p[0][0];
++  m.coeff[1][2] = p[0][1];
++
++  gimp_item_transform (GIMP_ITEM (gimp_image_get_mask (image)), context, &m,
++                       GIMP_TRANSFORM_FORWARD, GIMP_INTERPOLATION_LINEAR,
++                       GIMP_TRANSFORM_RESIZE_CLIP, NULL);
++}
++
++GimpLayer *
++chopgimp_anim_detach_selection (GimpImage    *image,
++                                GimpLayer    *layer,
++                                GimpContext  *context,
++                                const gchar  *name,
++                                GError      **error)
++{
++  GimpSelection *mask;
++  GimpLayer     *parent;
++  GimpLayer     *element = NULL;
++  GeglBuffer    *buffer;
++  GList          one     = { NULL, NULL, NULL };
++  gint           x, y, sx, sy, sw, sh;
++  gchar         *auto_name;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++  g_return_val_if_fail (GIMP_IS_CONTEXT (context), NULL);
++
++  if (! chopgimp_anim_can_detach (image, layer))
++    {
++      g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                           _("Sélectionnez l'objet sur un calque ordinaire (lasso, ellipse ou "
++                             "baguette), puis « Animer la sélection »."));
++      return NULL;
++    }
++
++  mask   = GIMP_SELECTION (gimp_image_get_mask (image));
++  parent = element_parent (layer);
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Animer la sélection"));
++
++  selection_to_pixels (image, layer, context);
++
++  one.data = layer;
++  buffer   = gimp_selection_extract (mask, &one, context, TRUE, FALSE, TRUE,
++                                     &x, &y, NULL);
++
++  /*  cropped to its drawing  */
++  if (buffer)
++    {
++      GimpLayer *tmp = gimp_layer_new_from_gegl_buffer (buffer, image,
++                                                        gimp_drawable_get_format_with_alpha (GIMP_DRAWABLE (layer)),
++                                                        "tmp", GIMP_OPACITY_OPAQUE,
++                                                        GIMP_LAYER_MODE_NORMAL, NULL);
++
++      if (gimp_pickable_auto_shrink (GIMP_PICKABLE (tmp), 0, 0,
++                                     gegl_buffer_get_width (buffer),
++                                     gegl_buffer_get_height (buffer),
++                                     &sx, &sy, &sw, &sh) != GIMP_AUTO_SHRINK_UNSHRINKABLE &&
++          sw > 0 && sh > 0)
++        {
++          GeglBuffer *crop = gegl_buffer_new (GEGL_RECTANGLE (0, 0, sw, sh),
++                                              gegl_buffer_get_format (buffer));
++
++          gegl_buffer_copy (buffer, GEGL_RECTANGLE (sx, sy, sw, sh), GEGL_ABYSS_NONE,
++                            crop, GEGL_RECTANGLE (0, 0, sw, sh));
++          g_object_unref (buffer);
++          buffer = crop;
++          x += sx;
++          y += sy;
++        }
++      else
++        {
++          g_clear_object (&buffer);
++        }
++      g_object_unref (tmp);
++    }
++
++  if (! buffer)
++    {
++      gimp_image_undo_group_end (image);
++      gimp_image_undo (image);
++      g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                           _("Rien n'est dessiné dans la sélection sur ce calque."));
++      return NULL;
++    }
++
++  auto_name = g_strdup_printf (_("Élément de %s"), gimp_object_get_name (parent));
++  {
++    gchar *unique = chopgimp_anim_unique_name (image, name && *name ? name : auto_name);
++
++    element = gimp_layer_new_from_gegl_buffer (buffer, image,
++                                               gimp_drawable_get_format_with_alpha (GIMP_DRAWABLE (layer)),
++                                               unique, GIMP_OPACITY_OPAQUE,
++                                               GIMP_LAYER_MODE_NORMAL, NULL);
++    g_free (unique);
++  }
++  g_free (auto_name);
++  g_object_unref (buffer);
++
++  /*  in the pixels of the layer it comes from (its offset at rest)  */
++  gimp_item_set_offset (GIMP_ITEM (element),
++                        x, y);
++
++  element_insert (image, element, parent);
++  gimp_channel_clear (GIMP_CHANNEL (mask), NULL, TRUE);
++
++  /*  the motion relative to the parent, a puppet part as in 4.4  */
++  element_animate (image, element, parent);
++
++  {
++    GList sel = { element, NULL, NULL };
++
++    gimp_image_set_selected_layers (image, &sel);
++  }
++
++  gimp_image_undo_group_end (image);
++  chopgimp_anim_refresh (image);
++
++  return element;
++}
++
++
++/*  ─── « + Partie » ─────────────────────────────────────────────────── */
++
++GimpLayer *
++chopgimp_anim_new_part (GimpImage   *image,
++                        GimpLayer   *layer,
++                        GimpContext *context,
++                        const gchar *name)
++{
++  GimpLayer *parent;
++  GimpLayer *part;
++  gchar     *auto_name;
++  gchar     *unique;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++
++  if (! chopgimp_anim_part_enabled () || ! GIMP_IS_LAYER (layer) ||
++      gimp_layer_is_floating_sel (layer))
++    return NULL;
++
++  parent = element_parent (layer);
++
++  auto_name = g_strdup_printf (_("Partie de %s"), gimp_object_get_name (parent));
++  unique    = chopgimp_anim_unique_name (image, name && *name ? name : auto_name);
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Nouvelle partie"));
++
++  /*  the size of the image: one draws anywhere (A4 crops it later)  */
++  part = gimp_layer_new (image, gimp_image_get_width (image), gimp_image_get_height (image),
++                         gimp_image_get_layer_format (image, TRUE), unique,
++                         GIMP_OPACITY_OPAQUE, GIMP_LAYER_MODE_NORMAL);
++  element_insert (image, part, parent);
++  element_animate (image, part, parent);
++
++  {
++    GList sel = { part, NULL, NULL };
++
++    gimp_image_set_selected_layers (image, &sel);
++  }
++
++  gimp_image_undo_group_end (image);
++  chopgimp_anim_refresh (image);
++
++  g_free (unique);
++  g_free (auto_name);
++
++  return part;
++}
++
++
++/*  ─── copies ───────────────────────────────────────────────────────── */
++
++gboolean
++chopgimp_anim_has_motion (GimpLayer *layer)
++{
++  return GIMP_IS_LAYER (layer) &&
++         gimp_item_parasite_find (GIMP_ITEM (layer), CHOPGIMP_ANIM_TWEEN_PARASITE) != NULL;
++}
++
++void
++chopgimp_anim_strip_motion (GimpImage *image,
++                            GimpLayer *layer)
++{
++  if (! chopgimp_anim_has_motion (layer))
++    return;
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Copie sans l'animation"));
++  gimp_item_parasite_detach (GIMP_ITEM (layer), CHOPGIMP_ANIM_TWEEN_PARASITE, TRUE);
++  gimp_image_undo_group_end (image);
++
++  /*  the layer as it is, without its motion filter  */
++  chopgimp_rig_apply (layer, chopgimp_anim_get_frame (image));
++  chopgimp_anim_refresh (image);
++}
++
++
++/*  ─── the pivot follows a crop (audit 4.6.1, point 14) ─────────────── */
++
++void
++chopgimp_anim_layer_resized (GimpLayer *layer,
++                             gint       dx,
++                             gint       dy)
++{
++  GimpImage *image;
++  GArray    *keys;
++  gdouble    px, py;
++  gdouble    xy[2 * (CHOPGIMP_ANIM_MAX_JOINTS + 1)];
++  gdouble    soft;
++  gint       n;
++  gboolean   changed = FALSE;
++
++  if ((dx == 0 && dy == 0) || ! chopgimp_anim_pivot_follow_enabled () ||
++      ! GIMP_IS_LAYER (layer) || ! gimp_item_is_attached (GIMP_ITEM (layer)) ||
++      gimp_item_is_vector_layer (GIMP_ITEM (layer)) ||
++      ! chopgimp_anim_has_motion (layer))
++    return;
++
++  image = gimp_item_get_image (GIMP_ITEM (layer));
++
++  /*  the animated pivots  */
++  keys = chopgimp_anim_tween_get_keys (layer);
++  for (guint i = 0; keys && i < keys->len; i++)
++    {
++      ChopGimpTweenKey *k = &g_array_index (keys, ChopGimpTweenKey, i);
++
++      if (k->props & CHOPGIMP_PROP_PIVOT)
++        {
++          k->pivot[0] += dx;
++          k->pivot[1] += dy;
++          changed = TRUE;
++        }
++    }
++  if (changed)
++    chopgimp_anim_tween_set_keys (image, layer, keys, _("Pivot du mouvement"));
++  if (keys)
++    g_array_unref (keys);
++
++  /*  the pivot, the bones  */
++  chopgimp_anim_tween_get_pivot (layer, &px, &py);
++  chopgimp_anim_tween_set_pivot (image, layer, px + dx, py + dy);
++
++  n = chopgimp_rig_get_bones (layer, xy, &soft);
++  if (n >= 2)
++    {
++      for (gint i = 0; i < n; i++)
++        {
++          xy[2 * i]     += dx;
++          xy[2 * i + 1] += dy;
++        }
++      chopgimp_rig_set_bones (image, layer, xy, n, soft);
++    }
++}
++
++
++/*  ─── the timeline unfolds a new row ───────────────────────────────── */
++
++void
++chopgimp_anim_request_unfold (GimpImage *image,
++                              GimpLayer *layer)
++{
++  g_object_set_data (G_OBJECT (image), UNFOLD_KEY,
++                     GUINT_TO_POINTER (layer ? gimp_item_get_tattoo (GIMP_ITEM (layer)) : 0));
++}
++
++GimpLayer *
++chopgimp_anim_take_unfold (GimpImage *image)
++{
++  guint tattoo;
++
++  if (! image)
++    return NULL;
++
++  tattoo = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (image), UNFOLD_KEY));
++  if (! tattoo)
++    return NULL;
++
++  g_object_set_data (G_OBJECT (image), UNFOLD_KEY, NULL);
++
++  return gimp_image_get_layer_by_tattoo (image, tattoo);
++}
+diff --git a/app/core/chopgimp-animation-element.h b/app/core/chopgimp-animation-element.h
+new file mode 100644
+index 0000000..8923d39
+--- /dev/null
++++ b/app/core/chopgimp-animation-element.h
+@@ -0,0 +1,94 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-animation-element.h — ChopGimp 4.6.2: move one thing of a
++ * drawing without the whole layer (« Animer la sélection », « + Partie »,
++ * copies of animated layers)
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++/*  An element is a plain layer cropped to its drawing, placed just above
++ *  the layer it comes from (in the same group) and following it as a
++ *  part of a puppet (the « parent » line of its motion, as in 4.4): the
++ *  files stay readable by 4.4.
++ */
++
++/*  CHOPGIMP_NO_ANIM_ELEMENT: no « Animer la sélection »  */
++gboolean    chopgimp_anim_element_enabled    (void);
++/*  CHOPGIMP_NO_ANIM_PART: no « + Partie »  */
++gboolean    chopgimp_anim_part_enabled       (void);
++/*  CHOPGIMP_NO_ANIM_COPY_ASK: a copy of an animated layer as in GIMP  */
++gboolean    chopgimp_anim_copy_ask_enabled   (void);
++/*  CHOPGIMP_NO_ANIM_PIVOT_FOLLOW: a cropped layer keeps its pivot numbers  */
++gboolean    chopgimp_anim_pivot_follow_enabled (void);
++
++/*  @base, or « @base 2 », « @base 3 »… : a layer name not used yet  */
++gchar     * chopgimp_anim_unique_name        (GimpImage    *image,
++                                              const gchar  *base);
++/*  renames @layer (a unique name), no undo step of its own: the step
++ *  which made it undoes it all
++ */
++void        chopgimp_anim_rename_quiet       (GimpImage    *image,
++                                              GimpLayer    *layer,
++                                              const gchar  *name);
++
++/*  the layer « Animer la sélection » cuts from: the selection is not
++ *  empty and @layer is a plain layer with pixels (NULL: none)
++ */
++gboolean    chopgimp_anim_can_detach         (GimpImage    *image,
++                                              GimpLayer    *layer);
++/*  « Animer la sélection »: the selected pixels of @layer (a cell: of its
++ *  drawing) become an element (@name, NULL: « Élément de <layer> »),
++ *  pivot at its centre, a first ⏱ Position key, following the layer (a
++ *  cell: its animated layer); selected; the selection is cleared; one
++ *  undo step → the element (NULL: nothing drawn there, @error says why)
++ */
++GimpLayer * chopgimp_anim_detach_selection   (GimpImage    *image,
++                                              GimpLayer    *layer,
++                                              GimpContext  *context,
++                                              const gchar  *name,
++                                              GError      **error);
++/*  « + Partie »: an empty part (@name, NULL: « Partie de <layer> »)
++ *  following the animated layer of @layer, to draw a moving part; one
++ *  undo step → the part
++ */
++GimpLayer * chopgimp_anim_new_part           (GimpImage    *image,
++                                              GimpLayer    *layer,
++                                              GimpContext  *context,
++                                              const gchar  *name);
++
++/*  the name of a copy of @source: « <source> copie », « <source> copie 2 »…  */
++gchar     * chopgimp_anim_copy_name          (GimpImage    *image,
++                                              GimpLayer    *source);
++/*  @layer has a motion a copy would keep  */
++gboolean    chopgimp_anim_has_motion         (GimpLayer    *layer);
++/*  a copy without the animation: no motion, no parent (one undo step)  */
++void        chopgimp_anim_strip_motion       (GimpImage    *image,
++                                              GimpLayer    *layer);
++
++/*  the pixels of @layer moved by (@dx, @dy) in it (a resize, a crop):
++ *  its pivot and bones stay where they are in the image
++ */
++void        chopgimp_anim_layer_resized      (GimpLayer    *layer,
++                                              gint          dx,
++                                              gint          dy);
++
++/*  the timeline unfolds the row of @layer at its next refresh  */
++void        chopgimp_anim_request_unfold     (GimpImage    *image,
++                                              GimpLayer    *layer);
++GimpLayer * chopgimp_anim_take_unfold        (GimpImage    *image);
 diff --git a/app/core/chopgimp-animation-ik.c b/app/core/chopgimp-animation-ik.c
 new file mode 100644
 index 0000000..8ec35b7
@@ -7517,10 +8177,10 @@ index 0000000..c40491c
 +gboolean    chopgimp_pose_delete            (const gchar          *name);
 diff --git a/app/core/chopgimp-animation-rig.c b/app/core/chopgimp-animation-rig.c
 new file mode 100644
-index 0000000..36eae16
+index 0000000..432047e
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.c
-@@ -0,0 +1,3032 @@
+@@ -0,0 +1,3098 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -8207,6 +8867,72 @@ index 0000000..36eae16
 +  g_list_free (chain);
 +
 +  return moved;
++}
++
++/*  4.6.2 (audit 4.6.1, point 14): the box of @layer as shown at the
++ *  current frame (its motion and its parents'), not where it rests
++ *  (CHOPGIMP_NO_ANIM_SHOWN_BOX: where it rests)
++ */
++gboolean
++chopgimp_rig_shown_bounds (GimpLayer *layer,
++                           gint      *x,
++                           gint      *y,
++                           gint      *width,
++                           gint      *height)
++{
++  static gint  enabled = -1;
++  GimpImage   *image;
++  GimpItem    *item;
++  gdouble      cx[4], cy[4];
++  gdouble      x1, y1, x2, y2;
++  gboolean     moved = FALSE;
++  gint         frame;
++
++  if (enabled < 0)
++    enabled = ! g_getenv ("CHOPGIMP_NO_ANIM_SHOWN_BOX");
++
++  if (! enabled || ! GIMP_IS_LAYER (layer) || ! gimp_item_is_attached (GIMP_ITEM (layer)))
++    return FALSE;
++
++  image = gimp_item_get_image (GIMP_ITEM (layer));
++  if (! chopgimp_anim_has_animation (image))
++    return FALSE;
++
++  frame = chopgimp_anim_get_frame (image);
++
++  cx[0] = cx[3] = *x;  cx[1] = cx[2] = *x + *width;
++  cy[0] = cy[1] = *y;  cy[2] = cy[3] = *y + *height;
++
++  /*  the layer's own motion first, then its parents' (as shown)  */
++  for (item = GIMP_ITEM (layer); item; item = gimp_item_get_parent (item))
++    {
++      ChopGimpAffine a;
++
++      if (GIMP_IS_LAYER (item) && rig_shown_affine (GIMP_LAYER (item), frame, &a))
++        {
++          for (gint i = 0; i < 4; i++)
++            chopgimp_affine_apply (&a, cx[i], cy[i], &cx[i], &cy[i]);
++          moved = TRUE;
++        }
++    }
++
++  if (! moved)
++    return FALSE;
++
++  x1 = x2 = cx[0];
++  y1 = y2 = cy[0];
++  for (gint i = 1; i < 4; i++)
++    {
++      x1 = MIN (x1, cx[i]); x2 = MAX (x2, cx[i]);
++      y1 = MIN (y1, cy[i]); y2 = MAX (y2, cy[i]);
++    }
++
++  *x      = (gint) floor (x1);
++  *y      = (gint) floor (y1);
++  *width  = (gint) ceil (x2) - *x;
++  *height = (gint) ceil (y2) - *y;
++
++  return TRUE;
 +}
 +
 +gboolean
@@ -10555,10 +11281,10 @@ index 0000000..36eae16
 +}
 diff --git a/app/core/chopgimp-animation-rig.h b/app/core/chopgimp-animation-rig.h
 new file mode 100644
-index 0000000..52f1b4c
+index 0000000..5813a74
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.h
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,289 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -10660,6 +11386,14 @@ index 0000000..52f1b4c
 +                                             gdouble              *x,
 +                                             gdouble              *y);
 +gboolean    chopgimp_rig_paint_moved        (GimpDrawable         *drawable);
++/*  4.6.2: the box (image coordinates) of @layer as shown at the current
++ *  frame (in: where it rests); FALSE: not moved, unchanged
++ */
++gboolean    chopgimp_rig_shown_bounds       (GimpLayer            *layer,
++                                             gint                 *x,
++                                             gint                 *y,
++                                             gint                 *width,
++                                             gint                 *height);
 +/*  the transform of the layer at @frame (image coordinates, with its
 + *  parents); FALSE: it does not move
 + */
@@ -14821,6 +15555,704 @@ index 0000000..d6434c9
 +/*  « frame-rendered » (image, frame) is emitted during playback once the
 + *  projection of the frame is drawn
 + */
+diff --git a/app/display/chopgimp-anim-infobar.c b/app/display/chopgimp-anim-infobar.c
+new file mode 100644
+index 0000000..a064740
+--- /dev/null
++++ b/app/display/chopgimp-anim-infobar.c
+@@ -0,0 +1,613 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-anim-infobar.c — ChopGimp 4.6.2: a bar above the canvas that
++ * asks without blocking, and the gestures of the animated elements
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include <string.h>
++
++#include <gegl.h>
++#include <gtk/gtk.h>
++
++#include "libgimpbase/gimpbase.h"
++
++#include "display-types.h"
++
++#include "core/gimp.h"
++#include "core/gimpchannel.h"
++#include "core/gimpcontext.h"
++#include "core/gimpimage.h"
++#include "core/gimpimage-undo.h"
++#include "core/gimplayer.h"
++#include "core/gimppickable.h"
++#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-element.h"
++
++#include "widgets/chopgimp-rc.h"
++
++#include "gimpdisplay.h"
++#include "gimpdisplayshell.h"
++#include "chopgimp-anim-infobar.h"
++
++#include "gimp-intl.h"
++
++
++#define BAR_KEY    "chopgimp-infobar"
++#define RC_GROUP   "animation"
++#define RC_MOVE    "move-selection"   /* "detach", "layer", "" (ask)  */
++#define RC_COPY    "copy-animation"   /* "keep", "drop", "" (ask)     */
++#define BAR_DETACH 1
++#define BAR_LAYER  2
++#define BAR_KEEP   3
++#define BAR_DROP   4
++
++typedef struct
++{
++  GimpDisplay         *display;
++  GtkWidget           *bar;
++  GtkWidget           *entry;
++  GtkWidget           *check;
++  ChopGimpInfobarFunc  func;
++  gpointer             data;
++  GDestroyNotify       destroy;
++  gint                 first;
++  gboolean             done;
++} Bar;
++
++
++/*  ─── the bar ──────────────────────────────────────────────────────── */
++
++static void
++bar_free (Bar *b)
++{
++  if (b->destroy)
++    b->destroy (b->data);
++  g_free (b);
++}
++
++static void
++bar_response (GtkInfoBar *info,
++              gint        response,
++              Bar        *b)
++{
++  GimpDisplayShell *shell;
++
++  if (b->done)
++    return;
++  b->done = TRUE;
++
++  if (b->func)
++    b->func (b->display, response,
++             b->entry ? gtk_entry_get_text (GTK_ENTRY (b->entry)) : NULL,
++             b->check && gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (b->check)),
++             b->data);
++
++  shell = gimp_display_get_shell (b->display);
++  if (shell && g_object_get_data (G_OBJECT (shell), BAR_KEY) == b->bar)
++    g_object_set_data (G_OBJECT (shell), BAR_KEY, NULL);
++
++  gtk_widget_destroy (b->bar);
++}
++
++static void
++bar_entry_activate (GtkEntry *entry,
++                    Bar      *b)
++{
++  gtk_info_bar_response (GTK_INFO_BAR (b->bar), b->first);
++}
++
++static gboolean
++bar_entry_key (GtkWidget   *entry,
++               GdkEventKey *event,
++               Bar         *b)
++{
++  if (event->keyval == GDK_KEY_Escape)
++    {
++      gtk_info_bar_response (GTK_INFO_BAR (b->bar), GTK_RESPONSE_CLOSE);
++      return TRUE;
++    }
++
++  return FALSE;
++}
++
++/*  an undo makes the question old: the bar goes  */
++static void
++bar_undo_event (GimpImage     *image,
++                GimpUndoEvent  event,
++                GimpUndo      *undo,
++                GtkWidget     *bar)
++{
++  if (event == GIMP_UNDO_EVENT_UNDO || event == GIMP_UNDO_EVENT_REDO)
++    gtk_info_bar_response (GTK_INFO_BAR (bar), GTK_RESPONSE_CLOSE);
++}
++
++void
++chopgimp_infobar_close (GimpDisplay *display)
++{
++  GimpDisplayShell *shell = display ? gimp_display_get_shell (display) : NULL;
++  GtkWidget        *old   = shell ? g_object_get_data (G_OBJECT (shell), BAR_KEY) : NULL;
++
++  if (old)
++    gtk_info_bar_response (GTK_INFO_BAR (old), GTK_RESPONSE_CLOSE);
++}
++
++void
++chopgimp_infobar_show (GimpDisplay         *display,
++                       GtkMessageType       type,
++                       const gchar         *message,
++                       const gchar         *entry_text,
++                       const gchar         *remember,
++                       ChopGimpInfobarFunc  func,
++                       gpointer             data,
++                       GDestroyNotify       destroy,
++                       const gchar         *first_button,
++                       ...)
++{
++  GimpDisplayShell *shell;
++  GtkWidget        *grid;
++  GtkWidget        *content;
++  GtkWidget        *label;
++  Bar              *b;
++  va_list           args;
++  const gchar      *text;
++
++  g_return_if_fail (GIMP_IS_DISPLAY (display));
++
++  shell = gimp_display_get_shell (display);
++  grid  = shell ? gtk_bin_get_child (GTK_BIN (shell)) : NULL;
++  if (! GTK_IS_GRID (grid))
++    {
++      if (destroy)
++        destroy (data);
++      return;
++    }
++
++  chopgimp_infobar_close (display);
++
++  b          = g_new0 (Bar, 1);
++  b->display = display;
++  b->func    = func;
++  b->data    = data;
++  b->destroy = destroy;
++  b->first   = GTK_RESPONSE_CLOSE;
++  b->bar     = gtk_info_bar_new ();
++
++  gtk_widget_set_name (b->bar, "chopgimp-infobar");
++  gtk_info_bar_set_message_type (GTK_INFO_BAR (b->bar), type);
++  gtk_info_bar_set_show_close_button (GTK_INFO_BAR (b->bar), TRUE);
++  g_object_weak_ref (G_OBJECT (b->bar), (GWeakNotify) bar_free, b);
++
++  content = gtk_info_bar_get_content_area (GTK_INFO_BAR (b->bar));
++  label   = gtk_label_new (message);
++  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  gtk_box_pack_start (GTK_BOX (content), label, TRUE, TRUE, 0);
++
++  if (entry_text)
++    {
++      b->entry = gtk_entry_new ();
++      gtk_entry_set_text (GTK_ENTRY (b->entry), entry_text);
++      gtk_entry_set_width_chars (GTK_ENTRY (b->entry), 16);
++      g_signal_connect (b->entry, "activate", G_CALLBACK (bar_entry_activate), b);
++      g_signal_connect (b->entry, "key-press-event", G_CALLBACK (bar_entry_key), b);
++      gtk_box_pack_start (GTK_BOX (content), b->entry, FALSE, FALSE, 0);
++    }
++
++  if (remember)
++    {
++      b->check = gtk_check_button_new_with_label (remember);
++      gtk_box_pack_end (GTK_BOX (content), b->check, FALSE, FALSE, 0);
++    }
++
++  va_start (args, first_button);
++  for (text = first_button; text; text = va_arg (args, const gchar *))
++    {
++      gint response = va_arg (args, gint);
++
++      if (b->first == GTK_RESPONSE_CLOSE)
++        b->first = response;
++      gtk_info_bar_add_button (GTK_INFO_BAR (b->bar), text, response);
++    }
++  va_end (args);
++
++  g_signal_connect (b->bar, "response", G_CALLBACK (bar_response), b);
++  if (gimp_display_get_image (display))
++    g_signal_connect_object (gimp_display_get_image (display), "undo-event",
++                             G_CALLBACK (bar_undo_event), b->bar, 0);
++
++  /*  above the rulers and the canvas: a row of its own  */
++  gtk_grid_attach (GTK_GRID (grid), b->bar, 0, -1, 3, 1);
++  gtk_widget_show_all (b->bar);
++  g_object_set_data (G_OBJECT (shell), BAR_KEY, b->bar);
++
++  /*  the field takes the keys only when clicked: the shortcuts of the
++   *  canvas still work
++   */
++}
++
++
++/*  ─── naming an element ────────────────────────────────────────────── */
++
++typedef struct
++{
++  gint  image_id;
++  guint tattoo;
++} Ref;
++
++static Ref *
++ref_new (GimpLayer *layer)
++{
++  Ref *r = g_new0 (Ref, 1);
++
++  r->image_id = gimp_image_get_id (gimp_item_get_image (GIMP_ITEM (layer)));
++  r->tattoo   = gimp_item_get_tattoo (GIMP_ITEM (layer));
++
++  return r;
++}
++
++static GimpLayer *
++ref_layer (GimpDisplay *display,
++           Ref         *r,
++           GimpImage  **image)
++{
++  GimpImage *im = gimp_display_get_image (display);
++
++  *image = im;
++  if (! im || gimp_image_get_id (im) != r->image_id)
++    return NULL;
++
++  return gimp_image_get_layer_by_tattoo (im, r->tattoo);
++}
++
++static void
++name_response (GimpDisplay *display,
++               gint         response,
++               const gchar *text,
++               gboolean     remember,
++               gpointer     data)
++{
++  GimpImage *image;
++  GimpLayer *layer = ref_layer (display, data, &image);
++  gchar     *name;
++
++  if (response != GTK_RESPONSE_OK || ! layer || ! text)
++    return;
++
++  name = g_strstrip (g_strdup (text));
++  if (*name)
++    {
++      chopgimp_anim_rename_quiet (image, layer, name);
++      /*  the timeline shows the new name too  */
++      chopgimp_anim_refresh (image);
++    }
++  g_free (name);
++}
++
++static void
++ask_name (GimpDisplay *display,
++          GimpLayer   *layer,
++          const gchar *message,
++          const gchar *prefill)
++{
++  chopgimp_infobar_show (display, GTK_MESSAGE_INFO, message, prefill, NULL,
++                         name_response, ref_new (layer), g_free,
++                         _("Nommer"), GTK_RESPONSE_OK, NULL);
++}
++
++GimpLayer *
++chopgimp_anim_ui_detach (GimpDisplay *display,
++                         GimpLayer   *layer)
++{
++  GimpImage *image = gimp_display_get_image (display);
++  GimpLayer *element;
++  GError    *error = NULL;
++  gchar     *msg;
++
++  if (! image)
++    return NULL;
++
++  element = chopgimp_anim_detach_selection (image, layer,
++                                            gimp_get_user_context (display->gimp),
++                                            NULL, &error);
++  if (! element)
++    {
++      chopgimp_infobar_show (display, GTK_MESSAGE_WARNING,
++                             error ? error->message : _("Rien à détacher."), NULL, NULL,
++                             NULL, NULL, NULL, NULL, NULL);
++      g_clear_error (&error);
++      gimp_image_flush (image);
++      return NULL;
++    }
++
++  gimp_image_flush (image);
++
++  msg = g_strdup_printf (_("« %s » bouge seul et suit « %s » (un trou reste dans le dessin, "
++                           "Ctrl+Z annule tout). Nom :"),
++                         gimp_object_get_name (element),
++                         gimp_object_get_name (chopgimp_anim_motion_target (layer)));
++  ask_name (display, element, msg, _("Élément"));
++  g_free (msg);
++
++  return element;
++}
++
++GimpLayer *
++chopgimp_anim_ui_new_part (GimpDisplay *display,
++                           GimpLayer   *layer)
++{
++  GimpImage *image = gimp_display_get_image (display);
++  GimpLayer *part;
++  gchar     *msg;
++
++  if (! image || ! layer)
++    return NULL;
++
++  part = chopgimp_anim_new_part (image, layer, gimp_get_user_context (display->gimp), NULL);
++  if (! part)
++    return NULL;
++
++  gimp_image_flush (image);
++
++  msg = g_strdup_printf (_("Dessinez la partie dans « %s » : elle suit « %s ». Nom :"),
++                         gimp_object_get_name (part),
++                         gimp_object_get_name (chopgimp_anim_motion_target (layer)));
++  ask_name (display, part, msg, _("Partie"));
++  g_free (msg);
++
++  return part;
++}
++
++
++/*  ─── the Move tool with a selection ───────────────────────────────── */
++
++static void
++detach_response (GimpDisplay *display,
++                 gint         response,
++                 const gchar *text,
++                 gboolean     remember,
++                 gpointer     data)
++{
++  GimpImage *image;
++  GimpLayer *layer = ref_layer (display, data, &image);
++
++  if (response != BAR_DETACH && response != BAR_LAYER)
++    return;
++
++  if (remember)
++    chopgimp_rc_set_string (RC_GROUP, RC_MOVE, response == BAR_DETACH ? "detach" : "layer");
++
++  if (! layer)
++    return;
++
++  if (response == BAR_DETACH)
++    {
++      /*  idle: this bar is destroyed after its callback  */
++      chopgimp_anim_ui_detach (display, layer);
++    }
++  else
++    {
++      /*  the next drag moves the whole layer, as asked  */
++      g_object_set_data (G_OBJECT (layer), "chopgimp-move-whole", GINT_TO_POINTER (1));
++    }
++}
++
++gboolean
++chopgimp_anim_ui_ask_detach (GimpDisplay  *display,
++                             GimpLayer    *layer,
++                             gdouble       x,
++                             gdouble       y,
++                             GimpLayer   **element)
++{
++  GimpImage *image = gimp_display_get_image (display);
++  GimpLayer *target;
++  gchar     *choice;
++  gchar     *msg;
++  gboolean   taken = FALSE;
++
++  if (element)
++    *element = NULL;
++
++  if (g_getenv ("CHOPGIMP_NO_MOVE_DETACH_ASK") || ! image ||
++      ! chopgimp_anim_can_detach (image, layer))
++    return FALSE;
++
++  /*  a layer moving (or « ● Enreg. »), the press inside the selection  */
++  target = chopgimp_anim_record_target (layer);
++  if (! target ||
++      ! (chopgimp_anim_get_record (image) ||
++         chopgimp_anim_is_tweened (target) || chopgimp_anim_is_animated (target)))
++    return FALSE;
++
++  {
++    GList one = { layer, NULL, NULL };
++
++    if (! chopgimp_anim_record_items (image, &one))
++      return FALSE;
++  }
++
++  if (gimp_pickable_get_opacity_at (GIMP_PICKABLE (gimp_image_get_mask (image)),
++                                    (gint) x, (gint) y) <= 0.0)
++    return FALSE;
++
++  if (g_object_get_data (G_OBJECT (layer), "chopgimp-move-whole"))
++    {
++      g_object_set_data (G_OBJECT (layer), "chopgimp-move-whole", NULL);
++      return FALSE;
++    }
++
++  choice = chopgimp_rc_get_string (RC_GROUP, RC_MOVE, "");
++
++  if (! g_strcmp0 (choice, "layer"))
++    {
++      taken = FALSE;
++    }
++  else if (! g_strcmp0 (choice, "detach"))
++    {
++      GimpLayer *e = chopgimp_anim_ui_detach (display, layer);
++
++      if (element)
++        *element = e;
++      taken = TRUE;
++    }
++  else
++    {
++      msg = g_strdup_printf (_("Cet objet fait partie de « %s ». Détacher cet objet pour "
++                               "l'animer seul ?"),
++                             gimp_object_get_name (target));
++      chopgimp_infobar_show (display, GTK_MESSAGE_QUESTION, msg, NULL, _("Retenir ce choix"),
++                             detach_response, ref_new (layer), g_free,
++                             _("Détacher"), BAR_DETACH,
++                             _("Déplacer tout le calque"), BAR_LAYER, NULL);
++      g_free (msg);
++      taken = TRUE;
++    }
++
++  g_free (choice);
++
++  return taken;
++}
++
++
++/*  ─── copies of animated layers ────────────────────────────────────── */
++
++typedef struct
++{
++  gint    image_id;
++  GArray *tattoos;
++} Copies;
++
++static void
++copies_free (Copies *c)
++{
++  g_array_unref (c->tattoos);
++  g_free (c);
++}
++
++static void
++copy_response (GimpDisplay *display,
++               gint         response,
++               const gchar *text,
++               gboolean     remember,
++               gpointer     data)
++{
++  Copies    *c     = data;
++  GimpImage *image = gimp_display_get_image (display);
++
++  if (response != BAR_KEEP && response != BAR_DROP)
++    return;
++
++  if (remember)
++    chopgimp_rc_set_string (RC_GROUP, RC_COPY, response == BAR_KEEP ? "keep" : "drop");
++
++  if (response != BAR_DROP || ! image || gimp_image_get_id (image) != c->image_id)
++    return;
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Copie sans l'animation"));
++  for (guint i = 0; i < c->tattoos->len; i++)
++    {
++      GimpLayer *l = gimp_image_get_layer_by_tattoo (image, g_array_index (c->tattoos, guint, i));
++
++      if (l)
++        chopgimp_anim_strip_motion (image, l);
++    }
++  gimp_image_undo_group_end (image);
++  gimp_image_flush (image);
++}
++
++gboolean
++chopgimp_anim_ui_duplicated (GimpDisplay *display,
++                             GimpImage   *image,
++                             GList       *sources,
++                             GList       *copies)
++{
++  Copies *c;
++  gchar  *choice;
++  gchar  *msg;
++  gint    n = 0;
++
++  if (! chopgimp_anim_copy_ask_enabled () || ! image)
++    return FALSE;
++
++  c           = g_new0 (Copies, 1);
++  c->image_id = gimp_image_get_id (image);
++  c->tattoos  = g_array_new (FALSE, FALSE, sizeof (guint));
++
++  for (GList *s = sources, *d = copies; s && d; s = s->next, d = d->next)
++    if (chopgimp_anim_has_motion (s->data))
++      {
++        guint t = gimp_item_get_tattoo (d->data);
++
++        g_array_append_val (c->tattoos, t);
++        n++;
++      }
++
++  if (! n)
++    {
++      copies_free (c);
++      return FALSE;
++    }
++
++  /*  the motion filters of the originals and of the copies, at this frame  */
++  chopgimp_anim_refresh (image);
++
++  choice = chopgimp_rc_get_string (RC_GROUP, RC_COPY, "");
++
++  if (! g_strcmp0 (choice, "keep"))
++    {
++      copies_free (c);
++      g_free (choice);
++      return FALSE;
++    }
++  else if (! g_strcmp0 (choice, "drop"))
++    {
++      for (guint i = 0; i < c->tattoos->len; i++)
++        {
++          GimpLayer *l = gimp_image_get_layer_by_tattoo (image,
++                                                         g_array_index (c->tattoos, guint, i));
++
++          if (l)
++            chopgimp_anim_strip_motion (image, l);
++        }
++      copies_free (c);
++      g_free (choice);
++      return TRUE;
++    }
++  g_free (choice);
++
++  if (! display)
++    {
++      copies_free (c);
++      return FALSE;
++    }
++
++  msg = g_strdup_printf (n == 1 ? _("La copie « %s » est animée comme l'original. "
++                                    "Garder l'animation ?")
++                                : _("Les copies (dont « %s ») sont animées comme les originaux. "
++                                    "Garder l'animation ?"),
++                         gimp_object_get_name (gimp_image_get_layer_by_tattoo (image,
++                                                 g_array_index (c->tattoos, guint, 0))));
++  chopgimp_infobar_show (display, GTK_MESSAGE_QUESTION, msg, NULL, _("Retenir ce choix"),
++                         copy_response, c, (GDestroyNotify) copies_free,
++                         _("Garder l'animation"), BAR_KEEP,
++                         _("Retirer l'animation"), BAR_DROP, NULL);
++  g_free (msg);
++
++  return FALSE;
++}
+diff --git a/app/display/chopgimp-anim-infobar.h b/app/display/chopgimp-anim-infobar.h
+new file mode 100644
+index 0000000..557447d
+--- /dev/null
++++ b/app/display/chopgimp-anim-infobar.h
+@@ -0,0 +1,73 @@
++/* GIMP - The GNU Image Manipulation Program
++ * Copyright (C) 1995 Spencer Kimball and Peter Mattis
++ *
++ * chopgimp-anim-infobar.h — ChopGimp 4.6.2: a bar above the canvas that
++ * asks without blocking, and the gestures of the animated elements
++ * Copyright (C) 2026 ChopGimp
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++/*  @response: the one of the button (GTK_RESPONSE_CLOSE: closed),
++ *  @text: the field (NULL: none), @remember: « Retenir ce choix »
++ */
++typedef void (* ChopGimpInfobarFunc) (GimpDisplay *display,
++                                      gint         response,
++                                      const gchar *text,
++                                      gboolean     remember,
++                                      gpointer     data);
++
++/*  one bar by display (a new one replaces it); buttons: label, response
++ *  pairs, NULL-terminated; @entry_text: a field (NULL: none), Entrée is
++ *  the first button; @remember: a check box label (NULL: none)
++ */
++void        chopgimp_infobar_show        (GimpDisplay         *display,
++                                          GtkMessageType       type,
++                                          const gchar         *message,
++                                          const gchar         *entry_text,
++                                          const gchar         *remember,
++                                          ChopGimpInfobarFunc  func,
++                                          gpointer             data,
++                                          GDestroyNotify       destroy,
++                                          const gchar         *first_button,
++                                          ...) G_GNUC_NULL_TERMINATED;
++void        chopgimp_infobar_close       (GimpDisplay         *display);
++
++/*  « Animer la sélection »: the element, then a bar to name it  */
++GimpLayer * chopgimp_anim_ui_detach      (GimpDisplay         *display,
++                                          GimpLayer           *layer);
++/*  « + Partie »: the part, then a bar to name it  */
++GimpLayer * chopgimp_anim_ui_new_part    (GimpDisplay         *display,
++                                          GimpLayer           *layer);
++/*  the Move tool pressed on @layer with a selection, its move keyed:
++ *  TRUE when the press must stop (« Détacher cet objet ? » asked, or
++ *  the object detached: *@element); FALSE: the whole layer moves
++ *  (CHOPGIMP_NO_MOVE_DETACH_ASK: always FALSE)
++ */
++gboolean    chopgimp_anim_ui_ask_detach  (GimpDisplay         *display,
++                                          GimpLayer           *layer,
++                                          gdouble              x,
++                                          gdouble              y,
++                                          GimpLayer          **element);
++/*  layers duplicated: an animated one asks « Garder l'animation ? »
++ *  (@copies: the new layers, in the order of @sources); TRUE: the copies
++ *  were stripped at once (the choice remembered), in the caller's undo
++ *  group
++ */
++gboolean    chopgimp_anim_ui_duplicated  (GimpDisplay         *display,
++                                          GimpImage           *image,
++                                          GList               *sources,
++                                          GList               *copies);
 diff --git a/app/display/chopgimp-canvasonion.c b/app/display/chopgimp-canvasonion.c
 new file mode 100644
 index 0000000..4885fc5
@@ -15399,10 +16831,10 @@ index 0000000..e2aa24b
 +void   chopgimp_canvas_onion_add (GimpDisplayShell *shell);
 diff --git a/app/display/chopgimp-canvasrig.c b/app/display/chopgimp-canvasrig.c
 new file mode 100644
-index 0000000..32ef3d4
+index 0000000..a3a26ba
 --- /dev/null
 +++ b/app/display/chopgimp-canvasrig.c
-@@ -0,0 +1,1679 @@
+@@ -0,0 +1,1696 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -15474,6 +16906,7 @@ index 0000000..32ef3d4
 +
 +#include "gimpdisplay.h"
 +#include "gimpdisplayshell.h"
++#include "gimpcanvaslayerboundary.h"
 +#include "gimpdisplayshell-expose.h"
 +#include "gimpdisplayshell-items.h"
 +#include "chopgimp-canvasrig.h"
@@ -16966,12 +18399,27 @@ index 0000000..32ef3d4
 +    gimp_display_shell_expose_full (shell);
 +}
 +
++/*  4.6.2: the frame of the selected layer follows its motion  */
++static void
++rig_boundary_update (ChopGimpCanvasRig *rig,
++                     GimpImage         *image)
++{
++  GimpDisplayShell *shell = gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig));
++
++  if (shell && shell->display && shell->layer_boundary &&
++      gimp_display_get_image (shell->display) == image &&
++      ! chopgimp_anim_is_playing (image))
++    gimp_canvas_layer_boundary_set_layers (GIMP_CANVAS_LAYER_BOUNDARY (shell->layer_boundary),
++                                           gimp_image_get_selected_layers (image));
++}
++
 +static void
 +rig_frame_changed (GObject           *notifier,
 +                   GimpImage         *image,
 +                   ChopGimpCanvasRig *rig)
 +{
 +  rig_redraw (rig, image);
++  rig_boundary_update (rig, image);
 +}
 +
 +static void
@@ -16983,6 +18431,7 @@ index 0000000..32ef3d4
 +  cache_clear (image);
 +  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, TRUE);
 +  rig_redraw (rig, image);
++  rig_boundary_update (rig, image);
 +}
 +
 +static void
@@ -17112,6 +18561,78 @@ index 0000000..496e234
 +#pragma once
 +
 +void   chopgimp_canvas_rig_add (GimpDisplayShell *shell);
+diff --git a/app/display/gimpcanvaslayerboundary.c b/app/display/gimpcanvaslayerboundary.c
+index c52c730..e55d6b3 100644
+--- a/app/display/gimpcanvaslayerboundary.c
++++ b/app/display/gimpcanvaslayerboundary.c
+@@ -31,6 +31,7 @@
+ #include "core/gimpchannel.h"
+ #include "core/gimplayer.h"
+ #include "core/gimplayer-floating-selection.h"
++#include "core/chopgimp-animation-rig.h"
+ 
+ #include "gimpcanvas-style.h"
+ #include "gimpcanvaslayerboundary.h"
+@@ -305,16 +306,21 @@ gimp_canvas_layer_boundary_set_layers (GimpCanvasLayerBoundary *boundary,
+           if (iter->data)
+             {
+               GimpItem *item = GIMP_ITEM (iter->data);
++              gint      bx, by, bw, bh;
+ 
+-              x1 = MIN (x1, gimp_item_get_offset_x (item));
+-              y1 = MIN (y1, gimp_item_get_offset_y (item));
++              gimp_item_get_offset (item, &bx, &by);
++              bw = gimp_item_get_width  (item);
++              bh = gimp_item_get_height (item);
+ 
+-              x2 = MAX (x2,
+-                        gimp_item_get_offset_x (item) +
+-                        gimp_item_get_width    (item));
+-              y2 = MAX (y2,
+-                        gimp_item_get_offset_y (item) +
+-                        gimp_item_get_height   (item));
++              /*  ChopGimp 4.6.2: where the animation shows the layer
++               *  (CHOPGIMP_NO_ANIM_SHOWN_BOX: where it rests)
++               */
++              chopgimp_rig_shown_bounds (iter->data, &bx, &by, &bw, &bh);
++
++              x1 = MIN (x1, bx);
++              y1 = MIN (y1, by);
++              x2 = MAX (x2, bx + bw);
++              y2 = MAX (y2, by + bh);
+ 
+               /* We can only edit one layer mask at a time. */
+               if (gimp_layer_get_mask (iter->data) &&
+@@ -360,16 +366,21 @@ gimp_canvas_layer_boundary_set_layers (GimpCanvasLayerBoundary *boundary,
+           if (iter->data)
+             {
+               GimpItem *item = GIMP_ITEM (iter->data);
++              gint      bx, by, bw, bh;
++
++              gimp_item_get_offset (item, &bx, &by);
++              bw = gimp_item_get_width  (item);
++              bh = gimp_item_get_height (item);
+ 
+-              x1 = MIN (x1, gimp_item_get_offset_x (item));
+-              y1 = MIN (y1, gimp_item_get_offset_y (item));
++              /*  ChopGimp 4.6.2: where the animation shows the layer
++               *  (CHOPGIMP_NO_ANIM_SHOWN_BOX: where it rests)
++               */
++              chopgimp_rig_shown_bounds (iter->data, &bx, &by, &bw, &bh);
+ 
+-              x2 = MAX (x2,
+-                        gimp_item_get_offset_x (item) +
+-                        gimp_item_get_width    (item));
+-              y2 = MAX (y2,
+-                        gimp_item_get_offset_y (item) +
+-                        gimp_item_get_height   (item));
++              x1 = MIN (x1, bx);
++              y1 = MIN (y1, by);
++              x2 = MAX (x2, bx + bw);
++              y2 = MAX (y2, by + bh);
+ 
+               if (gimp_layer_get_mask (iter->data) &&
+                   gimp_layer_get_edit_mask (iter->data))
 diff --git a/app/operations/chopgimp-operationbones.c b/app/operations/chopgimp-operationbones.c
 new file mode 100644
 index 0000000..ac6666d
@@ -25133,10 +26654,10 @@ index 0000000..728d656
 +                                         GdkRectangle       *rect);
 diff --git a/app/widgets/chopgimp-timeline.c b/app/widgets/chopgimp-timeline.c
 new file mode 100644
-index 0000000..00aa392
+index 0000000..433b994
 --- /dev/null
 +++ b/app/widgets/chopgimp-timeline.c
-@@ -0,0 +1,9003 @@
+@@ -0,0 +1,9076 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -25207,6 +26728,7 @@ index 0000000..00aa392
 +#include "core/gimplist.h"
 +#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-animation-rig.h"
++#include "core/chopgimp-animation-element.h"
 +#include "core/chopgimp-animation-ik.h"
 +#include "core/chopgimp-animation-deform.h"
 +#include "core/chopgimp-animation-auto.h"
@@ -25443,6 +26965,8 @@ index 0000000..00aa392
 +  gint           dur_row, dur_start, dur_end, dur_to;
 +  gint           range_end0;   /*  the end of the sequence at the press (-1)  */
 +  GtkWidget     *extend_dialog;
++  /*  4.6.2  */
++  GtkWidget     *animsel_button; /*  « Animer la sélection », with a selection  */
 +} Panel;
 +
 +static gint row_at_y (Panel *p, gdouble y);
@@ -27398,6 +28922,21 @@ index 0000000..00aa392
 +  if (p->dead)
 +    return;
 +
++  /*  4.6.2: a new element or part: its row unfolded (⏱ Position)  */
++  {
++    GimpLayer *u = chopgimp_anim_take_unfold (p->image);
++
++    if (u)
++      {
++        Row r = { ROW_TWEEN, u };
++
++        row_set_expanded (p, &r, TRUE);
++      }
++  }
++  if (p->animsel_button)
++    gtk_widget_set_visible (p->animsel_button,
++                            p->image && chopgimp_anim_can_detach (p->image, panel_selected_layer (p)));
++
 +  panel_rows_rebuild (p);
 +  panel_sync_controls (p);
 +
@@ -27723,6 +29262,19 @@ index 0000000..00aa392
 +  if (! strcmp (what, "animate"))
 +    {
 +      animate_layer (p, layer);
++    }
++  /*  4.6.2: « Animer la sélection », « + Partie »: the actions of the
++   *  image (they need its display, for the bar naming the element)
++   */
++  else if (! strcmp (what, "animate-selection") || ! strcmp (what, "new-part"))
++    {
++      if (! layer)
++        panel_message (p, _("Sélectionnez d'abord le calque (panneau Calques ou ligne de temps)."));
++      else if (p->ui_manager)
++        gimp_ui_manager_activate_action (p->ui_manager, "layers",
++                                         ! strcmp (what, "new-part") ?
++                                         "layers-anim-new-part" :
++                                         "layers-anim-animate-selection");
 +    }
 +  else if (! strcmp (what, "new-layer"))
 +    {
@@ -31607,6 +33159,7 @@ index 0000000..00aa392
 +  M_EDIT,       /*  4.6.0 (compact timeline): edit_do (other: what)  */
 +  M_ANIMATE,    /*  4.6.1: « Animer ce calque » (layer)  */
 +  M_EXTEND_END, /*  4.6.1: « Prolonger jusqu'à la fin de la séquence »  */
++  M_PART,       /*  4.6.2: « + Partie » (layer)  */
 +  M_ADD_PAGE    /*  4.6.1: a page of « Ajouter ▾ » (other: its name)  */
 +};
 +
@@ -31656,6 +33209,11 @@ index 0000000..00aa392
 +    case M_NEW:    chopgimp_anim_add_key (p->image, m->layer, m->frame, FALSE); break;
 +    case M_EDIT:   edit_do (p, m->other); break;
 +    case M_ANIMATE: animate_layer (p, m->layer); break;
++    case M_PART:
++      if (m->layer)
++        panel_select (p, m->layer);
++      edit_do (p, m->other);
++      break;
 +    case M_EXTEND_END:
 +      if (! chopgimp_anim_extend_to_end (p->image, m->layer, m->frame))
 +        panel_message (p, _("Cette image dure déjà jusqu'à la fin de la séquence."));
@@ -32206,6 +33764,19 @@ index 0000000..00aa392
 +                 : g_strdup (_("Animer ce calque (sélectionnez-le d'abord)"));
 +      menu_add (menu, t, p, target, frame, M_ANIMATE, 0, target != NULL && ! locked);
 +      g_free (t);
++
++      /*  4.6.2: one thing of the drawing, a moving part  */
++      if (chopgimp_anim_element_enabled () &&
++          chopgimp_anim_can_detach (p->image, panel_selected_layer (p)))
++        menu_add_full (menu, _("Animer la sélection (l'objet bouge seul)"), p, NULL,
++                       (gpointer) "animate-selection", frame, M_EDIT, 0, ! locked);
++      if (chopgimp_anim_part_enabled () && target)
++        {
++          t = g_strdup_printf (_("+ Partie : une partie mobile qui suit « %s »"),
++                               gimp_object_get_name (chopgimp_anim_motion_target (target)));
++          menu_add_full (menu, t, p, target, (gpointer) "new-part", frame, M_PART, 0, ! locked);
++          g_free (t);
++        }
 +      if (p->add_menu)
 +        {
 +          static const struct { const gchar *label, *page; } pages[] =
@@ -32828,6 +34399,9 @@ index 0000000..00aa392
 +                        G_CALLBACK (panel_on_image_signal), p);
 +      g_signal_connect (image, "undo-event",
 +                        G_CALLBACK (panel_on_undo_event), p);
++      /*  4.6.2: « Animer la sélection » shown with a selection  */
++      g_signal_connect (image, "mask-changed",
++                        G_CALLBACK (panel_on_image_signal), p);
 +    }
 +
 +  panel_queue_refresh (p);
@@ -33520,7 +35094,8 @@ index 0000000..00aa392
 +      gtk_widget_set_can_focus (mb, FALSE);
 +      gimp_help_set_help_data (mb, animate_layer_enabled ()
 +                               ? _("Animer ce calque, nouveau calque animé, brouillon, conversion, "
-+                                   "substitution (aussi au clic droit dans la ligne de temps)")
++                                   "partie mobile, substitution (aussi au clic droit dans la ligne "
++                                   "de temps)")
 +                               : _("Nouveau calque animé, brouillon, conversion, substitution "
 +                                   "(aussi au clic droit dans la ligne de temps)"), NULL);
 +      pack (calque_grp, mb);
@@ -33590,6 +35165,25 @@ index 0000000..00aa392
 +                          _("Le calque sélectionné devient la première image d'un calque animé "
 +                            "(un groupe : ses calques deviennent les images)"),
 +                          "convert", G_CALLBACK (edit_clicked)));
++  /*  4.6.2: « + Partie » (model C), and « Animer la sélection » in the
++   *  bar, shown with a selection (model A)
++   */
++  if (chopgimp_anim_part_enabled ())
++    pack (row, text_button (p, _("+ Partie"),
++                            _("Une partie vide qui suit le calque animé sélectionné : on y dessine "
++                              "ce qui bouge (bras, objet), sans trou dans le dessin"),
++                            "new-part", G_CALLBACK (edit_clicked)));
++  if (chopgimp_anim_element_enabled ())
++    {
++      p->animsel_button = text_button (p, _("Animer la sélection"),
++                                       _("L'objet entouré (lasso, ellipse, baguette) devient un "
++                                         "élément qui bouge seul et suit son calque ; un trou "
++                                         "reste dans le dessin (aussi au clic droit et dans le "
++                                         "menu Sélection)"),
++                                       "animate-selection", G_CALLBACK (edit_clicked));
++      gtk_widget_set_no_show_all (p->animsel_button, TRUE);
++      pack (calque_grp ? calque_grp : row, p->animsel_button);
++    }
 +  pack (row, text_button (p, _("Substitution"),
 +                          _("Le groupe sélectionné devient une bibliothèque de dessins (bouches, "
 +                            "mains…) : on choisit le dessin de chaque image (clic droit dans sa "

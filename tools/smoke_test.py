@@ -6438,6 +6438,168 @@ try:
     except Exception:
         report(False, "4.6.1 Ligne de temps (ergonomie)", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # 4.6.2 — bouger un élément sans bouger tout le calque : « Animer la
+    # sélection » (modèle A), « + Partie » (modèle C), noms, copie d'un
+    # calque animé, pivot qui suit un rognage, interface (banc graphique)
+    try:
+        def acmd8(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def ptext8(it, name):
+            p = it.get_parasite(name)
+            return bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0") if p else ""
+
+        def head8(it, what):
+            for line in ptext8(it, "chopgimp-anim-tween").splitlines():
+                w = line.split()
+                if w and w[0] == what:
+                    return w[1:]
+            return None
+
+        repo8 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        src8 = os.path.join(repo8, "build", "gimp-src", "app")
+
+        def src_text8(*parts):
+            return open(os.path.join(src8, *parts), encoding="utf-8").read()
+
+        el8 = src_text8("core", "chopgimp-animation-element.c")
+        tl8 = src_text8("widgets", "chopgimp-timeline.c")
+        mv8 = src_text8("tools", "gimpmovetool.c")
+        ib8 = src_text8("display", "chopgimp-anim-infobar.c")
+        lc8 = src_text8("actions", "layers-commands.c")
+
+        Gimp.context_push()
+        im9 = Gimp.Image.new(200, 150, Gimp.ImageBaseType.RGB)
+        bg9 = Gimp.Layer.new(im9, "Fond", 200, 150, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im9.insert_layer(bg9, None, 0)
+        bg9.fill(Gimp.FillType.WHITE)
+        pe9 = Gimp.Layer.new(im9, "Personnage", 200, 150, Gimp.ImageType.RGBA_IMAGE, 100,
+                             Gimp.LayerMode.NORMAL)
+        im9.insert_layer(pe9, None, 0)
+        pe9.fill(Gimp.FillType.TRANSPARENT)
+        Gimp.context_set_foreground(color(0, 0, 1))
+        im9.select_rectangle(Gimp.ChannelOps.REPLACE, 40, 40, 30, 80)       # le corps
+        pe9.edit_fill(Gimp.FillType.FOREGROUND)
+        Gimp.context_set_foreground(color(1, 0, 0))
+        im9.select_rectangle(Gimp.ChannelOps.REPLACE, 120, 40, 20, 20)      # le ballon
+        pe9.edit_fill(Gimp.FillType.FOREGROUND)
+
+        # 1. Animer la sélection : un élément rogné au ballon, juste au-dessus,
+        #    accroché au personnage, pivot au centre, ⏱ Position, ligne dépliée,
+        #    sélection vidée, trou dans le dessin, une seule annulation
+        im9.select_ellipse(Gimp.ChannelOps.REPLACE, 110, 30, 40, 40)
+        im9.set_selected_layers([pe9])
+        e1 = acmd8(im9, "detach", pe9)
+        el = Gimp.Item.get_by_id(int(e1)) if e1 else None
+        par = head8(el, "parent") if el else None
+        piv = head8(el, "pivot") if el else None
+        unf = acmd8(im9, "unfold")
+        tw = ptext8(el, "chopgimp-anim-tween") if el else ""
+        ok1 = (el is not None and el.get_name() == "Élément de Personnage" and
+               el.get_width() == 20 and el.get_height() == 20 and el.get_offsets()[1:] == (120, 40) and
+               par is not None and int(par[0]) == pe9.get_tattoo() and
+               piv is not None and [float(v) for v in piv] == [10.0, 10.0] and
+               unf == e1 and Gimp.Selection.is_empty(im9) and
+               im9.get_selected_layers()[0].get_id() == el.get_id() and
+               im9.get_item_position(el) == im9.get_item_position(pe9) - 1 and
+               alpha_at(pe9, 130, 50) == 0 and alpha_at(pe9, 50, 50) > 0)
+        u1 = acmd8(im9, "undo")
+        ok1u = (u1 == "1" and not Gimp.Item.id_is_valid(int(e1 or 0)) and alpha_at(pe9, 130, 50) > 0)
+        report(ok1 and ok1u and "CHOPGIMP_NO_ANIM_ELEMENT" in el8,
+               "4.6.2 Animer la sélection : élément rogné, accroché, pivot au centre, une annulation",
+               "id=%s parent=%s pivot=%s unfold=%s annulé=%s tween=%r" %
+               (e1, par, piv, unf, ok1u, tw[:80]))
+
+        # 2. sur une cellule d'un calque image par image : l'élément suit le
+        #    calque animé ; nom saisi ; calque déplacé à l'image courante : la
+        #    sélection dessinée sur le calque déplacé vise ses pixels
+        im9.set_selected_layers([bg9])
+        g9 = Gimp.Item.get_by_id(int(acmd8(im9, "new")))
+        c9 = g9.get_children()[0]
+        Gimp.context_set_foreground(color(0, 1, 0))
+        im9.select_rectangle(Gimp.ChannelOps.REPLACE, 20, 100, 16, 16)
+        c9.edit_fill(Gimp.FillType.FOREGROUND)
+        acmd8(im9, "record-affine:0:1:0:0:1:0:0", g9)
+        acmd8(im9, "record-affine:10:1:0:0:1:50:0", g9)
+        acmd8(im9, "frame:10")                                   # cellule montrée à x+50
+        im9.select_rectangle(Gimp.ChannelOps.REPLACE, 66, 96, 24, 24)
+        e2 = acmd8(im9, "detach|Ballon", c9)
+        el2 = Gimp.Item.get_by_id(int(e2)) if e2 else None
+        par2 = head8(el2, "parent") if el2 else None
+        ok2 = (el2 is not None and el2.get_name() == "Ballon" and el2.get_offsets()[1:] == (20, 100) and
+               el2.get_parent() == g9.get_parent() and
+               par2 is not None and int(par2[0]) == g9.get_tattoo() and alpha_at(c9, 25, 105) == 0)
+        report(ok2, "4.6.2 Animer la sélection sur une cellule (calque déplacé) : suit le calque animé",
+               "id=%s off=%s parent=%s" % (e2, el2.get_offsets()[1:] if el2 else None, par2))
+        acmd8(im9, "undo")
+        acmd8(im9, "frame:0")
+
+        # 3. + Partie : un calque vide accroché au calque animé, nommé
+        p1 = acmd8(im9, "new-part|Bras", c9)
+        pa = Gimp.Item.get_by_id(int(p1)) if p1 else None
+        p2 = acmd8(im9, "new-part", pe9)
+        pb = Gimp.Item.get_by_id(int(p2)) if p2 else None
+        ok3 = (pa is not None and pa.get_name() == "Bras" and head8(pa, "parent") is not None and
+               int(head8(pa, "parent")[0]) == g9.get_tattoo() and
+               pb is not None and pb.get_name() == "Partie de Personnage" and
+               "CHOPGIMP_NO_ANIM_PART" in el8 and '"new-part"' in tl8)
+        report(ok3, "4.6.2 + Partie : partie vide accrochée au calque animé, nommée",
+               "%s / %s" % (pa.get_name() if pa else None, pb.get_name() if pb else None))
+
+        # 4. noms : jamais « Copie de … #3 »
+        n1 = acmd8(im9, "rename|Bras", pb)
+        n2 = acmd8(im9, "copy-name", pe9)
+        im9.select_ellipse(Gimp.ChannelOps.REPLACE, 110, 30, 40, 40)
+        e3 = acmd8(im9, "detach", pe9)
+        im9.select_rectangle(Gimp.ChannelOps.REPLACE, 40, 40, 10, 10)
+        e4 = acmd8(im9, "detach", pe9)
+        n3 = Gimp.Item.get_by_id(int(e4)).get_name() if e4 else None
+        report(n1 == "Bras 2" and n2 == "Personnage copie" and n3 == "Élément de Personnage 2" and
+               "#" not in (n1 or "") + (n3 or ""),
+               "4.6.2 Noms automatiques : saisi ou « Élément de <calque> », sans « #3 »",
+               "%s | %s | %s" % (n1, n2, n3))
+
+        # 5. copie d'un calque animé : nom propre, « Garder l'animation ? »
+        acmd8(im9, "animate-layer:0", pe9)
+        cp = pe9.copy()
+        im9.insert_layer(cp, None, 0)
+        s1 = acmd8(im9, "strip-motion", cp)
+        report(s1 == "1" and ptext8(cp, "chopgimp-anim-tween") == "" and
+               ptext8(pe9, "chopgimp-anim-tween") != "" and
+               "CHOPGIMP_NO_ANIM_COPY_ASK" in el8 and "chopgimp_anim_copy_name" in lc8 and
+               "Garder l'animation" in ib8,
+               "4.6.2 Copie d'un calque animé : nommée « … copie », animation gardée ou retirée")
+
+        # 6. pivot : un calque rogné garde son pivot sur le dessin
+        im9.set_selected_layers([pe9])
+        acmd8(im9, "pivot:100:75", pe9)
+        pe9.resize(150, 100, -30, -20)
+        pv = head8(pe9, "pivot")
+        report(pv is not None and [float(v) for v in pv] == [70.0, 55.0] and
+               "CHOPGIMP_NO_ANIM_PIVOT_FOLLOW" in el8,
+               "4.6.2 Pivot d'un calque rogné : reste sur le dessin (audit point 14)", "%s" % pv)
+        im9.delete()
+        Gimp.context_pop()
+
+        # 7. interface : bouton et menus, outil Déplacement, cadre affiché
+        mn8 = open(os.path.join(repo8, "tools", "build_menus.py"), encoding="utf-8").read()
+        report("layers-anim-animate-selection" in mn8 and '"animate-selection"' in tl8 and
+               "CHOPGIMP_NO_ANIM_ELEMENT" in el8 and "Animer la sélection" in tl8 and
+               "chopgimp_anim_take_unfold" in tl8,
+               "4.6.2 Animer la sélection : barre, clic droit (canevas, ligne de temps), menu Sélection")
+        report("CHOPGIMP_NO_MOVE_DETACH_ASK" in ib8 and "chopgimp_anim_ui_ask_detach" in mv8 and
+               "Détacher cet objet" in ib8 and "chopgimp_rc_set_string" in ib8,
+               "4.6.2 Outil Déplacement + sélection sur un calque animé : « Détacher cet objet ? »")
+        cr8 = src_text8("display", "gimpcanvaslayerboundary.c")
+        rg8 = src_text8("core", "chopgimp-animation-rig.c")
+        report("CHOPGIMP_NO_ANIM_SHOWN_BOX" in rg8 and "chopgimp_rig_shown_bounds" in cr8 and
+               "chopgimp_rig_shown_bounds" in mv8,
+               "4.6.2 Cadre du calque et poignées suivent le mouvement affiché (audit point 14)")
+    except Exception:
+        report(False, "4.6.2 Élément animé", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

@@ -298,6 +298,33 @@ Outil Déplacement en « Sélection automatique du calque » : si le clic prend 
 non animé à la place du calque animé actif, la barre d'état le signale ; **Ctrl+glisser**
 déplace le calque actif sans en changer (ou choisissez « Déplacer le calque actif »).
 
+### Faire bouger un seul objet du dessin (4.6.2)
+Le personnage est dessiné d'un bloc et seul le ballon doit bouger :
+1. Entourez le ballon (lasso, ellipse ou baguette).
+2. **Animer la sélection** : bouton de la ligne de temps (visible avec une sélection),
+   clic droit sur l'image ou dans la ligne de temps, ou menu **Sélection**.
+
+Le ballon devient un **élément** : un calque rogné à son dessin, juste au-dessus du
+calque d'origine, qui **suit** ce calque comme une partie de pantin (si le personnage
+bouge, le ballon suit). Son pivot est au centre de l'objet, sa ligne s'ouvre sur
+**⏱ Position**. Allez à une autre image et glissez-le. Une barre au-dessus de l'image
+propose de le nommer (sinon « Élément de Personnage ») ; un trou reste dans le dessin
+d'origine ; **un seul Ctrl+Z** annule le tout. Sur un calque image par image, l'élément
+part de l'image affichée et suit le calque animé.
+
+Avec l'outil Déplacement, en **● Enreg.** ou ⏱ actif, glisser **dans une sélection**
+ne déplace plus tout le calque : la barre demande « Détacher cet objet ? »
+(**Détacher** ou **Déplacer tout le calque**, « Retenir ce choix » possible).
+
+Pour prévoir une partie mobile dès le dessin : **+ Partie** (+ Calque ▾ ou clic droit
+d'une ligne) crée un calque vide qui suit le calque animé sélectionné ; dessinez-y le
+bras ou l'objet, sans trou.
+
+**Dupliquer** un calque animé donne « Personnage copie » (jamais « #3 ») et la barre
+demande **Garder l'animation** ou **Retirer l'animation**. Un calque animé rogné
+garde son pivot sur le dessin, et le cadre de l'outil Déplacement suit le calque là où
+l'animation le montre.
+
 Les clés : glisser pour déplacer, **Maj** pour en prendre plusieurs, **Alt+glisser**
 pour dupliquer, Ctrl+C / Ctrl+V (pointeur sur la ligne de temps ; ailleurs, ce sont
 les pixels qui sont copiés). Leur forme dit le passage : ◆ adouci, ▲ linéaire,

@@ -6,7 +6,7 @@ Subject: [PATCH 11/24] ChopGimp T10: styles de calque et filtres
 Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
 ---
  app/actions/filters-actions.c                |   62 +-
- app/actions/layers-commands.c                |  448 ++-
+ app/actions/layers-commands.c                |  469 +++-
  app/actions/layers-commands.h                |   35 +
  app/core/chopgimp-behind-effects.c           |  774 ++++++
  app/core/chopgimp-behind-effects.h           |   61 +
@@ -14,7 +14,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  app/core/chopgimp-style-clipboard.h          |   62 +
  app/core/gimp.c                              |    8 +
  app/core/gimpfilterstack.h                   |   65 +-
- app/core/gimplayer.c                         |   16 +
+ app/core/gimplayer.c                         |   20 +
  app/display/gimptooldialog.c                 |   69 +-
  app/display/gimptoolgui.c                    |   95 +-
  app/display/gimptoolgui.h                    |    1 +
@@ -33,7 +33,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  libgimpbase/gimpbaseenums.c                  |   78 +
  libgimpbase/gimpbaseenums.h                  |   60 +
  pdb/enums.pl                                 |   32 +
- 28 files changed, 5651 insertions(+), 80 deletions(-)
+ 28 files changed, 5676 insertions(+), 80 deletions(-)
  create mode 100644 app/core/chopgimp-behind-effects.c
  create mode 100644 app/core/chopgimp-behind-effects.h
  create mode 100644 app/core/chopgimp-style-clipboard.c
@@ -142,10 +142,10 @@ index ffab83c..0ffaf26 100644
    SET_SENSITIVE ("filters-hue-saturation",          writable && !gray);
    SET_SENSITIVE ("filters-long-shadow",             writable && alpha);
 diff --git a/app/actions/layers-commands.c b/app/actions/layers-commands.c
-index aa60fe9..44b9641 100644
+index aa60fe9..d392924 100644
 --- a/app/actions/layers-commands.c
 +++ b/app/actions/layers-commands.c
-@@ -31,14 +31,18 @@
+@@ -31,14 +31,20 @@
  
  #include "config/gimpdialogconfig.h"
  
@@ -153,6 +153,8 @@ index aa60fe9..44b9641 100644
  #include "operations/layer-modes/gimp-layer-modes.h"
  
 +#include "core/chopgimp-style-clipboard.h"
++#include "core/chopgimp-animation.h"
++#include "core/chopgimp-animation-element.h"
  #include "core/gimp.h"
  #include "core/gimpchannel.h"
  #include "core/gimpchannel-combine.h"
@@ -164,7 +166,7 @@ index aa60fe9..44b9641 100644
  #include "core/gimpgrouplayer.h"
  #include "core/gimpimage.h"
  #include "core/gimpimage-merge.h"
-@@ -63,16 +67,21 @@
+@@ -63,20 +69,26 @@
  #include "path/gimpstroke.h"
  #include "path/gimpvectorlayer.h"
  #include "path/gimpvectorlayeroptions.h"
@@ -186,7 +188,12 @@ index aa60fe9..44b9641 100644
  
  #include "display/gimpdisplay.h"
  #include "display/gimpdisplayshell.h"
-@@ -90,8 +99,11 @@
+ #include "display/gimpimagewindow.h"
++#include "display/chopgimp-anim-infobar.h"
+ 
+ #include "tools/gimppathtool.h"
+ #include "tools/gimptexttool.h"
+@@ -90,8 +102,11 @@
  #include "dialogs/scale-dialog.h"
  
  #include "actions.h"
@@ -198,7 +205,7 @@ index aa60fe9..44b9641 100644
  
  #include "gimp-intl.h"
  
-@@ -211,10 +223,27 @@ layers_edit_cmd_callback (GimpAction *action,
+@@ -211,10 +226,27 @@ layers_edit_cmd_callback (GimpAction *action,
  
    if (gimp_item_is_text_layer (GIMP_ITEM (layers->data)))
      layers_edit_text_cmd_callback (action, value, data);
@@ -227,7 +234,7 @@ index aa60fe9..44b9641 100644
  }
  
  void
-@@ -589,6 +618,88 @@ layers_new_from_visible_cmd_callback (GimpAction *action,
+@@ -589,6 +621,88 @@ layers_new_from_visible_cmd_callback (GimpAction *action,
    gimp_image_flush (image);
  }
  
@@ -316,7 +323,7 @@ index aa60fe9..44b9641 100644
  void
  layers_new_group_cmd_callback (GimpAction *action,
                                 GVariant   *value,
-@@ -603,6 +714,10 @@ layers_new_group_cmd_callback (GimpAction *action,
+@@ -603,6 +717,10 @@ layers_new_group_cmd_callback (GimpAction *action,
  
    return_if_no_image (image, data);
  
@@ -327,7 +334,7 @@ index aa60fe9..44b9641 100644
    layers     = gimp_image_get_selected_layers (image);
    layers     = g_list_copy (layers);
    n_layers   = g_list_length (layers);
-@@ -714,6 +829,10 @@ layers_raise_cmd_callback (GimpAction *action,
+@@ -714,6 +832,10 @@ layers_raise_cmd_callback (GimpAction *action,
    GList     *raised_layers = NULL;
    return_if_no_layers (image, layers, data);
  
@@ -338,7 +345,7 @@ index aa60fe9..44b9641 100644
    for (iter = layers; iter; iter = iter->next)
      {
        gint index;
-@@ -756,6 +875,10 @@ layers_raise_to_top_cmd_callback (GimpAction *action,
+@@ -756,6 +878,10 @@ layers_raise_to_top_cmd_callback (GimpAction *action,
    GList     *raised_layers = NULL;
    return_if_no_layers (image, layers, data);
  
@@ -349,7 +356,7 @@ index aa60fe9..44b9641 100644
    for (iter = layers; iter; iter = iter->next)
      {
        gint index;
-@@ -791,6 +914,10 @@ layers_lower_cmd_callback (GimpAction *action,
+@@ -791,6 +917,10 @@ layers_lower_cmd_callback (GimpAction *action,
    GList     *lowered_layers = NULL;
    return_if_no_layers (image, layers, data);
  
@@ -360,7 +367,7 @@ index aa60fe9..44b9641 100644
    for (iter = layers; iter; iter = iter->next)
      {
        GList *layer_list;
-@@ -835,6 +962,10 @@ layers_lower_to_bottom_cmd_callback (GimpAction *action,
+@@ -835,6 +965,10 @@ layers_lower_to_bottom_cmd_callback (GimpAction *action,
    GList     *lowered_layers = NULL;
    return_if_no_layers (image, layers, data);
  
@@ -371,7 +378,39 @@ index aa60fe9..44b9641 100644
    for (iter = layers; iter; iter = iter->next)
      {
        GList *layer_list;
-@@ -1192,7 +1323,8 @@ layers_text_to_path_cmd_callback (GimpAction *action,
+@@ -883,6 +1017,17 @@ layers_duplicate_cmd_callback (GimpAction *action,
+       new_layer = GIMP_LAYER (gimp_item_duplicate (GIMP_ITEM (iter->data),
+                                                    G_TYPE_FROM_INSTANCE (iter->data)));
+ 
++      /*  ChopGimp 4.6.2: the copy of an animated layer is « X copie »
++       *  (CHOPGIMP_NO_ANIM_COPY_ASK: GIMP's name)
++       */
++      if (chopgimp_anim_copy_ask_enabled () &&
++          (chopgimp_anim_has_motion (iter->data) || chopgimp_anim_is_animated (iter->data)))
++        {
++          gchar *name = chopgimp_anim_copy_name (image, iter->data);
++
++          gimp_object_take_name (GIMP_OBJECT (new_layer), name);
++        }
++
+       /*  use the actual parent here, not GIMP_IMAGE_ACTIVE_PARENT because
+        *  the latter would add a duplicated group inside itself instead of
+        *  above it
+@@ -896,6 +1041,13 @@ layers_duplicate_cmd_callback (GimpAction *action,
+     }
+ 
+   gimp_image_set_selected_layers (image, new_layers);
++
++  /*  ChopGimp 4.6.2: « Garder l'animation ? » (a bar, or the choice
++   *  remembered: in this undo step)
++   */
++  new_layers = g_list_reverse (new_layers);
++  chopgimp_anim_ui_duplicated (action_data_get_display (data), image, layers, new_layers);
++
+   g_list_free (layers);
+   g_list_free (new_layers);
+ 
+@@ -1192,7 +1344,8 @@ layers_text_to_path_cmd_callback (GimpAction *action,
  
            path = gimp_text_path_new (image, GIMP_TEXT_LAYER (layer)->text);
  
@@ -381,7 +420,7 @@ index aa60fe9..44b9641 100644
            gimp_item_translate (GIMP_ITEM (path), x, y, FALSE);
  
            gimp_image_add_path (image, path,
-@@ -2366,6 +2498,318 @@ layers_color_tag_cmd_callback (GimpAction *action,
+@@ -2366,6 +2519,318 @@ layers_color_tag_cmd_callback (GimpAction *action,
    items_color_tag_cmd_callback (action, image, layers, color_tag);
  }
  
@@ -2231,19 +2270,20 @@ index 64bb657..1d96eb0 100644
 +void            gimp_filter_stack_set_cached_below (GimpFilterStack *stack,
 +                                                    GimpFilter      *filter);
 diff --git a/app/core/gimplayer.c b/app/core/gimplayer.c
-index 5b08c1a..c17d2e3 100644
+index 5b08c1a..76b9477 100644
 --- a/app/core/gimplayer.c
 +++ b/app/core/gimplayer.c
-@@ -56,6 +56,8 @@
+@@ -56,6 +56,9 @@
  #include "gimppickable.h"
  #include "gimpprogress.h"
  
 +#include "chopgimp-behind-effects.h"
++#include "chopgimp-animation-element.h"
 +
  #include "gimp-intl.h"
  
  
-@@ -557,6 +559,9 @@ gimp_layer_init (GimpLayer *layer)
+@@ -557,6 +560,9 @@ gimp_layer_init (GimpLayer *layer)
    layer->fs.boundary_known = FALSE;
    layer->fs.segs           = NULL;
    layer->fs.num_segs       = 0;
@@ -2253,7 +2293,7 @@ index 5b08c1a..c17d2e3 100644
  }
  
  static void
-@@ -704,6 +709,9 @@ gimp_layer_update_mode_node (GimpLayer *layer)
+@@ -704,6 +710,9 @@ gimp_layer_update_mode_node (GimpLayer *layer)
                                  visible_composite_space,
                                  visible_composite_mode);
    gimp_gegl_mode_node_set_opacity (mode_node, layer->opacity);
@@ -2263,7 +2303,7 @@ index 5b08c1a..c17d2e3 100644
  }
  
  static void
-@@ -873,6 +881,9 @@ gimp_layer_get_node (GimpFilter *filter)
+@@ -873,6 +882,9 @@ gimp_layer_get_node (GimpFilter *filter)
          }
      }
  
@@ -2273,7 +2313,17 @@ index 5b08c1a..c17d2e3 100644
    return node;
  }
  
-@@ -3025,4 +3036,9 @@ gimp_layer_update_excludes_backdrop (GimpLayer *layer)
+@@ -1254,6 +1266,9 @@ gimp_layer_resize (GimpItem     *item,
+   if (layer->mask)
+     gimp_item_resize (GIMP_ITEM (layer->mask), context, GIMP_FILL_TRANSPARENT,
+                       new_width, new_height, offset_x, offset_y);
++
++  /*  ChopGimp 4.6.2: the pivot of its motion stays on the drawing  */
++  chopgimp_anim_layer_resized (layer, offset_x, offset_y);
+ }
+ 
+ static void
+@@ -3025,4 +3040,9 @@ gimp_layer_update_excludes_backdrop (GimpLayer *layer)
        g_signal_emit (layer, layer_signals[EXCLUDES_BACKDROP_CHANGED], 0);
        g_object_notify (G_OBJECT (layer), "excludes-backdrop");
      }
