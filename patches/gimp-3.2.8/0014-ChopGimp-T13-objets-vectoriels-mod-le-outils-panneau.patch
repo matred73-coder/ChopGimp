@@ -66,10 +66,10 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/chopgimp-objects-strip.c         | 1849 ++++
  app/widgets/chopgimp-objects-strip.h         |   54 +
  app/widgets/gimphelp-ids.h                   |    1 +
- app/widgets/meson.build                      |   16 +
+ app/widgets/meson.build                      |   17 +
  plug-ins/common/file-svg-vobjects.h          | 2222 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41321 insertions(+), 42 deletions(-)
+ 59 files changed, 41322 insertions(+), 42 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -40147,10 +40147,10 @@ index 0164c30..171a70d 100644
  #define GIMP_HELP_VIEW_SHOW_RULERS                "gimp-view-show-rulers"
  #define GIMP_HELP_VIEW_SHOW_SCROLLBARS            "gimp-view-show-scrollbars"
 diff --git a/app/widgets/meson.build b/app/widgets/meson.build
-index d51b375..ffc0759 100644
+index d51b375..aa2dde1 100644
 --- a/app/widgets/meson.build
 +++ b/app/widgets/meson.build
-@@ -256,6 +256,22 @@ libappwidgets_sources = [
+@@ -256,6 +256,23 @@ libappwidgets_sources = [
    'gimpviewrenderer.c',
    'gimpviewrendererbrush.c',
    'gimpviewrendererbuffer.c',
@@ -40163,6 +40163,7 @@ index d51b375..ffc0759 100644
 +  'chopgimp-symbols-editor.c',
 +  'chopgimp-transform-editor.c',
 +  'chopgimp-timeline.c',
++  'chopgimp-timeline-extras.c',
 +  'chopgimp-rigpopover.c',
 +  'chopgimp-animauto.c',
 +  'chopgimp-fx-strip.c',

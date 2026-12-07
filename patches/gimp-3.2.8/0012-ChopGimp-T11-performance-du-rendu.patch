@@ -64,7 +64,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/tools/gimpfiltertool-widgets.c            |  255 ++
  app/tools/gimpoperationtool.c                 |    4 +
  app/tools/gimppaintoptions-gui.c              |   15 +
- app/tools/gimppainttool-paint.c               |  197 +-
+ app/tools/gimppainttool-paint.c               |  201 +-
  app/tools/gimppainttool-paint.h               |    3 +
  app/widgets/gimpdashboard.c                   |  179 +-
  app/widgets/gimpdrawabletreeview-filters.c    |   57 +-
@@ -78,7 +78,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
  app/xcf/xcf.c                                 |  411 ++-
- 73 files changed, 18030 insertions(+), 292 deletions(-)
+ 73 files changed, 18034 insertions(+), 292 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -18240,7 +18240,7 @@ index e7da9de..803533f 100644
    gtk_box_pack_start (GTK_BOX (hbox), scale, TRUE, TRUE, 0);
    gtk_widget_set_visible (scale, TRUE);
 diff --git a/app/tools/gimppainttool-paint.c b/app/tools/gimppainttool-paint.c
-index 35c7ee0..c3cae29 100644
+index 35c7ee0..3c31491 100644
 --- a/app/tools/gimppainttool-paint.c
 +++ b/app/tools/gimppainttool-paint.c
 @@ -25,8 +25,11 @@
@@ -18496,7 +18496,18 @@ index 35c7ee0..c3cae29 100644
  
        item = g_slice_new (PaintItem);
  
-@@ -463,6 +614,29 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
+@@ -449,6 +600,10 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
+   else
+     gimp_paint_core_finish (core, drawables, TRUE);
+ 
++  /*  ChopGimp 4.6.2: « image suivante automatique » (the timeline)  */
++  if (! cancel)
++    chopgimp_anim_stroke_done (gimp_display_get_image (paint_tool->display), drawables);
++
+   /*  Notify subclasses  */
+   if (gimp_paint_tool_paint_use_thread (paint_tool) &&
+       GIMP_PAINT_TOOL_GET_CLASS (paint_tool)->paint_end)
+@@ -463,6 +618,29 @@ gimp_paint_tool_paint_end (GimpPaintTool *paint_tool,
  
    paint_tool->display = NULL;
    g_clear_pointer (&paint_tool->drawables, g_list_free);
@@ -18526,7 +18537,7 @@ index 35c7ee0..c3cae29 100644
  }
  
  gboolean
-@@ -520,7 +694,7 @@ gimp_paint_tool_paint_push (GimpPaintTool          *paint_tool,
+@@ -520,7 +698,7 @@ gimp_paint_tool_paint_push (GimpPaintTool          *paint_tool,
  
        func (paint_tool, data);
  
@@ -18535,7 +18546,7 @@ index 35c7ee0..c3cae29 100644
        gimp_display_flush_now (display);
  
        gimp_draw_tool_resume (draw_tool);
-@@ -554,6 +728,9 @@ gimp_paint_tool_paint_motion (GimpPaintTool    *paint_tool,
+@@ -554,6 +732,9 @@ gimp_paint_tool_paint_motion (GimpPaintTool    *paint_tool,
    paint_tool->cursor_x = data->coords.x;
    paint_tool->cursor_y = data->coords.y;
  

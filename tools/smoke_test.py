@@ -6733,6 +6733,120 @@ try:
     except Exception:
         report(False, "4.6.2 Lot 2 (ergonomie)", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # 4.6.2 — lot 3 (audit 4.6.1 points 12 et 13, puis les nouveautés) :
+    # export, A4 léger, formats de départ, image trop grande, premiers pas,
+    # image suivante, aperçu de la règle, lecture courte, partage
+    try:
+        def acmd13(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        repo13 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        app13 = os.path.join(repo13, "build", "gimp-src", "app")
+
+        def src13(*parts):
+            return open(os.path.join(app13, *parts), encoding="utf-8").read()
+
+        tl13 = src13("widgets", "chopgimp-timeline.c")
+        tx13 = src13("widgets", "chopgimp-timeline-extras.c")
+        an13 = src13("core", "chopgimp-animation.c")
+        nd13 = src13("dialogs", "image-new-dialog.c")
+        pc13 = src13("paint", "gimppaintcore.c")
+        pl13 = os.path.join(repo13, "plug-ins", "chopgimp_animation")
+        if pl13 not in sys.path:
+            sys.path.insert(0, pl13)
+        if os.path.join(repo13, "plug-ins", "_common") not in sys.path:
+            sys.path.insert(0, os.path.join(repo13, "plug-ins", "_common"))
+        import importlib
+        ca13 = importlib.import_module("chopgimp_animation")
+        py13 = open(os.path.join(pl13, "chopgimp_animation.py"), encoding="utf-8").read()
+
+        # 1. export : GIF et « Web (WebP) », 50 % au-delà de 1000 px, poids
+        # mesuré sur des images réelles, « Avancé » replié
+        labels13 = [l for _k, l, _t, _v in ca13.PRESETS]
+        im13 = Gimp.Image.new(120, 90, Gimp.ImageBaseType.RGB)
+        g13 = acmd13(im13, "new")
+        grp13 = Gimp.Item.get_by_id(int(g13)) if g13 else None
+        m13 = ca13.measure_frames(im13, [0, 1, 2], False)
+        e1 = ca13.estimate_size("gif", 1200, 900, 24, 24, 12, 85, False, m13)
+        e2 = ca13.estimate_size("gif", 1200, 900, 24, 24, 12, 85, False)
+        report("GIF" in labels13 and "Web (WebP)" in labels13 and m13 is not None and e1 > 0 and
+               e1 != e2 and "Réduire à 50 %" in py13 and 'Gtk.Expander(label="Avancé")' in py13 and
+               "CHOPGIMP_NO_EXPORT_ADVANCED" in py13 and "CHOPGIMP_NO_EXPORT_GIF_HALF" in py13 and
+               "CHOPGIMP_NO_EXPORT_MEASURE" in py13,
+               "4.6.2 Export : GIF, Web (WebP), 50 % au-delà de 1000 px, poids mesuré, « Avancé »",
+               "mesure=%s gif=%d/%d" % (m13, e1, e2))
+
+        # 2. A4 léger : nouvelle image et nouvelle partie rognées à leur
+        # dessin (un pixel), la partie au centre (pivot gardé)
+        k13 = acmd13(im13, "key:3", grp13) if grp13 else None
+        key13 = Gimp.Item.get_by_id(int(k13)) if k13 else None
+        first13 = grp13.get_children()[-1] if grp13 else None
+        base13 = Gimp.Layer.new(im13, "Fond", 120, 90, Gimp.ImageType.RGBA_IMAGE, 100,
+                                Gimp.LayerMode.NORMAL)
+        im13.insert_layer(base13, None, 0)
+        pt13 = acmd13(im13, "new-part", base13)
+        part13 = Gimp.Item.get_by_id(int(pt13)) if pt13 else None
+        sz = lambda l: (l.get_width(), l.get_height()) if l else None
+        report(sz(key13) == (1, 1) and sz(first13) == (1, 1) and sz(part13) == (1, 1) and
+               part13.get_offsets()[1:] == (60, 45) and
+               "CHOPGIMP_NO_ANIM_NEW_CROPPED" in an13 and "chopgimp_anim_part_can_grow (layer)" in pc13,
+               "4.6.2 A4 léger : nouvelle image et nouvelle partie rognées (un pixel), qui grandissent",
+               "clé=%s première=%s partie=%s" % (sz(key13), sz(first13), sz(part13)))
+
+        # 3. formats de départ : Nouvelle image et ligne de temps sans image
+        report("chopgimp_anim_setup_new_image" in nd13 and "Vidéo 1080p" in an13 and
+               "Story 9:16" in an13 and "Carré 1:1, GIF" in an13 and "Réseaux 4:5" in an13 and
+               "Vidéo 720p" in an13 and "chopgimp_tlx_formats_button" in tl13 and
+               "CHOPGIMP_NO_ANIM_START_FORMATS" in an13,
+               "4.6.2 Formats de départ (1080p, 720p, 9:16, 1:1 GIF, 4:5 ; 12 ou 24 i/s)")
+
+        # 4. image trop grande : barre d'info, copie réduite, choix retenu
+        report("Réduire à %d px pour l'animation ?" in tx13 and "chopgimp_anim_scale_motion" in tx13 and
+               '"big-image"' in tx13 and "CHOPGIMP_NO_ANIM_BIG_IMAGE" in tx13 and
+               "chopgimp_tlx_big_image (image, p->context)" in tl13,
+               "4.6.2 Image de plus de 4 Mpx : « Réduire à 1920 px ? » sur une copie, mémorisable")
+
+        # 5. premiers pas : 3 bulles, une seule fois (chopgimprc)
+        report('"first-steps-done"' in tx13 and "3/3 · Espace" in tx13 and
+               "CHOPGIMP_NO_ANIM_FIRST_STEPS" in tx13 and "chopgimp_tlx_first_steps" in tl13,
+               "4.6.2 Premiers pas : 3 bulles fermables, une seule fois")
+
+        # 6. image suivante automatique (Affichage ▾ et clic droit)
+        report('"stroke-done"' in an13 and "chopgimp_tlx_auto_next (image, key)" in tl13 and
+               tl13.count("auto_next_toggled") >= 3 and "CHOPGIMP_NO_ANIM_AUTO_NEXT" in tx13,
+               "4.6.2 Image suivante automatique après chaque trait (Affichage ▾, clic droit)")
+
+        # 7. aperçu au survol de la règle, mis en cache
+        report("chopgimp_tlx_thumbnail (p->image, p->context, frame, 160)" in tl13 and
+               "THUMBS_KEY" in tx13 and "CHOPGIMP_NO_ANIM_RULER_THUMBS" in tx13,
+               "4.6.2 Aperçu de l'image au survol de la règle (léger, en cache)")
+
+        # 8. lecture courte : ±6 images en boucle
+        report("chopgimp_anim_short_loop (p->image, 6)" in tl13 and "flip_loop" in an13 and
+               "CHOPGIMP_NO_ANIM_SHORT_LOOP" in an13,
+               "4.6.2 Lecture courte : les 6 images avant et après, en boucle")
+
+        # 9. annulation par image : non faite (historique linéaire de GIMP)
+        report("CHOPGIMP_NO_ANIM_FRAME_UNDO" not in an13,
+               "4.6.2 Annulation par image : écartée (voir SUIVI), rien de branché")
+
+        # 10. Partager : MP4 avec les réglages du dernier export
+        import tempfile
+        tmp13 = tempfile.mkdtemp()
+        ca13.save_last_export(im13, dict(fmt="gif", folder=tmp13, name="essai.gif", range="all",
+                                         scale=50, aspect="1:1", fit="fill", quality=70))
+        a13, f13 = ca13.share_args(im13)
+        report(a13[0] == "mp4" and a13[1] == os.path.join(tmp13, "essai.mp4") and a13[3] == 50 and
+               a13[11] == "fill" and f13 == tmp13 and "chopgimp-anim-share" in tx13 and
+               "CHOPGIMP_NO_ANIM_SHARE" in tx13,
+               "4.6.2 Partager : MP4 avec les réglages du dernier export, en arrière-plan",
+               str(a13[:4]))
+        im13.delete()
+    except Exception:
+        report(False, "4.6.2 Lot 3", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

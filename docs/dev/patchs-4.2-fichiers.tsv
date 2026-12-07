@@ -138,6 +138,7 @@ app/dialogs/color-profile-dialog.c	T20
 app/dialogs/color-profile-dialog.h	T20
 app/dialogs/color-profile-import-dialog.c	T20
 app/dialogs/dialogs.c	T09
+app/dialogs/image-new-dialog.c	T23
 app/dialogs/meson.build	T15
 app/dialogs/preferences-dialog.c	T08
 app/dialogs/quit-dialog.c	T21
@@ -363,6 +364,7 @@ app/path/trace/depixelize/priv/splines-kopf2011.h	T14
 app/path/trace/depixelize/splines.h	T14
 app/pdb/chopgimp-cmds.c	T12
 app/pdb/chopgimp-cmds.h	T12
+app/pdb/drawable-filter-cmds.c	T12
 app/pdb/meson.build	T20
 app/plug-in/gimpplugin.c	T21
 app/plug-in/gimppluginmanager-call.c	T01
@@ -490,6 +492,8 @@ app/widgets/chopgimp-spell.c	T09
 app/widgets/chopgimp-spell.h	T09
 app/widgets/chopgimp-symbols-editor.c	T15
 app/widgets/chopgimp-symbols-editor.h	T15
+app/widgets/chopgimp-timeline-extras.c	T23
+app/widgets/chopgimp-timeline-extras.h	T23
 app/widgets/chopgimp-timeline.c	T23
 app/widgets/chopgimp-timeline.h	T23
 app/widgets/chopgimp-transform-editor.c	T15
@@ -572,6 +576,7 @@ menus/dialogs-menuitems.ui.in	T09
 menus/dockable-menu.ui.in.in	T07
 menus/image-menu.ui.in.in	T07
 pdb/enums.pl	T10
+pdb/groups/drawable_filter.pdb	T12
 plug-ins/common/chopgimp-artboards-parse.h	T18
 plug-ins/common/file-pdf-chopgimp.h	T19
 plug-ins/common/file-pdf-export.c	T19
@@ -587,5 +592,3 @@ po-plug-ins/fr.po	T22
 po-python/fr.po	T22
 po-script-fu/fr.po	T22
 po/fr.po	T22
-app/pdb/drawable-filter-cmds.c	T12
-pdb/groups/drawable_filter.pdb	T12

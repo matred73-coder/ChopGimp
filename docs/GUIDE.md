@@ -353,6 +353,26 @@ les pixels qui sont copiés). Leur forme dit le passage : ◆ adouci, ▲ linéa
 Double-clic sur une clé : éditeur de courbe de vitesse. Le canevas montre la
 trajectoire en pointillés (un point par image).
 
+### Démarrer vite, dessiner vite (4.6.2)
+- **Formats tout prêts** : Fichier > Nouvelle image, ligne **Animation :** (Vidéo 1080p,
+  720p, Story 9:16, Carré 1:1 pour un GIF, Réseaux 4:5, en 12 ou 24 i/s), ou, sans
+  image ouverte, **Format d'animation ▾** dans la ligne de temps : l'image arrive avec
+  sa cadence et un premier calque image par image.
+- **Image trop grande** (plus de 4 Mpx, un A4 par exemple) : au premier calque animé, la
+  barre au-dessus de l'image propose **Réduire (copie)** à 1920 px ; l'original reste
+  intact. Chaque nouvelle image ou partie ne pèse que son dessin.
+- **Premiers pas** : trois bulles au premier affichage (dessiner, Alt+N, Espace), puis
+  plus jamais.
+- **Image suivante automatique** (Affichage ▾ ou clic droit d'une cellule) : chaque
+  trait relâché crée l'image vide suivante, la pelure d'oignon montre le dessin d'avant.
+- **Survol de la règle** : la vignette de l'image survolée. **±6** : relit en boucle
+  les 6 images avant et après l'image courante (clic : arrêt, retour à l'image).
+- **Partager** : une vidéo MP4 avec les réglages du dernier export, préparée en
+  arrière-plan, puis son dossier s'ouvre.
+- **Exporter** : « Pour quoi faire ? » propose **GIF** et **Web (WebP)** ; un GIF de plus
+  de 1000 px propose **Réduire à 50 %** ; le poids est mesuré sur 3 images réelles ; le
+  flou de mouvement est sous **Avancé**.
+
 ### Animer du vectoriel
 « Animer du vectoriel », puis sélectionnez un objet avec l'outil Objet : chaque objet
 a ses clés (position, rotation, fond, contour, épaisseur, tracé progressif). Deux

@@ -49,7 +49,11 @@ PROCS = {
     "chopgimp-anim-export": "Exporter l'animation…",
     "chopgimp-anim-import": "Importer une animation…",
     "chopgimp-anim-sound-import": "Importer un son…",
+    # 4.6.2 (lot 3) : bouton « Partager » de la ligne de temps
+    "chopgimp-anim-share": "Partager (MP4)",
 }
+
+LAST_EXPORT = "chopgimp-anim-last-export"   # 4.6.2 : réglages du dernier export
 
 FORMATS = [
     # (clé, libellé, extension)
@@ -76,7 +80,11 @@ PRESETS = [
     ("social", "Réseaux sociaux", "MP4 H.264 vertical 9:16, rempli, avec le son : Reels, "
      "Stories, TikTok (choisir 1:1, 4:5 ou 16:9 dans « Cadre »)",
      dict(fmt="mp4", aspect="9:16", fit="fill", scale=100, quality=85, sound=True)),
-    ("web", "Web", "WebP animé en boucle : couleurs complètes et transparence, léger",
+    ("gif", "GIF", "GIF animé en boucle : lu partout (messageries, forums, courriels), "
+     "256 couleurs ; au-delà de 1000 px, 50 % est proposé",
+     dict(fmt="gif", aspect="orig", fit="fit", scale=100, quality=85, sound=False)),
+    ("web", "Web (WebP)", "WebP animé en boucle, pour les pages web : couleurs complètes et "
+     "transparence, bien plus léger qu'un GIF",
      dict(fmt="webp", aspect="orig", fit="fit", scale=100, quality=85, sound=False)),
     ("video", "Vidéo", "MP4 H.264 au format de l'animation, avec le son : lu partout",
      dict(fmt="mp4", aspect="orig", fit="fit", scale=100, quality=90, sound=True)),
@@ -952,11 +960,49 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
     return None
 
 
-def estimate_size(fmt, w, h, n_frames, n_unique, fps, quality, sound):
-    """8.3 : taille approximative du fichier (octets), pour l'ordre de grandeur."""
+def measure_frames(image, frames, use_camera=True):
+    """4.6.2 (lot 3) : trois images réelles (début, milieu, fin) rendues sur
+    une copie et compressées → (octets par pixel, part d'images distinctes),
+    ou None (CHOPGIMP_NO_EXPORT_MEASURE, ou échec)."""
+    if os.environ.get("CHOPGIMP_NO_EXPORT_MEASURE") or not frames:
+        return None
+    picks = sorted(set([frames[0], frames[len(frames) // 2], frames[-1]]))
+    try:
+        out, res = render_frames(image, picks, 100, use_camera, None, progress=0.0,
+                                 label="Estimation du poids")
+    except Exception:
+        return None
+    try:
+        w, h = out.get_width(), out.get_height()
+        sizes = [len(zlib.compress(layer_bytes(l, w, h), 6)) for l, _d in res]
+        return (sum(sizes) / len(sizes) / max(1, w * h), len(res) / len(picks))
+    finally:
+        out.delete()
+
+
+def estimate_size(fmt, w, h, n_frames, n_unique, fps, quality, sound, measured=None):
+    """8.3 : taille approximative du fichier (octets), pour l'ordre de grandeur ;
+    4.6.2 : mesurée sur des images réelles si measured = (octets / pixel,
+    part d'images distinctes)."""
     q = max(1, min(100, quality)) / 85.0
     px = w * h
     secs = n_frames / max(1.0, fps)
+    if measured:
+        bpp, distinct = measured
+        uniq = max(1, round(n_frames * distinct))
+        if fmt in VIDEO:
+            per = {"mp4": 0.10, "mp4av1": 0.06, "webm": 0.08, "webmav1": 0.06}[fmt]
+            # la complexité mesurée module l'ordre de grandeur des codecs
+            size = px * n_frames * per * q ** 2 / 8 * min(2.0, max(0.3, bpp / 0.5))
+            if sound:
+                size += 128000 / 8 * secs
+        elif fmt == "gif":
+            size = px * uniq * bpp * 0.45
+        elif fmt == "webp":
+            size = px * uniq * bpp * 0.12 * q ** 2
+        else:
+            size = px * bpp * (n_frames if fmt in ("png", "sheet") else uniq)
+        return int(size)
     if fmt in VIDEO:
         per = {"mp4": 0.10, "mp4av1": 0.06, "webm": 0.08, "webmav1": 0.06}[fmt]
         size = px * n_frames * per * q ** 2 / 8
@@ -977,6 +1023,50 @@ def human_size(n):
             return ("%d %s" % (n, unit)) if unit == "octets" else \
                 ("%.1f %s" % (n, unit)).replace(".", ",")
         n /= 1024.0
+
+
+def save_last_export(image, d):
+    """4.6.2 : les réglages du dernier export (repris par « Partager »)."""
+    try:
+        image.attach_parasite(Gimp.Parasite.new(LAST_EXPORT, Gimp.PARASITE_PERSISTENT,
+                                                json.dumps(d).encode()))
+    except Exception:
+        pass
+
+
+def load_last_export(image):
+    p = image.get_parasite(LAST_EXPORT)
+    if p is None:
+        return {}
+    try:
+        return json.loads(bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0"))
+    except Exception:
+        return {}
+
+
+def share_args(image):
+    """4.6.2 (lot 3) « Partager » : un MP4 avec les réglages du dernier export
+    (sinon ceux par défaut) → (arguments d'export, dossier)."""
+    last = load_last_export(image)
+    f = image.get_file()
+    folder = last.get("folder")
+    if not folder or not os.path.isdir(folder):
+        folder = f.get_parent().get_path() if f and f.get_parent() else GLib.get_user_special_dir(
+            GLib.UserDirectory.DIRECTORY_VIDEOS) or GLib.get_home_dir()
+    base = os.path.splitext(last.get("name") or (f.get_basename() if f else "animation"))[0]
+    fmt = last.get("fmt") if last.get("fmt") in ("mp4", "mp4av1") else "mp4"
+    path = os.path.join(folder, base + ".mp4")
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, "%s (%d).mp4" % (base, n))
+        n += 1
+    a = dict((k, v) for k, _l, v in ASPECTS).get(last.get("aspect") or "orig")
+    rng = last.get("range") or "play"
+    if rng == "reel":
+        rng = "play"
+    return ((fmt, path, rng, int(last.get("scale", 100)), True, int(last.get("quality", 90)),
+             Gegl.Color.new("white"), True, a, bool(last.get("camera", True)),
+             bool(last.get("sound", True)), last.get("fit") or "fit", 0, 180, False), folder)
 
 
 def export_dialog(image):
@@ -1081,8 +1171,20 @@ def export_dialog(image):
                               else "Cadrer avec la caméra (aucune caméra animée)")
     use_cam.set_active(has_cam)
     use_cam.set_sensitive(has_cam)
+    # 4.6.2 (lot 3) : un GIF de plus de 1000 px est lourd → 50 % proposé
+    gif_hint = Gtk.Box(spacing=6)
+    gif_label = Gtk.Label(xalign=0.0)
+    gif_label.set_line_wrap(True)
+    gif_half = Gtk.Button(label="Réduire à 50 %")
+    gif_half.connect("clicked", lambda _b: scale.set_value(50))
+    gif_hint.pack_start(gif_label, True, True, 0)
+    gif_hint.pack_start(gif_half, False, False, 0)
+    gif_hint.set_no_show_all(True)
+    gif_label.show()
+    gif_half.show()
     box.pack_start(gframe("4. Cadre et taille", form_grid([
-        ("Cadre", aspect), ("Remplissage", fit), ("Taille (%)", scale), ("", use_cam)])),
+        ("Cadre", aspect), ("Remplissage", fit), ("Taille (%)", scale), ("", use_cam),
+        ("", gif_hint)])),
         False, False, 0)
 
     # ── 5. options ──
@@ -1126,9 +1228,17 @@ def export_dialog(image):
     bg_box = Gtk.Box(spacing=6)
     bg_box.pack_start(Gtk.Label(label="Fond (vidéo)"), False, False, 0)
     bg_box.pack_start(bg, True, True, 0)
+    # 4.6.2 (lot 3) : flou de mouvement, sous-images, obturation : réglages
+    # d'expert, repliés sous « Avancé » (CHOPGIMP_NO_EXPORT_ADVANCED : à plat)
+    if os.environ.get("CHOPGIMP_NO_EXPORT_ADVANCED"):
+        advanced = blur_box
+    else:
+        advanced = Gtk.Expander(label="Avancé")
+        advanced.set_tooltip_text("Flou de mouvement (sous-images, angle d'obturation)")
+        advanced.add(blur_box)
     box.pack_start(gframe("5. Options", form_grid([
         ("Qualité", pair(quality, bg_box)), ("", pair(sound, alpha, False)),
-        ("", pair(loop, dither, False)), ("", blur_box)])), False, False, 0)
+        ("", pair(loop, dither, False)), ("", advanced)])), False, False, 0)
 
     # ── résumé ──
     summary = Gtk.Label(xalign=0.0)
@@ -1137,6 +1247,7 @@ def export_dialog(image):
     box.pack_start(gframe("Résumé", summary), False, False, 0)
 
     has_ff = ffmpeg_path() is not None
+    measured = [None]       # 4.6.2 : mesuré sur 3 images réelles, après l'ouverture
 
     def update(*_a):
         k = fmt.get_active_id()
@@ -1174,6 +1285,12 @@ def export_dialog(image):
             w0, h0 = image.get_width(), image.get_height()
         a = dict((kk, v) for kk, _l, v in ASPECTS)[aspect.get_active_id()]
         w, h = output_size(w0, h0, scale.get_value_as_int(), a, fit.get_active_id())
+        big_gif = k == "gif" and max(w, h) > 1000 and \
+            not os.environ.get("CHOPGIMP_NO_EXPORT_GIF_HALF")
+        if big_gif:
+            gif_label.set_text("Ce GIF fera %d × %d px : lourd et lent à charger. "
+                               "À 50 %% : %d × %d px." % (w, h, w // 2, h // 2))
+        gif_hint.set_visible(big_gif)
         parts = [FMT[k][0], "%d × %d px" % (w, h), "%g i/s" % fps]
         if frames is not None:
             n = len(frames)
@@ -1190,8 +1307,9 @@ def export_dialog(image):
         text = " · ".join(parts) + " · brouillons non exportés"
         if frames is not None:
             est = estimate_size(k, w, h, len(frames), max(1, len(set(frames)) // 2 or 1), fps,
-                                quality.get_value_as_int(), with_sound)
-            text += "\nTaille estimée : ≈ %s (ordre de grandeur)" % human_size(est)
+                                quality.get_value_as_int(), with_sound, measured[0])
+            text += "\nTaille estimée : ≈ %s (%s)" % (
+                human_size(est), "mesurée sur 3 images" if measured[0] else "ordre de grandeur")
         summary.set_text(text)
 
     def on_fmt(_w):
@@ -1238,6 +1356,12 @@ def export_dialog(image):
     on_preset(preset_btn["video"], "video")
     d.show_all()
 
+    def measure():
+        measured[0] = measure_frames(image, frames_for(image, "play"), has_cam)
+        update()
+        return False
+    GLib.idle_add(measure)
+
     while True:
         resp = d.run()
         if resp != Gtk.ResponseType.OK:
@@ -1256,6 +1380,12 @@ def export_dialog(image):
             if not yes:
                 continue
         a = dict((k, v) for k, _l, v in ASPECTS)[aspect.get_active_id()]
+        save_last_export(image, dict(fmt=fmt.get_active_id(), folder=os.path.dirname(path),
+                                     name=nm, range=rng.get_active_id(),
+                                     scale=scale.get_value_as_int(),
+                                     aspect=aspect.get_active_id(), fit=fit.get_active_id(),
+                                     quality=quality.get_value_as_int(),
+                                     camera=use_cam.get_active(), sound=sound.get_active()))
         args = (fmt.get_active_id(), path, rng.get_active_id(), scale.get_value_as_int(),
                 loop.get_active(), quality.get_value_as_int(), bg.get_color(), dither.get_active(),
                 a, use_cam.get_active(), sound.get_active() and has_sound, fit.get_active_id(),
@@ -1698,6 +1828,9 @@ class ChopGimpAnimation(Gimp.PlugIn):
             p.add_boolean_argument("into-image", "Dans l'image ouverte",
                                    "Ajouter le calque animé à l'image ouverte (4.6.0)", False,
                                    _flags())
+        elif name == "chopgimp-anim-share":
+            p.add_boolean_argument("open-folder", "Ouvrir le dossier",
+                                   "Ouvrir le dossier de la vidéo à la fin", True, _flags())
         elif name == "chopgimp-anim-sound-import":
             p.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.ALWAYS)
             p.add_string_argument("file", "Fichier", "Fichier son (non interactif)", "", _flags())
@@ -1757,6 +1890,22 @@ class ChopGimpAnimation(Gimp.PlugIn):
             msg = sound_import(image, path)
             Gimp.displays_flush()
             return fail(procedure, msg) if msg else ok(procedure)
+
+        if name == "chopgimp-anim-share":
+            if image is None:
+                return fail(procedure, "Ouvrez d'abord l'image de l'animation.")
+            args, folder = share_args(image)
+            Gimp.progress_init("Partager : vidéo MP4")
+            msg = export(image, *args)
+            if msg:
+                return fail(procedure, msg)
+            if config.get_property("open-folder"):
+                try:
+                    Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(folder, None), None)
+                except Exception:
+                    pass
+            r = procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+            return r
 
         if inter:
             args = export_dialog(image)

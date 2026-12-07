@@ -1787,6 +1787,28 @@ Reprise en greffon de l'outil `aplatir-affiches.sh` (Documents/06-Tech/aplatir-a
 - Menu : Fichier, sous Automatisation (`tools/build_menus.py`).
 - Test (`tools/smoke_test.py`, bloc 4.5.x) : PDF A4 généré avec un calque OCG masqué, non interactif, échelle 50 %, marge 10 mm → 125 × 168,5 mm ; calque masqué absent au rendu, visible gardé, plus de `/OCProperties` ; rapport ; second passage → `aplaties-2`, ancienne sortie ignorée, original intact ; entrée de menu.
 
+## 4.6.2 — Animation à l'usage (audit 4.6.1, lots 1 à 3)
+
+Source : [`docs/dev/AUDIT-4.6.1-ANIMATION.md`](dev/AUDIT-4.6.1-ANIMATION.md) (sections 4 et 6). Messages non bloquants : barre d'info au-dessus de l'image (`display/chopgimp-anim-infobar.c`). Touches : V = Déplacement, M = Rectangle de sélection.
+
+**Lot 1 — éléments animés** (audit 1, 2, 14, 15) : « Animer la sélection » (barre, clic droit, menu Sélection : élément rogné, accroché, pivot au centre, un seul Ctrl+Z), « Détacher cet objet ? » à l'outil Déplacement, « + Partie », noms automatiques, copie « Garder l'animation ? », pivot et cadre qui suivent le calque.
+
+**Lot 2 — ergonomie** (audit 3 à 11, section 6) : clavier fiable (M, Maj+M repère, ← →), pelure d'oignon d'emblée, pantin (tronc, _g, _d, Cycle depuis une partie, message sans fenêtre), préréglages en un clic, boutons nommés et « + Animer un calque… », menu Animation en tête, clic droit allégé, propriétés utiles d'abord, poignée de durée au survol, barre allégée (rares dans Affichage ▾), résolution de lecture automatique.
+
+**Lot 3 — export, légèreté, nouveautés** (un interrupteur par point) :
+- Export (audit 12) : « GIF » et « Web (WebP) » dans « Pour quoi faire ? », « Réduire à 50 % » proposé pour un GIF de plus de 1000 px, poids mesuré sur 3 images réelles (sinon ordre de grandeur), Flou de mouvement / Sous-images / Obturation sous « Avancé » replié — `CHOPGIMP_NO_EXPORT_GIF_HALF`, `_MEASURE`, `_ADVANCED`.
+- A4 léger (audit 13) : toute nouvelle image (cellule) est rognée à son dessin dès sa création (`chopgimp_anim_crop_keys`), une nouvelle partie fait un pixel au centre (pivot gardé) ; les deux grandissent au pinceau — `CHOPGIMP_NO_ANIM_NEW_CROPPED`.
+- Formats de départ : Vidéo 1080p, 720p, Story 9:16, Carré 1:1 GIF (800 px), Réseaux 4:5, en 12 ou 24 i/s, dans Nouvelle image (« Animation : ») et sous « Format d'animation ▾ » de la ligne de temps sans image (image propre, premier calque image par image) — `CHOPGIMP_NO_ANIM_START_FORMATS`.
+- Image de plus de 4 Mpx : au premier calque animé, la barre propose « Réduire à 1920 px pour l'animation ? » sur une copie (mouvement, pivots et os mis à l'échelle), « Retenir ce choix » — `CHOPGIMP_NO_ANIM_BIG_IMAGE`.
+- Premiers pas : 3 bulles (dessiner, Alt+N, Espace), fermables, une seule fois (`first-steps-done` dans chopgimprc) — `CHOPGIMP_NO_ANIM_FIRST_STEPS`.
+- Image suivante automatique (Affichage ▾, clic droit d'une cellule) : après chaque trait sur un calque image par image, une image vide suit et devient active, pelure d'oignon allumée — `CHOPGIMP_NO_ANIM_AUTO_NEXT`.
+- Aperçu au survol de la règle : vignette 160 px composée des aperçus de calques (mouvement compris, os et déformations non), en cache jusqu'à la modification suivante — `CHOPGIMP_NO_ANIM_RULER_THUMBS`.
+- Lecture courte « ±6 » : les 6 images avant et après, en boucle ; l'arrêt ramène à l'image courante — `CHOPGIMP_NO_ANIM_SHORT_LOOP`.
+- « Partager » : MP4 avec les réglages du dernier export (parasite `chopgimp-anim-last-export`, sinon par défaut), rendu sur une copie en arrière-plan (procédure `chopgimp-anim-share`), puis ouverture du dossier ; jamais d'écrasement (« nom (2).mp4 ») — `CHOPGIMP_NO_ANIM_SHARE`.
+- **Non fait : annulation par image.** L'historique de GIMP est une pile linéaire : défaire une action qui n'est pas au sommet supposerait de rejouer ou réordonner les actions suivantes (autres images, réglages, calques partagés), ce que les étapes d'annulation ne permettent pas sans risque de corrompre l'image. Une version « propre » demanderait un historique par calque, hors de portée de ce lot.
+- Fichiers : `app/widgets/chopgimp-timeline-extras.c/.h` (nouveaux, T23), `chopgimp-timeline.c`, `core/chopgimp-animation*.c`, `dialogs/image-new-dialog.c` (T23), `paint/gimppaintcore.c`, `tools/gimppainttool-paint.c`, greffon `chopgimp_animation.py`. Tests : bloc « 4.6.2 — lot 3 » de `tools/smoke_test.py` (10 OK) ; gestes réels au banc graphique (A4 300 ppp : barre, bulles, image suivante, vignettes, ±6, copie réduite, Partager, export GIF 50 %, formats).
+- Points d'attention : une cellule neuve fait 1 pixel, le pot de peinture ou Édition > Remplir n'y remplissent qu'un pixel (comme une cellule déjà rognée) ; Ctrl+Z après un trait en « image suivante automatique » défait d'abord l'image créée.
+
 ## 4.6.0 — Animation complète, fluidité des effets, mémoire
 
 Plan et cases : [`docs/PLAN-4.6-ANIMATION.md`](PLAN-4.6-ANIMATION.md) (lots 1 à 13, restes R1 à R13). Paquet LTO + PGO installé, 493 tests batch passés.
