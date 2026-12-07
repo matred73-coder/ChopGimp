@@ -6,7 +6,7 @@ Subject: [PATCH 11/24] ChopGimp T10: styles de calque et filtres
 Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
 ---
  app/actions/filters-actions.c                |   62 +-
- app/actions/layers-commands.c                |  469 +++-
+ app/actions/layers-commands.c                |  549 +++-
  app/actions/layers-commands.h                |   35 +
  app/core/chopgimp-behind-effects.c           |  774 ++++++
  app/core/chopgimp-behind-effects.h           |   61 +
@@ -33,7 +33,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  libgimpbase/gimpbaseenums.c                  |   78 +
  libgimpbase/gimpbaseenums.h                  |   60 +
  pdb/enums.pl                                 |   32 +
- 28 files changed, 5676 insertions(+), 80 deletions(-)
+ 28 files changed, 5756 insertions(+), 80 deletions(-)
  create mode 100644 app/core/chopgimp-behind-effects.c
  create mode 100644 app/core/chopgimp-behind-effects.h
  create mode 100644 app/core/chopgimp-style-clipboard.c
@@ -142,7 +142,7 @@ index ffab83c..0ffaf26 100644
    SET_SENSITIVE ("filters-hue-saturation",          writable && !gray);
    SET_SENSITIVE ("filters-long-shadow",             writable && alpha);
 diff --git a/app/actions/layers-commands.c b/app/actions/layers-commands.c
-index aa60fe9..d392924 100644
+index aa60fe9..1e2e229 100644
 --- a/app/actions/layers-commands.c
 +++ b/app/actions/layers-commands.c
 @@ -31,14 +31,20 @@
@@ -334,51 +334,138 @@ index aa60fe9..d392924 100644
    layers     = gimp_image_get_selected_layers (image);
    layers     = g_list_copy (layers);
    n_layers   = g_list_length (layers);
-@@ -714,6 +832,10 @@ layers_raise_cmd_callback (GimpAction *action,
+@@ -703,6 +821,78 @@ layers_select_cmd_callback (GimpAction *action,
+   g_list_free (new_layers);
+ }
+ 
++/*  ChopGimp 4.6.2: Monter / Descendre with a cell of an animated layer
++ *  selected move the animated layer (the order of its cells shows
++ *  nothing): the colours go under the lines.  CHOPGIMP_NO_ANIM_STACK_GROUP:
++ *  the cell, as before.
++ */
++static gboolean
++chopgimp_anim_stack_dispatch (GimpImage *image,
++                              GList     *layers,
++                              gint       how)   /*  0 raise, 1 top, 2 lower, 3 bottom  */
++{
++  GList    *groups = NULL;
++  gboolean  cell   = FALSE;
++
++  if (g_getenv ("CHOPGIMP_NO_ANIM_STACK_GROUP"))
++    return FALSE;
++
++  for (GList *iter = layers; iter; iter = iter->next)
++    {
++      GimpLayer *layer = iter->data;
++      GimpLayer *group = chopgimp_anim_group_of (layer);
++
++      if (group && group != layer && chopgimp_anim_key_get_start (layer) >= 0)
++        {
++          cell  = TRUE;
++          layer = group;
++        }
++      if (! g_list_find (groups, layer))
++        groups = g_list_append (groups, layer);
++    }
++
++  if (! cell)
++    {
++      g_list_free (groups);
++      return FALSE;
++    }
++
++  /*  as GIMP: nothing when one of them cannot go further  */
++  for (GList *iter = groups; iter; iter = iter->next)
++    {
++      gint index = gimp_item_get_index (iter->data);
++      gint n     = g_list_length (gimp_item_get_container_iter (iter->data));
++
++      if ((how <= 1 && index <= 0) || (how >= 2 && index >= n - 1))
++        {
++          g_list_free (groups);
++          return TRUE;
++        }
++    }
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_ITEM_DISPLACE,
++                               how <= 1 ? _("Raise Layer") : _("Lower Layer"));
++
++  /*  raise from the top, lower from the bottom  */
++  if (how >= 2)
++    groups = g_list_reverse (groups);
++
++  for (GList *iter = groups; iter; iter = iter->next)
++    switch (how)
++      {
++      case 0: gimp_image_raise_item           (image, iter->data, NULL); break;
++      case 1: gimp_image_raise_item_to_top    (image, iter->data);       break;
++      case 2: gimp_image_lower_item           (image, iter->data, NULL); break;
++      default: gimp_image_lower_item_to_bottom (image, iter->data);      break;
++      }
++
++  gimp_image_undo_group_end (image);
++  gimp_image_flush (image);
++  g_list_free (groups);
++
++  return TRUE;
++}
++
+ void
+ layers_raise_cmd_callback (GimpAction *action,
+                            GVariant   *value,
+@@ -714,6 +904,12 @@ layers_raise_cmd_callback (GimpAction *action,
    GList     *raised_layers = NULL;
    return_if_no_layers (image, layers, data);
  
 +  /*  ChopGimp lot V2: on the selected objects of a vector layer  */
 +  if (vector_objects_dispatch (image, VOBJECTS_DISPATCH_RAISE))
 +    return;
++  if (chopgimp_anim_stack_dispatch (image, layers, 0))
++    return;
 +
    for (iter = layers; iter; iter = iter->next)
      {
        gint index;
-@@ -756,6 +878,10 @@ layers_raise_to_top_cmd_callback (GimpAction *action,
+@@ -756,6 +952,12 @@ layers_raise_to_top_cmd_callback (GimpAction *action,
    GList     *raised_layers = NULL;
    return_if_no_layers (image, layers, data);
  
 +  /*  ChopGimp lot V2: on the selected objects of a vector layer  */
 +  if (vector_objects_dispatch (image, VOBJECTS_DISPATCH_RAISE_TO_TOP))
 +    return;
++  if (chopgimp_anim_stack_dispatch (image, layers, 1))
++    return;
 +
    for (iter = layers; iter; iter = iter->next)
      {
        gint index;
-@@ -791,6 +917,10 @@ layers_lower_cmd_callback (GimpAction *action,
+@@ -791,6 +993,12 @@ layers_lower_cmd_callback (GimpAction *action,
    GList     *lowered_layers = NULL;
    return_if_no_layers (image, layers, data);
  
 +  /*  ChopGimp lot V2: on the selected objects of a vector layer  */
 +  if (vector_objects_dispatch (image, VOBJECTS_DISPATCH_LOWER))
 +    return;
++  if (chopgimp_anim_stack_dispatch (image, layers, 2))
++    return;
 +
    for (iter = layers; iter; iter = iter->next)
      {
        GList *layer_list;
-@@ -835,6 +965,10 @@ layers_lower_to_bottom_cmd_callback (GimpAction *action,
+@@ -835,6 +1043,12 @@ layers_lower_to_bottom_cmd_callback (GimpAction *action,
    GList     *lowered_layers = NULL;
    return_if_no_layers (image, layers, data);
  
 +  /*  ChopGimp lot V2: on the selected objects of a vector layer  */
 +  if (vector_objects_dispatch (image, VOBJECTS_DISPATCH_LOWER_TO_BOTTOM))
 +    return;
++  if (chopgimp_anim_stack_dispatch (image, layers, 3))
++    return;
 +
    for (iter = layers; iter; iter = iter->next)
      {
        GList *layer_list;
-@@ -883,6 +1017,17 @@ layers_duplicate_cmd_callback (GimpAction *action,
+@@ -883,6 +1097,17 @@ layers_duplicate_cmd_callback (GimpAction *action,
        new_layer = GIMP_LAYER (gimp_item_duplicate (GIMP_ITEM (iter->data),
                                                     G_TYPE_FROM_INSTANCE (iter->data)));
  
@@ -396,7 +483,7 @@ index aa60fe9..d392924 100644
        /*  use the actual parent here, not GIMP_IMAGE_ACTIVE_PARENT because
         *  the latter would add a duplicated group inside itself instead of
         *  above it
-@@ -896,6 +1041,13 @@ layers_duplicate_cmd_callback (GimpAction *action,
+@@ -896,6 +1121,13 @@ layers_duplicate_cmd_callback (GimpAction *action,
      }
  
    gimp_image_set_selected_layers (image, new_layers);
@@ -410,7 +497,7 @@ index aa60fe9..d392924 100644
    g_list_free (layers);
    g_list_free (new_layers);
  
-@@ -1192,7 +1344,8 @@ layers_text_to_path_cmd_callback (GimpAction *action,
+@@ -1192,7 +1424,8 @@ layers_text_to_path_cmd_callback (GimpAction *action,
  
            path = gimp_text_path_new (image, GIMP_TEXT_LAYER (layer)->text);
  
@@ -420,7 +507,7 @@ index aa60fe9..d392924 100644
            gimp_item_translate (GIMP_ITEM (path), x, y, FALSE);
  
            gimp_image_add_path (image, path,
-@@ -2366,6 +2519,318 @@ layers_color_tag_cmd_callback (GimpAction *action,
+@@ -2366,6 +2599,318 @@ layers_color_tag_cmd_callback (GimpAction *action,
    items_color_tag_cmd_callback (action, image, layers, color_tag);
  }
  

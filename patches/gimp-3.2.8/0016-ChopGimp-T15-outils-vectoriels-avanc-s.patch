@@ -9,10 +9,10 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
 ---
- app/actions/layers-actions.c                 | 1509 ++++++-
+ app/actions/layers-actions.c                 | 1540 +++++++-
  app/actions/select-actions.c                 |   10 +-
- app/core/gimpimage-undo.c                    |  103 +
- app/core/gimpimage-undo.h                    |   11 +
+ app/core/gimpimage-undo.c                    |  175 +
+ app/core/gimpimage-undo.h                    |   14 +
  app/dialogs/chopgimp-distort-dialog.c        |  307 ++
  app/dialogs/chopgimp-distort-dialog.h        |   25 +
  app/dialogs/chopgimp-material-dialogs.c      |  683 ++++
@@ -49,7 +49,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/tools/gimpcolortool.c                    |   33 +
  app/tools/gimpgradientoptions.c              |   34 +-
  app/tools/gimpgradientoptions.h              |    3 +
- app/tools/gimpgradienttool.c                 |  140 +-
+ app/tools/gimpgradienttool.c                 |  226 +-
  app/tools/meson.build                        |   17 +
  app/widgets/chopgimp-symbols-editor.c        |  663 ++++
  app/widgets/chopgimp-symbols-editor.h        |   15 +
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19212 insertions(+), 11 deletions(-)
+ 48 files changed, 19404 insertions(+), 11 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -92,7 +92,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  create mode 100644 app/widgets/chopgimp-width-profile-box.h
 
 diff --git a/app/actions/layers-actions.c b/app/actions/layers-actions.c
-index 4b03def..031ef47 100644
+index 4b03def..09a8902 100644
 --- a/app/actions/layers-actions.c
 +++ b/app/actions/layers-actions.c
 @@ -26,6 +26,7 @@
@@ -1660,7 +1660,7 @@ index 4b03def..031ef47 100644
    SET_SENSITIVE ("layers-mode-first",       n_selected_layers > 0 && !ac && first_mode);
    SET_SENSITIVE ("layers-mode-last",        n_selected_layers > 0 && !ac && last_mode);
    SET_SENSITIVE ("layers-mode-previous",    n_selected_layers > 0 && !ac && prev_mode);
-@@ -1126,6 +2620,19 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1126,6 +2620,50 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-alpha-selection-intersect", n_selected_layers > 0 && !fs && !ac);
  
  #undef SET_VISIBLE
@@ -1675,6 +1675,37 @@ index 4b03def..031ef47 100644
 +      SET_SENSITIVE ("layers-raise-to-top",    TRUE);
 +      SET_SENSITIVE ("layers-lower",           TRUE);
 +      SET_SENSITIVE ("layers-lower-to-bottom", TRUE);
++    }
++
++  /*  ChopGimp 4.6.2: with a cell selected, its animated layer moves
++   *  (layers-commands.c, chopgimp_anim_stack_dispatch)
++   */
++  if (image && !fs && !ac && ! g_getenv ("CHOPGIMP_NO_ANIM_STACK_GROUP"))
++    {
++      gboolean cell = FALSE, up = FALSE, down = FALSE;
++
++      for (GList *l = layers; l; l = l->next)
++        {
++          GimpLayer *g = chopgimp_anim_group_of (l->data);
++
++          if (g && g != l->data && chopgimp_anim_key_get_start (l->data) >= 0)
++            {
++              gint index = gimp_item_get_index (GIMP_ITEM (g));
++              gint n     = g_list_length (gimp_item_get_container_iter (GIMP_ITEM (g)));
++
++              cell  = TRUE;
++              up   |= index > 0;
++              down |= index < n - 1;
++            }
++        }
++
++      if (cell)
++        {
++          SET_SENSITIVE ("layers-raise",           up);
++          SET_SENSITIVE ("layers-raise-to-top",    up);
++          SET_SENSITIVE ("layers-lower",           down);
++          SET_SENSITIVE ("layers-lower-to-bottom", down);
++        }
 +    }
 +
  #undef SET_SENSITIVE
@@ -1716,10 +1747,10 @@ index c74c9a8..d4a236e 100644
  
    SET_SENSITIVE ("select-cut-float",  g_list_length (drawables) == 1 && sel                 &&
 diff --git a/app/core/gimpimage-undo.c b/app/core/gimpimage-undo.c
-index 6869240..901d980 100644
+index 6869240..1a4d3e8 100644
 --- a/app/core/gimpimage-undo.c
 +++ b/app/core/gimpimage-undo.c
-@@ -131,6 +131,45 @@ gimp_image_undo (GimpImage *image)
+@@ -131,6 +131,117 @@ gimp_image_undo (GimpImage *image)
    return TRUE;
  }
  
@@ -1762,10 +1793,82 @@ index 6869240..901d980 100644
 +  return TRUE;
 +}
 +
++/*  ChopGimp 4.6.2: @since and every step done after it become one undo
++ *  step (@name, or the name of @since), e.g. a stroke and the frame it created, or
++ *  the growing of a layer and the gradient drawn on it.  Nothing happens
++ *  when @since is no longer on the undo stack or a group is open.
++ *  CHOPGIMP_NO_UNDO_MERGE: steps left as they are.
++ */
++gboolean
++chopgimp_image_undo_merge_since (GimpImage   *image,
++                                 GimpUndo    *since,
++                                 const gchar *name)
++{
++  GimpImagePrivate *private;
++  GimpContainer    *container;
++  GimpUndoStack    *group;
++  GList            *steps = NULL;
++  gint              index;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), FALSE);
++
++  private = GIMP_IMAGE_GET_PRIVATE (image);
++
++  if (g_getenv ("CHOPGIMP_NO_UNDO_MERGE")                 ||
++      ! GIMP_IS_UNDO (since)                              ||
++      private->pushing_undo_group != GIMP_UNDO_GROUP_NONE ||
++      ! gimp_image_undo_is_enabled (image))
++    return FALSE;
++
++  container = private->undo_stack->undos;
++  index     = gimp_container_get_child_index (container, GIMP_OBJECT (since));
++
++  if (index <= 0)   /*  not there, or nothing done after it  */
++    return FALSE;
++
++  /*  the newest first; each is taken out of the history view  */
++  for (gint i = 0; i <= index; i++)
++    {
++      GimpUndo *undo = GIMP_UNDO (gimp_container_get_first_child (container));
++
++      g_object_ref (undo);
++      gimp_container_remove (container, GIMP_OBJECT (undo));
++      gimp_image_undo_event (image, GIMP_UNDO_EVENT_UNDO_EXPIRED, undo);
++      steps = g_list_prepend (steps, undo);   /*  the oldest first  */
++    }
++
++  group = gimp_undo_stack_new (image);
++  gimp_object_set_name (GIMP_OBJECT (group),
++                        name ? name : gimp_object_get_name (since));
++  GIMP_UNDO (group)->undo_type  = GIMP_IS_UNDO_STACK (since) ?
++                                  since->undo_type : GIMP_UNDO_GROUP_MISC;
++  /*  each step dirtied the image when pushed and cleans it when popped;
++   *  the group itself did not
++   */
++  GIMP_UNDO (group)->dirty_mask = GIMP_DIRTY_NONE;
++  GIMP_UNDO (group)->time       = since->time;
++
++  for (GList *l = steps; l; l = l->next)
++    {
++      GimpUndo *undo = l->data;
++
++      gimp_undo_stack_push_undo (group, undo);
++      g_object_unref (undo);
++    }
++
++  gimp_undo_stack_push_undo (private->undo_stack, GIMP_UNDO (group));
++
++  gimp_image_undo_event (image, GIMP_UNDO_EVENT_UNDO_PUSHED, GIMP_UNDO (group));
++
++  g_list_free (steps);
++
++  return TRUE;
++}
++
  gboolean
  gimp_image_redo (GimpImage *image)
  {
-@@ -270,6 +309,66 @@ gimp_image_get_undo_group_count (GimpImage *image)
+@@ -270,6 +381,66 @@ gimp_image_get_undo_group_count (GimpImage *image)
    return GIMP_IMAGE_GET_PRIVATE (image)->group_count;
  }
  
@@ -1832,7 +1935,7 @@ index 6869240..901d980 100644
  gboolean
  gimp_image_undo_group_start (GimpImage    *image,
                               GimpUndoType  undo_type,
-@@ -285,6 +384,8 @@ gimp_image_undo_group_start (GimpImage    *image,
+@@ -285,6 +456,8 @@ gimp_image_undo_group_start (GimpImage    *image,
  
    private = GIMP_IMAGE_GET_PRIVATE (image);
  
@@ -1841,7 +1944,7 @@ index 6869240..901d980 100644
    if (! name)
      name = gimp_undo_type_to_name (undo_type);
  
-@@ -372,6 +473,8 @@ gimp_image_undo_push (GimpImage     *image,
+@@ -372,6 +545,8 @@ gimp_image_undo_push (GimpImage     *image,
  
    private = GIMP_IMAGE_GET_PRIVATE (image);
  
@@ -1851,18 +1954,21 @@ index 6869240..901d980 100644
     * image dirty, even if we can't actually push the undo.
     */
 diff --git a/app/core/gimpimage-undo.h b/app/core/gimpimage-undo.h
-index 66bff2a..b4f2cc9 100644
+index 66bff2a..d51c176 100644
 --- a/app/core/gimpimage-undo.h
 +++ b/app/core/gimpimage-undo.h
-@@ -25,6 +25,7 @@ gboolean        gimp_image_undo_freeze          (GimpImage     *image);
+@@ -25,6 +25,10 @@ gboolean        gimp_image_undo_freeze          (GimpImage     *image);
  gboolean        gimp_image_undo_thaw            (GimpImage     *image);
  
  gboolean        gimp_image_undo                 (GimpImage     *image);
 +gboolean        chopgimp_image_undo_drop_last   (GimpImage     *image);
++gboolean        chopgimp_image_undo_merge_since (GimpImage     *image,
++                                                 GimpUndo      *since,
++                                                 const gchar   *name);
  gboolean        gimp_image_redo                 (GimpImage     *image);
  
  gboolean        gimp_image_strong_undo          (GimpImage     *image);
-@@ -36,6 +37,16 @@ GimpUndoStack * gimp_image_get_redo_stack       (GimpImage     *image);
+@@ -36,6 +40,16 @@ GimpUndoStack * gimp_image_get_redo_stack       (GimpImage     *image);
  void            gimp_image_undo_free            (GimpImage     *image);
  
  gint            gimp_image_get_undo_group_count (GimpImage     *image);
@@ -18313,10 +18419,21 @@ index 37c8d52..32deaf1 100644
    GtkWidget         *instant_toggle;
    GtkWidget         *modify_active_frame;
 diff --git a/app/tools/gimpgradienttool.c b/app/tools/gimpgradienttool.c
-index ad07227a7..34c22e4 100644
+index ad07227a7..6ffa344 100644
 --- a/app/tools/gimpgradienttool.c
 +++ b/app/tools/gimpgradienttool.c
-@@ -59,12 +59,25 @@
+@@ -51,6 +51,10 @@
+ #include "widgets/gimphelp-ids.h"
+ #include "widgets/gimpwidgets-utils.h"
+ 
++#include "core/gimpimage-undo.h"
++#include "core/gimpundostack.h"
++#include "core/chopgimp-layer-grow.h"
++
+ #include "display/gimpdisplay.h"
+ #include "display/gimptoolline.h"
+ 
+@@ -59,12 +63,74 @@
  #include "gimpgradienttool-editor.h"
  #include "gimptoolcontrol.h"
  #include "gimptools-utils.h"
@@ -18330,6 +18447,55 @@ index ad07227a7..34c22e4 100644
  
 +/*  ChopGimp 3.29.5: « Dégradé libre » of vector objects  */
 +#define FREEFORM_KEY "chopgimp-freeform-edit"
++#define GROW_KEY     "chopgimp-gradient-grow-undo"
++
++
++/*  ChopGimp 4.6.2: a cropped animated cell grows to the image (or the
++ *  selection) before the gradient; one undo step with the gradient, none
++ *  when the gradient is cancelled
++ */
++static void
++chopgimp_weak_ref_free (GWeakRef *ref)
++{
++  g_weak_ref_clear (ref);
++  g_free (ref);
++}
++
++static void
++chopgimp_gradient_grow (GimpGradientTool *gradient_tool,
++                        GimpImage        *image,
++                        GimpDrawable     *drawable,
++                        GimpContext      *context)
++{
++  GWeakRef *ref;
++
++  g_object_set_data (G_OBJECT (gradient_tool), GROW_KEY, NULL);
++
++  if (! chopgimp_layer_fill_anywhere (drawable) ||
++      ! chopgimp_layer_grow_for_fill (drawable, context))
++    return;
++
++  ref = g_new0 (GWeakRef, 1);
++  g_weak_ref_init (ref, gimp_undo_stack_peek (gimp_image_get_undo_stack (image)));
++  g_object_set_data_full (G_OBJECT (gradient_tool), GROW_KEY, ref,
++                          (GDestroyNotify) chopgimp_weak_ref_free);
++}
++
++static GimpUndo *
++chopgimp_gradient_grow_undo (GimpGradientTool *gradient_tool)
++{
++  GWeakRef *ref = g_object_get_data (G_OBJECT (gradient_tool), GROW_KEY);
++  GimpUndo *undo;
++
++  if (! ref)
++    return NULL;
++
++  undo = g_weak_ref_get (ref);
++  if (undo)
++    g_object_unref (undo);   /*  still held by the undo stack  */
++
++  return undo;
++}
 +#define FREEFORM(t)  ((ChopGimpFreeformEdit *) g_object_get_data (G_OBJECT (t), FREEFORM_KEY))
 +
 +static void   gimp_gradient_tool_oper_update         (GimpTool              *tool,
@@ -18342,7 +18508,7 @@ index ad07227a7..34c22e4 100644
  static void   gimp_gradient_tool_dispose             (GObject               *object);
  
  static gboolean gimp_gradient_tool_initialize        (GimpTool              *tool,
-@@ -174,11 +187,15 @@ gimp_gradient_tool_register (GimpToolRegisterCallback  callback,
+@@ -174,11 +240,15 @@ gimp_gradient_tool_register (GimpToolRegisterCallback  callback,
  static void
  gimp_gradient_tool_class_init (GimpGradientToolClass *klass)
  {
@@ -18360,7 +18526,7 @@ index ad07227a7..34c22e4 100644
    tool_class->initialize     = gimp_gradient_tool_initialize;
    tool_class->control        = gimp_gradient_tool_control;
    tool_class->button_press   = gimp_gradient_tool_button_press;
-@@ -223,6 +240,14 @@ gimp_gradient_tool_init (GimpGradientTool *gradient_tool)
+@@ -223,6 +293,14 @@ gimp_gradient_tool_init (GimpGradientTool *gradient_tool)
  
    gimp_draw_tool_set_default_status (GIMP_DRAW_TOOL (tool),
                                       _("Click-Drag to draw a gradient"));
@@ -18375,7 +18541,7 @@ index ad07227a7..34c22e4 100644
  }
  
  static void
-@@ -252,6 +277,12 @@ gimp_gradient_tool_initialize (GimpTool     *tool,
+@@ -252,6 +330,12 @@ gimp_gradient_tool_initialize (GimpTool     *tool,
        return FALSE;
      }
  
@@ -18388,7 +18554,7 @@ index ad07227a7..34c22e4 100644
    drawables = gimp_image_get_selected_drawables (image);
    if (g_list_length (drawables) != 1)
      {
-@@ -342,6 +373,38 @@ gimp_gradient_tool_button_press (GimpTool            *tool,
+@@ -342,6 +426,38 @@ gimp_gradient_tool_button_press (GimpTool            *tool,
    if (tool->display && display != tool->display)
      gimp_tool_control (tool, GIMP_TOOL_ACTION_HALT, tool->display);
  
@@ -18427,7 +18593,7 @@ index ad07227a7..34c22e4 100644
    if (! gradient_tool->widget)
      {
        gimp_gradient_tool_start (gradient_tool, coords, display);
-@@ -378,6 +441,15 @@ gimp_gradient_tool_button_release (GimpTool              *tool,
+@@ -378,6 +494,15 @@ gimp_gradient_tool_button_release (GimpTool              *tool,
    GimpGradientTool    *gradient_tool = GIMP_GRADIENT_TOOL (tool);
    GimpGradientOptions *options       = GIMP_GRADIENT_TOOL_GET_OPTIONS (tool);
  
@@ -18443,7 +18609,7 @@ index ad07227a7..34c22e4 100644
    gimp_tool_pop_status (tool, display);
  
    gimp_tool_control_halt (tool->control);
-@@ -414,12 +486,72 @@ gimp_gradient_tool_motion (GimpTool         *tool,
+@@ -414,12 +539,72 @@ gimp_gradient_tool_motion (GimpTool         *tool,
  {
    GimpGradientTool *gradient_tool = GIMP_GRADIENT_TOOL (tool);
  
@@ -18516,7 +18682,19 @@ index ad07227a7..34c22e4 100644
  static gboolean
  gimp_gradient_tool_key_press (GimpTool    *tool,
                                GdkEventKey *kevent,
-@@ -726,6 +858,10 @@ gimp_gradient_tool_halt (GimpGradientTool *gradient_tool)
+@@ -676,6 +861,11 @@ gimp_gradient_tool_start (GimpGradientTool *gradient_tool,
+                             G_CALLBACK (gimp_gradient_tool_fg_bg_changed),
+                             gradient_tool);
+ 
++  /*  the image changes under the tool: it must not halt  */
++  gimp_tool_control_push_preserve (tool->control, TRUE);
++  chopgimp_gradient_grow (gradient_tool, image, tool->drawables->data, context);
++  gimp_tool_control_pop_preserve (tool->control);
++
+   gimp_gradient_tool_create_filter (gradient_tool, tool->drawables->data);
+ 
+   /* Initially sync all of the properties */
+@@ -726,6 +916,10 @@ gimp_gradient_tool_halt (GimpGradientTool *gradient_tool)
  
    gimp_gradient_tool_editor_halt (gradient_tool);
  
@@ -18527,6 +18705,48 @@ index ad07227a7..34c22e4 100644
    if (gradient_tool->graph)
      {
        g_clear_object (&gradient_tool->graph);
+@@ -754,6 +948,22 @@ gimp_gradient_tool_halt (GimpGradientTool *gradient_tool)
+ 
+   gimp_gradient_tool_set_tentative_gradient (gradient_tool, NULL);
+ 
++  /*  ChopGimp 4.6.2: cancelled, the cell goes back to its size  */
++  if (tool->display)
++    {
++      GimpImage *image = gimp_display_get_image (tool->display);
++      GimpUndo  *grow  = chopgimp_gradient_grow_undo (gradient_tool);
++
++      if (grow && gimp_undo_stack_peek (gimp_image_get_undo_stack (image)) == grow)
++        {
++          gimp_tool_control_push_preserve (tool->control, TRUE);
++          chopgimp_image_undo_drop_last (image);
++          gimp_image_flush (image);
++          gimp_tool_control_pop_preserve (tool->control);
++        }
++    }
++  g_object_set_data (G_OBJECT (gradient_tool), GROW_KEY, NULL);
++
+   g_signal_handlers_disconnect_by_func (context,
+                                         G_CALLBACK (gimp_gradient_tool_fg_bg_changed),
+                                         gradient_tool);
+@@ -794,6 +1004,18 @@ gimp_gradient_tool_commit (GimpGradientTool *gradient_tool)
+                                    GIMP_PROGRESS (tool), FALSE);
+       g_clear_object (&gradient_tool->filter);
+ 
++      /*  ChopGimp 4.6.2: the cell grown and the gradient, one step  */
++      {
++        GimpImage *image = gimp_display_get_image (tool->display);
++        GimpUndo  *grow  = chopgimp_gradient_grow_undo (gradient_tool);
++        GimpUndo  *top   = gimp_undo_stack_peek (gimp_image_get_undo_stack (image));
++
++        if (grow && top && top != grow)
++          chopgimp_image_undo_merge_since (image, grow,
++                                           gimp_object_get_name (top));
++        g_object_set_data (G_OBJECT (gradient_tool), GROW_KEY, NULL);
++      }
++
+       gimp_tool_control_pop_preserve (tool->control);
+ 
+       gimp_image_flush (gimp_display_get_image (tool->display));
 diff --git a/app/tools/meson.build b/app/tools/meson.build
 index 91e976c..89e24a9 100644
 --- a/app/tools/meson.build

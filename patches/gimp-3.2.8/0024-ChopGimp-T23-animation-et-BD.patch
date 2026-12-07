@@ -18,10 +18,10 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/core/chopgimp-animation-element.h       |  100 +
  app/core/chopgimp-animation-ik.c            | 1438 +++
  app/core/chopgimp-animation-ik.h            |  189 +
- app/core/chopgimp-animation-rig.c           | 3098 ++++++
+ app/core/chopgimp-animation-rig.c           | 3101 ++++++
  app/core/chopgimp-animation-rig.h           |  289 +
- app/core/chopgimp-animation.c               | 3719 +++++++
- app/core/chopgimp-animation.h               |  488 +
+ app/core/chopgimp-animation.c               | 3764 +++++++
+ app/core/chopgimp-animation.h               |  497 +
  app/dialogs/image-new-dialog.c              |   60 +
  app/display/chopgimp-anim-infobar.c         |  647 ++
  app/display/chopgimp-anim-infobar.h         |   75 +
@@ -45,11 +45,11 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/widgets/chopgimp-animauto.h             |   62 +
  app/widgets/chopgimp-rigpopover.c           | 1218 +++
  app/widgets/chopgimp-rigpopover.h           |   37 +
- app/widgets/chopgimp-timeline-extras.c      |  711 ++
+ app/widgets/chopgimp-timeline-extras.c      |  732 ++
  app/widgets/chopgimp-timeline-extras.h      |   67 +
- app/widgets/chopgimp-timeline.c             | 9808 +++++++++++++++++++
+ app/widgets/chopgimp-timeline.c             | 9825 +++++++++++++++++++
  app/widgets/chopgimp-timeline.h             |   26 +
- 41 files changed, 37452 insertions(+), 16 deletions(-)
+ 41 files changed, 37547 insertions(+), 16 deletions(-)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-auto.c
@@ -8289,10 +8289,10 @@ index 0000000..c40491c
 +gboolean    chopgimp_pose_delete            (const gchar          *name);
 diff --git a/app/core/chopgimp-animation-rig.c b/app/core/chopgimp-animation-rig.c
 new file mode 100644
-index 0000000..432047e
+index 0000000..3ba1c04
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.c
-@@ -0,0 +1,3098 @@
+@@ -0,0 +1,3101 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -8901,7 +8901,8 @@ index 0000000..432047e
 +static void to_layer_space   (GimpLayer            *layer,
 +                             const ChopGimpAffine *m,
 +                             ChopGimpAffine       *out);
-+static void snap_translation (ChopGimpAffine       *m);
++static void snap_translation (GimpLayer            *layer,
++                              ChopGimpAffine       *m);
 +
 +/*  the transform the motion filter of @layer shows at @frame (as in
 + *  chopgimp_rig_apply), in image coordinates; FALSE: none or not a
@@ -8926,7 +8927,7 @@ index 0000000..432047e
 +
 +  /*  the filter's matrix, back to image coordinates  */
 +  to_layer_space (layer, &world, &m);
-+  snap_translation (&m);
++  snap_translation (layer, &m);
 +  gimp_item_get_offset (GIMP_ITEM (layer), &ox, &oy);
 +  affine_translate (&to, -ox, -oy);
 +  affine_translate (&from, ox, oy);
@@ -9238,7 +9239,8 @@ index 0000000..432047e
 + *  (CHOPGIMP_NO_ANIM_PIXEL_SNAP: sub-pixel motion, resampled, as before)
 + */
 +static void
-+snap_translation (ChopGimpAffine *m)
++snap_translation (GimpLayer      *layer,
++                  ChopGimpAffine *m)
 +{
 +  static gint enabled = -1;
 +
@@ -9247,7 +9249,8 @@ index 0000000..432047e
 +
 +  if (enabled &&
 +      fabs (m->a - 1.0) < 1e-9 && fabs (m->d - 1.0) < 1e-9 &&
-+      fabs (m->b) < 1e-9 && fabs (m->c) < 1e-9)
++      fabs (m->b) < 1e-9 && fabs (m->c) < 1e-9 &&
++      chopgimp_anim_layer_snaps (layer))
 +    {
 +      m->a = m->d = 1.0;
 +      m->b = m->c = 0.0;
@@ -9612,7 +9615,7 @@ index 0000000..432047e
 +          gchar         *t;
 +
 +          to_layer_space (layer, &world, &m);
-+          snap_translation (&m);
++          snap_translation (layer, &m);
 +          t = moves ? matrix_string (&m) : g_strdup ("");
 +          set_filter_string (tween, "transform", t);
 +          g_free (t);
@@ -11688,10 +11691,10 @@ index 0000000..5813a74
 +                                                    const gchar        *value);
 diff --git a/app/core/chopgimp-animation.c b/app/core/chopgimp-animation.c
 new file mode 100644
-index 0000000..6b5b4c0
+index 0000000..7227112
 --- /dev/null
 +++ b/app/core/chopgimp-animation.c
-@@ -0,0 +1,3719 @@
+@@ -0,0 +1,3764 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -12248,6 +12251,45 @@ index 0000000..6b5b4c0
 + *  ones of the frame until it is applied: apply it once, without flush,
 + *  for images with motion only (other files load as before)
 + */
++#define SNAP_LEGACY "chopgimp-anim-snap-legacy"
++
++gboolean
++chopgimp_anim_layer_snaps (GimpLayer *layer)
++{
++  GimpImage *image = gimp_item_get_image (GIMP_ITEM (layer));
++  GArray    *keys;
++  gboolean   snaps = FALSE;
++
++  if (! image || ! g_object_get_data (G_OBJECT (image), SNAP_LEGACY) ||
++      g_getenv ("CHOPGIMP_NO_ANIM_SNAP_COMPAT"))
++    return TRUE;
++
++  /*  an older file: only what was keyed in 4.6 (keys by property)  */
++  keys = chopgimp_anim_tween_get_keys (layer);
++  for (guint i = 0; i < keys->len && ! snaps; i++)
++    snaps = g_array_index (keys, ChopGimpTweenKey, i).props != CHOPGIMP_PROP_LEGACY;
++  g_array_unref (keys);
++
++  return snaps;
++}
++
++/*  before an XCF is written: a 4.6.2 image says its motions snap  */
++void
++chopgimp_anim_snap_mark (GimpImage *image)
++{
++  GimpParasite *p;
++
++  if (! GIMP_IS_IMAGE (image)                                   ||
++      g_object_get_data (G_OBJECT (image), SNAP_LEGACY)         ||
++      gimp_image_parasite_find (image, CHOPGIMP_ANIM_SNAP_PARASITE) ||
++      ! chopgimp_anim_has_animation (image))
++    return;
++
++  p = gimp_parasite_new (CHOPGIMP_ANIM_SNAP_PARASITE, GIMP_PARASITE_PERSISTENT, 2, "1");
++  gimp_image_parasite_attach (image, p, FALSE);
++  gimp_parasite_free (p);
++}
++
 +void
 +chopgimp_anim_apply_loaded (GimpImage *image)
 +{
@@ -12256,13 +12298,19 @@ index 0000000..6b5b4c0
 +
 +  g_return_if_fail (GIMP_IS_IMAGE (image));
 +
-+  if (g_getenv ("CHOPGIMP_NO_ANIM_LOAD_APPLY"))
-+    return;
-+
 +  all = gimp_image_get_layer_list (image);
 +  for (GList *l = all; l && ! any; l = l->next)
 +    any = chopgimp_anim_is_tweened (l->data);
 +  g_list_free (all);
++
++  /*  4.6.2: a file with motion, not saved by 4.6.2: its motions as they
++   *  were drawn (sub-pixel), see chopgimp_anim_layer_snaps()
++   */
++  if (any && ! gimp_image_parasite_find (image, CHOPGIMP_ANIM_SNAP_PARASITE))
++    g_object_set_data (G_OBJECT (image), SNAP_LEGACY, GINT_TO_POINTER (1));
++
++  if (g_getenv ("CHOPGIMP_NO_ANIM_LOAD_APPLY"))
++    return;
 +
 +  if (any)
 +    anim_apply_frame (image, chopgimp_anim_get_frame (image));
@@ -15413,10 +15461,10 @@ index 0000000..6b5b4c0
 +}
 diff --git a/app/core/chopgimp-animation.h b/app/core/chopgimp-animation.h
 new file mode 100644
-index 0000000..3c4df6b
+index 0000000..f188159
 --- /dev/null
 +++ b/app/core/chopgimp-animation.h
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,497 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -15901,6 +15949,15 @@ index 0000000..3c4df6b
 +                                                 GimpContext          *context,
 +                                                 gboolean              undo_group);
 +gboolean        chopgimp_anim_autocrop_enabled  (void);
++
++/*  4.6.2: motions move by whole pixels (4.6) except in older files, where
++ *  only the layers keyed in 4.6 do: a 4.4 file shows exactly as in 4.4.
++ *  The XCF saved by 4.6.2 carries « chopgimp-anim-snap »
++ *  (CHOPGIMP_NO_ANIM_SNAP_COMPAT: every motion snaps, as in 4.6.0)
++ */
++#define CHOPGIMP_ANIM_SNAP_PARASITE     "chopgimp-anim-snap"      /* image       */
++gboolean        chopgimp_anim_layer_snaps       (GimpLayer            *layer);
++void            chopgimp_anim_snap_mark         (GimpImage            *image);
 +
 +/*  « frame-rendered » (image, frame) is emitted during playback once the
 + *  projection of the frame is drawn
@@ -27244,10 +27301,10 @@ index 0000000..728d656
 +                                         GdkRectangle       *rect);
 diff --git a/app/widgets/chopgimp-timeline-extras.c b/app/widgets/chopgimp-timeline-extras.c
 new file mode 100644
-index 0000000..079ef57
+index 0000000..7e8973f
 --- /dev/null
 +++ b/app/widgets/chopgimp-timeline-extras.c
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,732 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -27297,6 +27354,7 @@ index 0000000..079ef57
 +#include "core/gimplayer.h"
 +#include "core/gimplist.h"
 +#include "core/gimpparamspecs.h"
++#include "core/gimpundostack.h"
 +#include "core/gimpprogress.h"
 +#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-animation-element.h"
@@ -27782,6 +27840,7 @@ index 0000000..079ef57
 +{
 +  GimpImage *image;
 +  GimpLayer *key;
++  GimpUndo  *stroke;   /*  the stroke's undo step  */
 +} Next;
 +
 +static gboolean
@@ -27792,6 +27851,7 @@ index 0000000..079ef57
 +    {
 +      GimpLayer *group = chopgimp_anim_group_of (n->key);
 +      gint       next  = chopgimp_anim_get_frame (n->image) + 1;
++      GimpUndo  *top   = gimp_undo_stack_peek (gimp_image_get_undo_stack (n->image));
 +
 +      if (group && ! chopgimp_anim_key_at (group, next, TRUE) &&
 +          chopgimp_anim_add_key (n->image, group, next, FALSE))
@@ -27807,9 +27867,24 @@ index 0000000..079ef57
 +              s.onion = TRUE;
 +              chopgimp_anim_set_settings (n->image, &s);
 +            }
++
++          /*  one Ctrl+Z undoes the stroke and the frame it made (only
++           *  when nothing was done in between)
++           */
++          if (n->stroke && n->stroke == top &&
++              chopgimp_image_undo_merge_since (n->image, n->stroke, NULL))
++            {
++              GObject *step = G_OBJECT (gimp_undo_stack_peek (gimp_image_get_undo_stack (n->image)));
++
++              /*  frame + 1: 0 is « none »  */
++              g_object_set_data (step, "chopgimp-frame-before", GINT_TO_POINTER (next));
++              g_object_set_data (step, "chopgimp-frame-after",  GINT_TO_POINTER (next + 1));
++            }
 +        }
 +    }
 +
++  if (n->stroke)
++    g_object_remove_weak_pointer (G_OBJECT (n->stroke), (gpointer *) &n->stroke);
 +  if (n->image)
 +    g_object_remove_weak_pointer (G_OBJECT (n->image), (gpointer *) &n->image);
 +  if (n->key)
@@ -27836,6 +27911,9 @@ index 0000000..079ef57
 +  n->key   = key;
 +  g_object_add_weak_pointer (G_OBJECT (image), (gpointer *) &n->image);
 +  g_object_add_weak_pointer (G_OBJECT (key), (gpointer *) &n->key);
++  n->stroke = gimp_undo_stack_peek (gimp_image_get_undo_stack (image));
++  if (n->stroke)
++    g_object_add_weak_pointer (G_OBJECT (n->stroke), (gpointer *) &n->stroke);
 +  g_idle_add ((GSourceFunc) auto_next_idle, n);
 +}
 +
@@ -28034,10 +28112,10 @@ index 0000000..2b8a60d
 +                                             GimpContext  *context);
 diff --git a/app/widgets/chopgimp-timeline.c b/app/widgets/chopgimp-timeline.c
 new file mode 100644
-index 0000000..e2fafad
+index 0000000..7aa6707
 --- /dev/null
 +++ b/app/widgets/chopgimp-timeline.c
-@@ -0,0 +1,9808 @@
+@@ -0,0 +1,9825 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -28101,6 +28179,7 @@ index 0000000..e2fafad
 +#include "core/gimpcontext.h"
 +#include "core/gimpgrouplayer.h"
 +#include "core/gimpimage.h"
++#include "core/gimptreehandler.h"
 +#include "core/gimpimage-undo.h"
 +#include "core/gimpitem.h"
 +#include "core/gimpitem-exclusive.h"
@@ -28366,6 +28445,7 @@ index 0000000..e2fafad
 +  GtkWidget     *animsel_button; /*  « Animer la sélection », with a selection  */
 +  /*  4.6.2, lot 3  */
 +  GtkWidget     *auto_next;      /*  « Image suivante automatique »  */
++  GimpTreeHandler *name_handler; /*  layers renamed (a text typed)  */
 +} Panel;
 +
 +static void auto_next_toggled (GtkWidget *widget,
@@ -36335,9 +36415,20 @@ index 0000000..e2fafad
 +                     GimpUndo      *undo,
 +                     Panel         *p)
 +{
-+  /*  undo / redo of keys: the frame shows again what it should  */
++  /*  undo / redo of keys: the frame shows again what it should; a
++   *  stroke and the frame it made (« image suivante automatique »): back
++   *  to the frame drawn on, forward to the new one
++   */
 +  if (event == GIMP_UNDO_EVENT_UNDO || event == GIMP_UNDO_EVENT_REDO)
-+    chopgimp_anim_set_frame (image, chopgimp_anim_get_frame (image));
++    {
++      gint frame = chopgimp_anim_get_frame (image);
++      gint f     = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (undo),
++                                                       event == GIMP_UNDO_EVENT_UNDO ?
++                                                       "chopgimp-frame-before" :
++                                                       "chopgimp-frame-after"));
++
++      chopgimp_anim_set_frame (image, f > 0 ? f - 1 : frame);
++    }
 +
 +  panel_queue_refresh (p);
 +}
@@ -36358,6 +36449,7 @@ index 0000000..e2fafad
 +      g_signal_handlers_disconnect_by_data (p->image, p);
 +      g_object_remove_weak_pointer (G_OBJECT (p->image), (gpointer *) &p->image);
 +    }
++  g_clear_pointer (&p->name_handler, gimp_tree_handler_disconnect);
 +
 +  p->image = image;
 +  sel_clear (p);
@@ -36365,6 +36457,10 @@ index 0000000..e2fafad
 +  if (image)
 +    {
 +      g_object_add_weak_pointer (G_OBJECT (image), (gpointer *) &p->image);
++      /*  4.6.2: « Animer « Titre » » follows the text typed  */
++      p->name_handler = gimp_tree_handler_connect (gimp_image_get_layers (image),
++                                                   "name-changed",
++                                                   G_CALLBACK (panel_on_image_signal), p);
 +      g_signal_connect (image, "selected-layers-changed",
 +                        G_CALLBACK (panel_on_image_signal), p);
 +      g_signal_connect (image, "undo-event",
@@ -36376,7 +36472,7 @@ index 0000000..e2fafad
 +      g_signal_connect (image, "dirty",
 +                        G_CALLBACK (panel_on_image_dirty), p);
 +      /*  an image animated already is not « too large » now  */
-+      if (chopgimp_anim_get_layers (image))
++      if (chopgimp_anim_has_animation (image))
 +        g_object_set_data (G_OBJECT (image), "chopgimp-tlx-big", GINT_TO_POINTER (1));
 +    }
 +
@@ -36406,16 +36502,15 @@ index 0000000..e2fafad
 +{
 +  if (image == p->image)
 +    {
-+      GList *layers;
-+
 +      panel_queue_refresh (p);
 +      chopgimp_tlx_thumbs_drop (image);
 +
-+      /*  4.6.2: its first animated layer: too large to animate?  */
++      /*  4.6.2: its first animated layer (a motion too): too large to
++       *  animate?
++       */
 +      if (! g_object_get_data (G_OBJECT (image), "chopgimp-tlx-big") &&
-+          (layers = chopgimp_anim_get_layers (image)))
++          chopgimp_anim_has_animation (image))
 +        {
-+          g_list_free (layers);
 +          g_object_set_data (G_OBJECT (image), "chopgimp-tlx-big", GINT_TO_POINTER (1));
 +          chopgimp_tlx_big_image (image, p->context);
 +        }

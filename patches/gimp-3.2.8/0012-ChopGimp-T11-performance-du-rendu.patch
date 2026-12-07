@@ -76,9 +76,9 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/widgets/gimpviewrenderer.c                |  102 +-
  app/xcf/xcf-load.c                            |  111 +-
  app/xcf/xcf-private.h                         |   12 +
- app/xcf/xcf-save.c                            |   61 +
+ app/xcf/xcf-save.c                            |   65 +
  app/xcf/xcf.c                                 |  411 ++-
- 73 files changed, 18034 insertions(+), 292 deletions(-)
+ 73 files changed, 18038 insertions(+), 292 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -20459,18 +20459,19 @@ index 8f21f7e..98cd5de 100644
 +  gint64              chopgimp_fx_cache_us;
  };
 diff --git a/app/xcf/xcf-save.c b/app/xcf/xcf-save.c
-index 73d6acb..bd75c92 100644
+index 73d6acb..7214d66 100644
 --- a/app/xcf/xcf-save.c
 +++ b/app/xcf/xcf-save.c
-@@ -47,6 +47,7 @@
+@@ -47,6 +47,8 @@
  #include "core/gimpgrid.h"
  #include "core/gimpguide.h"
  #include "core/gimpimage.h"
++#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-fx-cache.h"
  #include "core/gimpimage-colormap.h"
  #include "core/gimpimage-grid.h"
  #include "core/gimpimage-guides.h"
-@@ -76,6 +77,7 @@
+@@ -76,6 +78,7 @@
  #include "path/gimppath-compat.h"
  #include "path/gimpvectorlayer.h"
  #include "path/gimpvectorlayeroptions.h"
@@ -20478,7 +20479,7 @@ index 73d6acb..bd75c92 100644
  
  #include "text/gimptextlayer.h"
  #include "text/gimptextlayer-xcf.h"
-@@ -135,6 +137,10 @@ static gboolean xcf_save_path_props    (XcfInfo           *info,
+@@ -135,6 +138,10 @@ static gboolean xcf_save_path_props    (XcfInfo           *info,
                                          GimpImage         *image,
                                          GimpPath          *path,
                                          GError           **error);
@@ -20489,7 +20490,17 @@ index 73d6acb..bd75c92 100644
  static gboolean xcf_save_prop          (XcfInfo           *info,
                                          GimpImage         *image,
                                          PropType           prop_type,
-@@ -748,6 +754,9 @@ xcf_save_layer_props (XcfInfo    *info,
+@@ -324,6 +331,9 @@ xcf_save_image (XcfInfo    *info,
+   gboolean write_paths = FALSE;
+   GError  *tmp_error   = NULL;
+ 
++  /*  ChopGimp 4.6.2: its motions snap to whole pixels (not a 4.4 file)  */
++  chopgimp_anim_snap_mark (image);
++
+   /* write out the tag information for the image */
+   if (info->file_version > 0)
+     {
+@@ -748,6 +758,9 @@ xcf_save_layer_props (XcfInfo    *info,
    else if (GIMP_IS_VECTOR_LAYER (layer))
      {
        xcf_check_error (xcf_save_prop (info, image, PROP_VECTOR_LAYER, error, layer), ;);
@@ -20499,7 +20510,7 @@ index 73d6acb..bd75c92 100644
      }
    else if (GIMP_IS_LINK_LAYER (layer))
      {
-@@ -792,11 +801,59 @@ xcf_save_layer_props (XcfInfo    *info,
+@@ -792,11 +805,59 @@ xcf_save_layer_props (XcfInfo    *info,
          }
      }
  
@@ -20559,7 +20570,7 @@ index 73d6acb..bd75c92 100644
  static gboolean
  xcf_save_channel_props (XcfInfo      *info,
                          GimpImage    *image,
-@@ -1044,6 +1101,10 @@ xcf_save_prop (XcfInfo    *info,
+@@ -1044,6 +1105,10 @@ xcf_save_prop (XcfInfo    *info,
  
    switch (prop_type)
      {

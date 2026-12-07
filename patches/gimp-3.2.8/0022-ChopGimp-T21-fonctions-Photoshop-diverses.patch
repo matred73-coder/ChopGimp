@@ -10,8 +10,8 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/actions/edit-commands.h          |   6 +
  app/app.c                            |   6 +
  app/config/gimpguiconfig.c           |   2 +-
- app/core/chopgimp-layer-grow.c       | 140 ++++++
- app/core/chopgimp-layer-grow.h       |  28 ++
+ app/core/chopgimp-layer-grow.c       | 157 +++++++
+ app/core/chopgimp-layer-grow.h       |  35 ++
  app/dialogs/quit-dialog.c            | 133 ++++--
  app/dialogs/welcome-dialog.c         | 546 ++++++++++++++---------
  app/display/gimpdisplayshell-close.c |   5 +-
@@ -23,14 +23,14 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/gui/meson.build                  |   2 +
  app/paint/gimpbrushcore.c            | 133 +++++-
  app/plug-in/gimpplugin.c             |   7 +
- app/tools/gimpbucketfilltool.c       |  56 +++
+ app/tools/gimpbucketfilltool.c       | 105 ++++-
  app/tools/gimptransformgridtool.h    |   6 +
  app/tools/tool_manager.c             |   7 +-
  app/widgets/gimpaction-history.c     |  72 +++
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2092 insertions(+), 240 deletions(-)
+ 25 files changed, 2163 insertions(+), 242 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -494,10 +494,10 @@ index 5a118f2..2057731 100644
    GIMP_CONFIG_PROP_INT (object_class, PROP_FILTER_TOOL_MAX_RECENT,
 diff --git a/app/core/chopgimp-layer-grow.c b/app/core/chopgimp-layer-grow.c
 new file mode 100644
-index 0000000..24edbb6
+index 0000000..2456afe
 --- /dev/null
 +++ b/app/core/chopgimp-layer-grow.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,157 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-layer-grow.c — ChopGimp: layers without edges for filling
 + *
@@ -530,8 +530,31 @@ index 0000000..24edbb6
 +#include "path/gimpvectorlayer.h"
 +#include "text/gimptextlayer.h"
 +
++#include "chopgimp-animation.h"
 +#include "chopgimp-layer-grow.h"
 +
++
++static gboolean
++can_grow (GimpDrawable *drawable)
++{
++  return ! (! GIMP_IS_LAYER (drawable)                         ||
++            gimp_viewable_get_children (GIMP_VIEWABLE (drawable)) ||
++            gimp_layer_is_floating_sel (GIMP_LAYER (drawable)) ||
++            gimp_item_is_text_layer (GIMP_ITEM (drawable))     ||
++            gimp_item_is_vector_layer (GIMP_ITEM (drawable))   ||
++            gimp_item_is_link_layer (GIMP_ITEM (drawable))     ||
++            gimp_item_is_content_locked (GIMP_ITEM (drawable), NULL));
++}
++
++gboolean
++chopgimp_layer_fill_anywhere (GimpDrawable *drawable)
++{
++  return g_getenv ("CHOPGIMP_NO_ANIM_FILL_GROW") == NULL                &&
++         can_grow (drawable)                                           &&
++         ((chopgimp_anim_autocrop_enabled () &&
++           chopgimp_anim_key_can_crop (GIMP_LAYER (drawable)))         ||
++          chopgimp_anim_part_can_grow (GIMP_LAYER (drawable)));
++}
 +
 +gboolean
 +chopgimp_layer_grow_for_fill (GimpDrawable *drawable,
@@ -543,13 +566,7 @@ index 0000000..24edbb6
 +  gint       lx, ly, lw, lh;      /*  layer  */
 +  gint       nx1, ny1, nx2, ny2;  /*  new layer  */
 +
-+  if (! GIMP_IS_LAYER (drawable)                         ||
-+      gimp_viewable_get_children (GIMP_VIEWABLE (drawable)) ||
-+      gimp_layer_is_floating_sel (GIMP_LAYER (drawable)) ||
-+      gimp_item_is_text_layer (GIMP_ITEM (drawable))     ||
-+      gimp_item_is_vector_layer (GIMP_ITEM (drawable))   ||
-+      gimp_item_is_link_layer (GIMP_ITEM (drawable))     ||
-+      gimp_item_is_content_locked (GIMP_ITEM (drawable), NULL))
++  if (! can_grow (drawable))
 +    return FALSE;
 +
 +  item  = GIMP_ITEM (drawable);
@@ -640,10 +657,10 @@ index 0000000..24edbb6
 +}
 diff --git a/app/core/chopgimp-layer-grow.h b/app/core/chopgimp-layer-grow.h
 new file mode 100644
-index 0000000..5ee0e7c
+index 0000000..297aa9c
 --- /dev/null
 +++ b/app/core/chopgimp-layer-grow.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,35 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-layer-grow.h — ChopGimp: layers without edges for filling
 + *
@@ -665,6 +682,13 @@ index 0000000..5ee0e7c
 + */
 +gboolean   chopgimp_layer_grow_for_fill   (GimpDrawable *drawable,
 +                                           GimpContext  *context);
++
++/*  ChopGimp 4.6.2: an animated cell or moving part, cropped to its
++ *  drawing, fills like a full-page layer: a click outside it fills there
++ *  (bucket fill), the gradient covers the image or the selection
++ *  (CHOPGIMP_NO_ANIM_FILL_GROW: only inside the layer, as before)
++ */
++gboolean   chopgimp_layer_fill_anywhere   (GimpDrawable *drawable);
 +
 +/*  Status-bar hint when painting or filling would not show as expected:
 + *  hidden layer, low opacity, or live filters on the layer. Returns a
@@ -2910,19 +2934,20 @@ index 771d739..fb30182 100644
      {
  #ifndef G_OS_WIN32
 diff --git a/app/tools/gimpbucketfilltool.c b/app/tools/gimpbucketfilltool.c
-index 4fcdb68..d06e2cb 100644
+index 4fcdb68..89c0c42 100644
 --- a/app/tools/gimpbucketfilltool.c
 +++ b/app/tools/gimpbucketfilltool.c
-@@ -46,6 +46,8 @@
+@@ -46,6 +46,9 @@
  #include "core/gimpprojection.h"
  #include "core/gimptoolinfo.h"
  #include "core/gimpwaitable.h"
++#include "core/chopgimp-animation.h"
 +#include "core/chopgimp-layer-grow.h"
 +#include "core/gimpimage-undo.h"
  
  #include "gegl/gimp-gegl-nodes.h"
  
-@@ -87,6 +89,10 @@ struct _GimpBucketFillToolPrivate
+@@ -87,6 +90,10 @@ struct _GimpBucketFillToolPrivate
    /* Temp property save */
    GimpBucketFillMode  fill_mode;
    GimpBucketFillArea  fill_area;
@@ -2933,7 +2958,7 @@ index 4fcdb68..d06e2cb 100644
  };
  
  
-@@ -317,6 +323,12 @@ gimp_bucket_fill_tool_finalize (GObject *object)
+@@ -317,6 +324,12 @@ gimp_bucket_fill_tool_finalize (GObject *object)
    g_signal_handlers_disconnect_by_data (options, tool);
    g_signal_handlers_disconnect_by_data (context, tool);
  
@@ -2946,7 +2971,28 @@ index 4fcdb68..d06e2cb 100644
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
  
-@@ -503,6 +515,7 @@ gimp_bucket_fill_tool_commit (GimpBucketFillTool *tool)
+@@ -345,6 +358,20 @@ gimp_bucket_fill_tool_coords_in_active_pickable (GimpBucketFillTool *tool,
+       break;
+     }
+ 
++  /*  ChopGimp 4.6.2: a cropped animated cell fills like a full-page
++   *  layer (it grows first, see button_press): any point of the image
++   */
++  if (! sample_merged)
++    {
++      GList *drawables = gimp_image_get_selected_drawables (image);
++
++      if (g_list_length (drawables) == 1 &&
++          chopgimp_layer_fill_anywhere (drawables->data))
++        sample_merged = TRUE;
++
++      g_list_free (drawables);
++    }
++
+   return gimp_image_coords_in_active_pickable (image, coords,
+                                                shell->show_all, sample_merged,
+                                                TRUE);
+@@ -503,6 +530,7 @@ gimp_bucket_fill_tool_commit (GimpBucketFillTool *tool)
      {
        gimp_drawable_filter_commit (tool->priv->filter, FALSE,
                                     GIMP_PROGRESS (tool), FALSE);
@@ -2954,7 +3000,7 @@ index 4fcdb68..d06e2cb 100644
        gimp_image_flush (gimp_display_get_image (GIMP_TOOL (tool)->display));
      }
  }
-@@ -525,6 +538,21 @@ gimp_bucket_fill_tool_halt (GimpBucketFillTool *tool)
+@@ -525,6 +553,21 @@ gimp_bucket_fill_tool_halt (GimpBucketFillTool *tool)
  
    g_clear_object (&tool->priv->fill_mask);
  
@@ -2976,7 +3022,21 @@ index 4fcdb68..d06e2cb 100644
    if (gimp_line_art_is_frozen (tool->priv->line_art))
      gimp_line_art_thaw (tool->priv->line_art);
  
-@@ -638,6 +666,7 @@ gimp_bucket_fill_tool_button_press (GimpTool            *tool,
+@@ -622,6 +665,13 @@ gimp_bucket_fill_tool_button_press (GimpTool            *tool,
+       return;
+     }
+ 
++  /*  ChopGimp 4.6.2: the cell above depends on the current frame  */
++  if (options->fill_area == GIMP_BUCKET_FILL_LINE_ART &&
++      options->line_art_source != GIMP_LINE_ART_SOURCE_SAMPLE_MERGED &&
++      GIMP_IS_LAYER (drawable) &&
++      chopgimp_anim_key_get_start (GIMP_LAYER (drawable)) >= 0)
++    gimp_bucket_fill_tool_reset_line_art (bucket_tool);
++
+   if (options->fill_area == GIMP_BUCKET_FILL_LINE_ART &&
+       ! gimp_line_art_get_input (bucket_tool->priv->line_art))
+     {
+@@ -638,6 +688,7 @@ gimp_bucket_fill_tool_button_press (GimpTool            *tool,
        GimpContext     *context  = GIMP_CONTEXT (options);
        GimpFillOptions *fill_options;
        GError          *error = NULL;
@@ -2984,7 +3044,7 @@ index 4fcdb68..d06e2cb 100644
  
        fill_options = gimp_fill_options_new (image->gimp, NULL, FALSE);
  
-@@ -654,13 +683,40 @@ gimp_bucket_fill_tool_button_press (GimpTool            *tool,
+@@ -654,13 +705,40 @@ gimp_bucket_fill_tool_button_press (GimpTool            *tool,
            gimp_context_set_paint_mode (GIMP_CONTEXT (fill_options),
                                         gimp_context_get_paint_mode (context));
  
@@ -3025,6 +3085,52 @@ index 4fcdb68..d06e2cb 100644
                gimp_bucket_fill_tool_start (bucket_tool, coords, display);
                gimp_bucket_fill_tool_preview (bucket_tool, coords, display,
                                               fill_options);
+@@ -1088,13 +1166,30 @@ gimp_bucket_fill_tool_reset_line_art (GimpBucketFillTool *tool)
+           GimpPickable  *source    = NULL;
+           gint           index;
+ 
+-          parent = gimp_item_get_parent (GIMP_ITEM (drawable));
++          GimpItem      *item = GIMP_ITEM (drawable);
++          gboolean       anim = FALSE;
++
++          /*  ChopGimp 4.6.2: the layer above (below) an animated cell is
++           *  the animated layer above (below) its own, at this frame —
++           *  not the cell of another frame
++           */
++          if (g_getenv ("CHOPGIMP_NO_ANIM_LINEART_FRAME") == NULL &&
++              GIMP_IS_LAYER (drawable) &&
++              chopgimp_anim_key_get_start (GIMP_LAYER (drawable)) >= 0 &&
++              chopgimp_anim_group_of (GIMP_LAYER (drawable)) &&
++              GIMP_ITEM (chopgimp_anim_group_of (GIMP_LAYER (drawable))) != item)
++            {
++              item = GIMP_ITEM (chopgimp_anim_group_of (GIMP_LAYER (drawable)));
++              anim = TRUE;
++            }
++
++          parent = gimp_item_get_parent (item);
+           if (parent)
+             container = gimp_viewable_get_children (GIMP_VIEWABLE (parent));
+           else
+             container = gimp_image_get_layers (image);
+ 
+-          index = gimp_item_get_index (GIMP_ITEM (drawable));
++          index = gimp_item_get_index (item);
+ 
+           if (options->line_art_source == GIMP_LINE_ART_SOURCE_ACTIVE_LAYER)
+             source = GIMP_PICKABLE (drawable);
+@@ -1103,6 +1198,12 @@ gimp_bucket_fill_tool_reset_line_art (GimpBucketFillTool *tool)
+           else if (options->line_art_source == GIMP_LINE_ART_SOURCE_UPPER_LAYER)
+             neighbour = gimp_container_get_child_by_index (container, index - 1);
+ 
++          if (anim && GIMP_IS_LAYER (neighbour) &&
++              chopgimp_anim_is_animated (GIMP_LAYER (neighbour)))
++            neighbour = GIMP_OBJECT (chopgimp_anim_key_at (GIMP_LAYER (neighbour),
++                                                           chopgimp_anim_get_frame (image),
++                                                           FALSE));
++
+           source = neighbour ? GIMP_PICKABLE (neighbour) : source;
+           gimp_line_art_set_input (line_art, source);
+         }
 diff --git a/app/tools/gimptransformgridtool.h b/app/tools/gimptransformgridtool.h
 index 7682225..847705a 100644
 --- a/app/tools/gimptransformgridtool.h

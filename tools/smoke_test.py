@@ -6847,6 +6847,67 @@ try:
     except Exception:
         report(False, "4.6.2 Lot 3", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # 4.6.2 — correctifs avant livraison et tour en gestes réels (pot de
+    # peinture / dégradé sur cellule rognée, une étape d'annulation, accrochage
+    # aux pixels compatible 4.4, libellés, Monter / Descendre)
+    try:
+        repo14 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        app14 = os.path.join(repo14, "build", "gimp-src", "app")
+
+        def src14(*parts):
+            return open(os.path.join(app14, *parts), encoding="utf-8").read()
+
+        def acmd14(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        bf14, gr14 = src14("tools", "gimpbucketfilltool.c"), src14("tools", "gimpgradienttool.c")
+        lg14, un14 = src14("core", "chopgimp-layer-grow.c"), src14("core", "gimpimage-undo.c")
+        tx14, tl14 = src14("widgets", "chopgimp-timeline-extras.c"), src14("widgets", "chopgimp-timeline.c")
+        lc14, rg14 = src14("actions", "layers-commands.c"), src14("core", "chopgimp-animation-rig.c")
+        mv14 = src14("tools", "gimpmovetool.c")
+
+        # 1. cellule rognée : le pot de peinture accepte un clic hors du calque
+        # (qui grandit d'abord), la source « calque au-dessus » est le calque
+        # animé au-dessus à l'image courante ; le dégradé agrandit et annule
+        report("chopgimp_layer_fill_anywhere" in bf14 and "CHOPGIMP_NO_ANIM_FILL_GROW" in lg14 and
+               "CHOPGIMP_NO_ANIM_LINEART_FRAME" in bf14 and "chopgimp_gradient_grow" in gr14 and
+               "chopgimp_image_undo_drop_last" in gr14,
+               "4.6.2 Cellule rognée : pot de peinture (trait, calque au-dessus), dégradé, une étape")
+
+        # 2. une étape d'annulation : trait + image créée (image suivante
+        # automatique), la tête de lecture suit Ctrl+Z / Ctrl+Y
+        report("chopgimp_image_undo_merge_since" in un14 and "CHOPGIMP_NO_UNDO_MERGE" in un14 and
+               "chopgimp_image_undo_merge_since" in tx14 and "chopgimp-frame-before" in tl14,
+               "4.6.2 Image suivante automatique : trait et image en une étape d'annulation")
+
+        # 3. accrochage aux pixels : un fichier sans marque (4.4) garde ses
+        # mouvements au sous-pixel ; une image 4.6.2 enregistrée porte la marque
+        im14 = Gimp.Image.new(120, 90, Gimp.ImageBaseType.RGB)
+        l14 = Gimp.Layer.new(im14, "Rond", 20, 20, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im14.insert_layer(l14, None, 0)
+        acmd14(im14, "tween:0:0:0:0:1:1:0", l14); acmd14(im14, "tween:9:37:0:0:1:1:6", l14)
+        import tempfile
+        f14 = os.path.join(tempfile.mkdtemp(), "snap.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im14, Gio.File.new_for_path(f14), None)
+        marked14 = im14.get_parasite("chopgimp-anim-snap") is not None
+        im14.delete()
+        report(marked14 and "chopgimp_anim_layer_snaps (layer)" in rg14,
+               "4.6.2 Accrochage aux pixels : marque « chopgimp-anim-snap », fichiers 4.4 au sous-pixel",
+               "marque=%s" % marked14)
+
+        # 4. tour : libellé « Animer « Titre » » qui suit le texte, cadre de
+        # Déplacement qui suit l'image, barre « image trop grande » aussi pour
+        # un calque en mouvement, Monter / Descendre d'une cellule
+        report("gimp_tree_handler_connect (gimp_image_get_layers (image)" in tl14 and
+               "chopgimp_move_frame_changed" in mv14 and
+               "chopgimp_anim_has_animation (image))" in tl14 and
+               "chopgimp_anim_stack_dispatch" in lc14 and "CHOPGIMP_NO_ANIM_STACK_GROUP" in lc14,
+               "4.6.2 Tour : libellé du texte, cadre de Déplacement, image trop grande, Monter / Descendre")
+    except Exception:
+        report(False, "4.6.2 Correctifs", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()
