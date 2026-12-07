@@ -258,6 +258,11 @@ _secs = layer_sections(get["_Layer"])
 SEC_TEXTE = pick(_secs, "layers-text-to-path")  # texte vers chemin, pixelliser
 SEC_PILE = pick(_secs, "Stac_k")                # Pile, Masque, Transparence, Transformer
 SEC_TAILLE = pick(_secs, "layers-resize")       # tailles et recadrages
+# 4.6.3 : les deux recadrages du calque en sous-menu (menu Calque limité à
+# 30 entrées de premier niveau, « Fusionner les calques sélectionnés » ajouté)
+_RECADRER = ["layers-crop-to-selection", "layers-crop-to-content"]
+SEC_TAILLE = (drop(SEC_TAILLE, _RECADRER)[:-1] +
+              submenu("Re_cadrer le calque", [_RECADRER], 8) + SEC_TAILLE[-1:])
 
 calque = get["_Layer"][:2] + [
     "      <section>",
@@ -269,14 +274,16 @@ calque = get["_Layer"][:2] + [
     acts(["chopgimp-sketch-layer"], 8) + [
     "      </section>",
     "      <section>"] + \
-    acts(["layers-duplicate", "layers-anchor", "layers-delete"], 8) + [
+    acts(["layers-duplicate", "layers-anchor"], 8) + \
+    submenu("_Supprimer", [["layers-delete", "layers-delete-hidden"]], 8) + [
     "      </section>",
     # fusions (Fusionner les calques visibles et Aplatir viennent du menu
     # Image, comme Photoshop) ; section « Arrange » : Aligner les calques
     # visibles (plug-in, redirigé depuis <Image>/Image/[Arrange])
     "      <section>",
     '        <attribute name="section-name" translatable="no">Arrange</attribute>'] + \
-    acts(["layers-merge-down", "layers-merge-group", "image-merge-layers", "image-flatten",
+    acts(["layers-merge-down", "layers-merge-selected", "layers-merge-group", "image-merge-layers",
+          "image-flatten",
           "photogimp-stamp-visible"], 8) + [
     "      </section>",
     "      <section>"] + \
@@ -980,7 +987,8 @@ layers_popup = """<?xml version="1.0" encoding="utf-8"?>
 </interface>
 """ % (
     sec(items(["layers-edit-attributes", "layers-edit-text", "layers-edit-vector"])),
-    sec(items(["layers-new", "layers-new-vector-layer", "layers-duplicate", "layers-delete", "layers-new-group",
+    sec(items(["layers-new", "layers-new-vector-layer", "layers-duplicate", "layers-delete",
+               "layers-delete-hidden", "layers-new-group",
                "layers-new-from-visible"])),
     sec("\n".join(style_submenu(8)),
         "\n".join(adjustment_submenu(8)),
@@ -996,7 +1004,8 @@ layers_popup = """<?xml version="1.0" encoding="utf-8"?>
         sub("Transparence", ["layers-alpha-add", "layers-alpha-remove",
                              "layers-alpha-selection-replace"], 8),
         sub("Taille", ["layers-resize", "layers-resize-to-image", "layers-scale"], 8)),
-    sec(items(["layers-anchor", "layers-merge-down", "layers-merge-group", "layers-merge-layers",
+    sec(items(["layers-anchor", "layers-merge-down", "layers-merge-selected", "layers-merge-group",
+               "layers-merge-layers",
                "layers-flatten-image"])),
     sec(sub("Couleur de l'étiquette", ["layers-color-tag-none", "layers-color-tag-red",
                                         "layers-color-tag-orange", "layers-color-tag-yellow",
@@ -1061,7 +1070,8 @@ CONTEXT = [
         ["edit-undo", "edit-redo"],
         ["edit-cut", "edit-copy", "edit-paste", "edit-paste-in-place"],
         ["select-all", "select-none"],
-        ["layers-new", "layers-duplicate", "layers-merge-down", "layers-style-dialog"],
+        ["layers-new", "layers-duplicate", "layers-merge-down", "layers-merge-selected",
+         "layers-style-dialog"],
         ["image-scale", "image-resize", "image-crop-to-content"],
         ["view-zoom-fit-in", "view-zoom-1-1", "view-fullscreen"]]),
 ]

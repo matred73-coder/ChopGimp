@@ -11,12 +11,14 @@ Content-Transfer-Encoding: 8bit
 Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
 ---
  app/about.h                              |   7 +-
- app/chopgimp-crash.c                     | 723 +++++++++++++++++++++++
- app/chopgimp-crash.h                     |  35 ++
+ app/chopgimp-crash.c                     | 738 +++++++++++++++++++++++
+ app/chopgimp-crash.h                     |  38 ++
  app/core/gimp-user-install.c             |  10 +-
  app/core/gimptooloptions.c               |  18 +
+ app/dialogs/about-dialog.c               |  12 +-
  app/display/gimpdisplayshell-callbacks.c |  90 ++-
  app/errors.c                             |   9 +
+ app/gimp-version.c                       |   7 +-
  app/gimpcoreapp.h                        |   2 +-
  app/gui/gimpdbusservice.h                |   2 +-
  app/menus/menus.c                        |  19 +
@@ -27,7 +29,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/widgets/gimpmenumodel.h              |   3 +
  app/widgets/gimpuimanager.c              |   8 +
  libgimpbase/gimpenv.c                    |  18 +-
- 17 files changed, 1033 insertions(+), 20 deletions(-)
+ 19 files changed, 1062 insertions(+), 28 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -54,10 +56,10 @@ index ed333b6..864df17 100644
  #define GIMP_COPYRIGHT \
 diff --git a/app/chopgimp-crash.c b/app/chopgimp-crash.c
 new file mode 100644
-index 0000000..d8f76ce
+index 0000000..d2e587a
 --- /dev/null
 +++ b/app/chopgimp-crash.c
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,738 @@
 +/* ChopGimp — journal de session et traceur de plantage
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -501,6 +503,29 @@ index 0000000..d8f76ce
 +#endif /* ! G_OS_WIN32 */
 +
 +
++/*  4.6.3: the version of ChopGimp (share/chopgimp/VERSION, written by
++ *  tools/install_data.sh from VERSION), « ? » if missing
++ */
++const gchar *
++chopgimp_version (void)
++{
++  static gboolean loaded = FALSE;
++
++  if (! loaded)
++    {
++      gchar *vfile = g_build_filename (gimp_installation_directory (), "share", "chopgimp", "VERSION", NULL);
++      gchar *text  = NULL;
++
++      loaded = TRUE;
++      if (g_file_get_contents (vfile, &text, NULL, NULL) && *g_strstrip (text))
++        g_strlcpy (version, text, sizeof (version));
++      g_free (text);
++      g_free (vfile);
++    }
++
++  return version;
++}
++
 +void
 +chopgimp_crash_init (void)
 +{
@@ -512,15 +537,7 @@ index 0000000..d8f76ce
 +  g_mkdir_with_parents (crash_dir, 0700);
 +  g_mkdir_with_parents (log_dir, 0700);
 +
-+  {
-+    gchar *vfile = g_build_filename (gimp_installation_directory (), "share", "chopgimp", "VERSION", NULL);
-+    gchar *text  = NULL;
-+
-+    if (g_file_get_contents (vfile, &text, NULL, NULL))
-+      g_strlcpy (version, g_strstrip (text), sizeof (version));
-+    g_free (text);
-+    g_free (vfile);
-+  }
++  (void) chopgimp_version ();
 +
 +#ifndef G_OS_WIN32
 +  main_tid = syscall (SYS_gettid);
@@ -783,10 +800,10 @@ index 0000000..d8f76ce
 +}
 diff --git a/app/chopgimp-crash.h b/app/chopgimp-crash.h
 new file mode 100644
-index 0000000..bc2d2de
+index 0000000..34bf55e
 --- /dev/null
 +++ b/app/chopgimp-crash.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,38 @@
 +/* ChopGimp — journal de session et traceur de plantage
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -812,6 +829,9 @@ index 0000000..bc2d2de
 + */
 +void   chopgimp_crash_log_line      (const gchar *format,
 +                                     ...) G_GNUC_PRINTF (1, 2);
++
++/*  4.6.3 : version de ChopGimp (share/chopgimp/VERSION), « ? » sinon  */
++const gchar * chopgimp_version             (void);
 +
 +/*  chemin du journal de la session (NULL si désactivé)  */
 +const gchar * chopgimp_crash_dir           (void);
@@ -875,6 +895,39 @@ index db2dafb..91a80cd 100644
    if (tool_options->tool_info->gimp->be_verbose)
      g_print ("Parsing '%s'\n", gimp_file_get_utf8_name (file));
  
+diff --git a/app/dialogs/about-dialog.c b/app/dialogs/about-dialog.c
+index 490ca9b..99ab3b2 100644
+--- a/app/dialogs/about-dialog.c
++++ b/app/dialogs/about-dialog.c
+@@ -52,6 +52,7 @@
+ #include "authors.h"
+ #include "gimp-update.h"
+ #include "gimp-version.h"
++#include "chopgimp-crash.h"
+ 
+ #include "gimp-intl.h"
+ 
+@@ -242,15 +243,14 @@ about_dialog_create (Gimp           *gimp,
+       pixbuf = about_dialog_load_logo ();
+ 
+       copyright = g_strdup_printf (GIMP_COPYRIGHT, GIMP_GIT_LAST_COMMIT_YEAR);
++      /*  ChopGimp 4.6.3: « ChopGimp 4.6.3 », then « basé sur GIMP 3.2.8 »  */
+       if (gimp_version_get_revision () > 0)
+-        /* Translators: the %s is GIMP version, the %d is the
+-         * installer/package revision.
+-         * For instance: "2.10.18 (revision 2)"
+-         */
+-        version = g_strdup_printf (_("%s (revision %d)"), GIMP_VERSION,
++        version = g_strdup_printf ("%s\nbasé sur GIMP %s (révision %d)",
++                                   chopgimp_version (), GIMP_VERSION,
+                                    gimp_version_get_revision ());
+       else
+-        version = g_strdup (GIMP_VERSION);
++        version = g_strdup_printf ("%s\nbasé sur GIMP %s",
++                                   chopgimp_version (), GIMP_VERSION);
+ 
+ #ifdef PLATFORM_OSX
+       /* since `widget` is not created with gimp_dialog_new, there is no auto focus */
 diff --git a/app/display/gimpdisplayshell-callbacks.c b/app/display/gimpdisplayshell-callbacks.c
 index 6cbd719..5713ce1 100644
 --- a/app/display/gimpdisplayshell-callbacks.c
@@ -1024,6 +1077,31 @@ index e057bb2..51aa70d 100644
    log_domain_handler = gimp_log_set_handler (FALSE,
                                               G_LOG_LEVEL_WARNING |
                                               G_LOG_LEVEL_MESSAGE |
+diff --git a/app/gimp-version.c b/app/gimp-version.c
+index 3e76f02..bfd385e 100644
+--- a/app/gimp-version.c
++++ b/app/gimp-version.c
+@@ -38,6 +38,7 @@
+ 
+ #include "gimp-intl.h"
+ #include "gimp-version.h"
++#include "chopgimp-crash.h"
+ 
+ 
+ static gchar * gimp_library_version          (const gchar *package,
+@@ -69,8 +70,10 @@ gimp_version (gboolean be_verbose,
+   gchar *version;
+   gchar *temp;
+ 
+-  version = g_strdup_printf (localized ? _("%s version %s") : "%s version %s",
+-                             GIMP_NAME, GIMP_VERSION);;
++  /*  ChopGimp 4.6.3: its own version first, then the one of GIMP  */
++  version = g_strdup_printf ("ChopGimp %s — %s %s", chopgimp_version (),
++                             localized ? "basé sur GIMP" : "based on GIMP",
++                             GIMP_VERSION);
+   temp = g_strconcat (version, "\n", NULL);
+   g_free (version);
+   version = temp;
 diff --git a/app/gimpcoreapp.h b/app/gimpcoreapp.h
 index f120289..bf78a81 100644
 --- a/app/gimpcoreapp.h

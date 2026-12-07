@@ -20,8 +20,10 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/core/chopgimp-animation-ik.h            |  189 +
  app/core/chopgimp-animation-rig.c           | 3101 ++++++
  app/core/chopgimp-animation-rig.h           |  289 +
- app/core/chopgimp-animation.c               | 3764 +++++++
- app/core/chopgimp-animation.h               |  497 +
+ app/core/chopgimp-animation.c               | 3995 ++++++++
+ app/core/chopgimp-animation.h               |  516 +
+ app/core/gimpimage-merge.c                  |  287 +
+ app/core/gimpimage-merge.h                  |   10 +
  app/dialogs/image-new-dialog.c              |   60 +
  app/display/chopgimp-anim-infobar.c         |  647 ++
  app/display/chopgimp-anim-infobar.h         |   75 +
@@ -49,7 +51,7 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/widgets/chopgimp-timeline-extras.h      |   67 +
  app/widgets/chopgimp-timeline.c             | 9825 +++++++++++++++++++
  app/widgets/chopgimp-timeline.h             |   26 +
- 41 files changed, 37547 insertions(+), 16 deletions(-)
+ 43 files changed, 38094 insertions(+), 16 deletions(-)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-auto.c
@@ -11691,10 +11693,10 @@ index 0000000..5813a74
 +                                                    const gchar        *value);
 diff --git a/app/core/chopgimp-animation.c b/app/core/chopgimp-animation.c
 new file mode 100644
-index 0000000..7227112
+index 0000000..404b541
 --- /dev/null
 +++ b/app/core/chopgimp-animation.c
-@@ -0,0 +1,3764 @@
+@@ -0,0 +1,3995 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -11733,6 +11735,7 @@ index 0000000..7227112
 +#include "gimpcontext.h"
 +#include "gimpdrawable-filters.h"
 +#include "gimpdrawablefilter.h"
++#include "gimperror.h"
 +#include "gimpgrouplayer.h"
 +#include "gimpimage.h"
 +#include "gimpimage-new.h"
@@ -11742,6 +11745,7 @@ index 0000000..7227112
 +#include "gimplayer.h"
 +#include "gimplayer-new.h"
 +#include "gimpprojectable.h"
++#include "gimppickable.h"
 +#include "gimpprojection.h"
 +#include "gimptemplate.h"
 +
@@ -15459,12 +15463,241 @@ index 0000000..7227112
 +    chopgimp_anim_set_frame (image, frame);
 +  }
 +}
++
++
++/*  ─── 4.6.3: merging, grouping, deleting the hidden layers ─────────── */
++
++/*  the layer carries an animation of its own (frames, switch, motion,
++ *  animated effects or vector objects)
++ */
++static gboolean
++anim_layer_owns (GimpLayer *layer)
++{
++  return chopgimp_anim_is_animated (layer) || chopgimp_switch_is (layer) ||
++         chopgimp_anim_is_tweened (layer)  || chopgimp_fx_has (layer)    ||
++         (GIMP_IS_VECTOR_LAYER (layer) && chopgimp_vanim_has (layer));
++}
++
++static gboolean
++anim_in_set (GList     *set,
++             GimpLayer *layer)
++{
++  for (GList *s = set; s; s = s->next)
++    if (s->data == (gpointer) layer ||
++        gimp_viewable_is_ancestor (GIMP_VIEWABLE (s->data), GIMP_VIEWABLE (layer)))
++      return TRUE;
++
++  return FALSE;
++}
++
++GimpLayer *
++chopgimp_anim_stack_owner (GimpLayer *layer)
++{
++  GimpLayer *owner = layer;
++
++  for (GimpItem *a = gimp_item_get_parent (GIMP_ITEM (layer)); a;
++       a = gimp_item_get_parent (a))
++    if (chopgimp_anim_is_animated (GIMP_LAYER (a)))
++      owner = GIMP_LAYER (a);
++
++  return owner;
++}
++
++gboolean
++chopgimp_anim_layer_is_driven (GimpLayer *layer)
++{
++  GimpImage *image = gimp_item_get_image (GIMP_ITEM (layer));
++  GList      one   = { layer, NULL, NULL };
++  GList     *all;
++  gboolean   driven = FALSE;
++
++  for (GimpItem *a = gimp_item_get_parent (GIMP_ITEM (layer)); a;
++       a = gimp_item_get_parent (a))
++    if (chopgimp_anim_is_animated (GIMP_LAYER (a)) || chopgimp_switch_is (GIMP_LAYER (a)))
++      return TRUE;
++
++  all = gimp_image_get_layer_list (image);
++  for (GList *l = all; l && ! driven; l = l->next)
++    {
++      GimpLayer *p;
++
++      if (anim_in_set (&one, l->data) && anim_layer_owns (l->data))
++        driven = TRUE;
++      else if (chopgimp_anim_is_tweened (l->data) &&
++               (p = chopgimp_rig_get_parent (l->data, NULL)) && anim_in_set (&one, p))
++        driven = TRUE;     /*  a bone of the puppet  */
++    }
++  g_list_free (all);
++
++  return driven;
++}
++
++gint
++chopgimp_anim_merge_check (GimpImage  *image,
++                           GList      *members,
++                           GError    **error)
++{
++  GList    *all       = gimp_image_get_layer_list (image);
++  gboolean  has_track = FALSE;
++  gboolean  has_other = FALSE;
++  gint      result    = 0;
++
++  for (GList *l = all; l; l = l->next)
++    {
++      GimpLayer *p;
++
++      if (anim_in_set (members, l->data))
++        {
++          if (chopgimp_anim_is_animated (l->data))
++            has_track = TRUE;
++          else if (anim_layer_owns (l->data))
++            has_other = TRUE;
++        }
++
++      /*  a part of a puppet whose parent stays (or goes) alone  */
++      if (chopgimp_anim_is_tweened (l->data) &&
++          (p = chopgimp_rig_get_parent (l->data, NULL)) &&
++          anim_in_set (members, l->data) != anim_in_set (members, p))
++        {
++          g_set_error (error, GIMP_ERROR, GIMP_FAILED,
++                       _("« %s » est accroché à « %s » (pantin) : la fusion romprait ce lien. "
++                         "Sélectionnez les deux, ou décrochez-le d'abord."),
++                       gimp_object_get_name (l->data), gimp_object_get_name (p));
++          result = -1;
++          break;
++        }
++    }
++  g_list_free (all);
++
++  if (result == 0 && has_track)
++    result = 1;
++  else if (result == 0 && has_other && ! g_getenv ("CHOPGIMP_NO_MERGE_ANIM_CHECK"))
++    {
++      g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                           _("Un calque sélectionné est animé (mouvement, commutateur, effet "
++                             "ou objet vectoriel animé) sans calque image par image : la fusion "
++                             "figerait son animation. Fusion refusée."));
++      result = -1;
++    }
++
++  return result;
++}
++
++static gint
++merge_frame_compare (gconstpointer a,
++             gconstpointer b)
++{
++  return GPOINTER_TO_INT (a) - GPOINTER_TO_INT (b);
++}
++
++/*  @group (not animated, attached) holds the layers to merge: it becomes
++ *  an animated layer, one cell (composite of @group) at each start of a
++ *  key of its layers; the motion is frozen at those frames.  The caller
++ *  opens the undo group.
++ */
++GimpLayer *
++chopgimp_anim_merge_frames (GimpImage *image,
++                            GimpLayer *group)
++{
++  GimpLayer *parent = gimp_layer_get_parent (group);
++  gint       index  = gimp_item_get_index (GIMP_ITEM (group));
++  gint       f0     = chopgimp_anim_get_frame (image);
++  GList     *frames = NULL;
++  GList     *all;
++  GimpLayer *track;
++  gchar     *name;
++
++  g_return_val_if_fail (GIMP_IS_GROUP_LAYER (group), NULL);
++
++  /*  a plain layer shows from the first frame  */
++  for (GList *c = GIMP_LIST (gimp_viewable_get_children (GIMP_VIEWABLE (group)))->queue->head;
++       c; c = c->next)
++    if (! chopgimp_anim_is_animated (c->data) && ! g_list_find (frames, GINT_TO_POINTER (0)))
++      frames = g_list_prepend (frames, GINT_TO_POINTER (0));
++
++  all = gimp_image_get_layer_list (image);
++  for (GList *l = all; l; l = l->next)
++    {
++      if (! gimp_viewable_is_ancestor (GIMP_VIEWABLE (group), l->data))
++        continue;
++
++      if (chopgimp_anim_is_animated (l->data))
++        {
++          GList *keys = chopgimp_anim_get_keys (l->data);
++
++          for (GList *k = keys; k; k = k->next)
++            {
++              gint f = chopgimp_anim_key_get_start (k->data);
++
++              if (! g_list_find (frames, GINT_TO_POINTER (f)))
++                frames = g_list_prepend (frames, GINT_TO_POINTER (f));
++            }
++          g_list_free (keys);
++        }
++      else if (chopgimp_switch_is (l->data))
++        {
++          GArray *sk = chopgimp_switch_get_keys (l->data);
++
++          for (guint i = 0; i < sk->len; i++)
++            {
++              gint f = MAX (0, g_array_index (sk, ChopGimpSwitchKey, i).frame);
++
++              if (! g_list_find (frames, GINT_TO_POINTER (f)))
++                frames = g_list_prepend (frames, GINT_TO_POINTER (f));
++            }
++          g_array_unref (sk);
++        }
++    }
++  g_list_free (all);
++
++  frames = g_list_sort (frames, merge_frame_compare);
++
++  track = GIMP_LAYER (gimp_group_layer_new (image));
++  gimp_object_set_name (GIMP_OBJECT (track), gimp_object_get_name (group));
++  gimp_image_add_layer (image, track, parent, index, TRUE);
++  mark_animated (track, TRUE);
++
++  for (GList *f = frames; f; f = f->next)
++    {
++      gint       frame = GPOINTER_TO_INT (f->data);
++      GimpLayer *cell;
++
++      anim_apply_frame (image, frame);
++      gimp_pickable_flush (GIMP_PICKABLE (group));
++
++      cell = GIMP_LAYER (gimp_item_duplicate (GIMP_ITEM (group), GIMP_TYPE_LAYER));
++      name = g_strdup_printf (_("Image %d"), frame + 1);
++      gimp_object_set_name (GIMP_OBJECT (cell), name);
++      g_free (name);
++      gimp_item_set_visible (GIMP_ITEM (cell), TRUE, FALSE);
++      gimp_image_add_layer (image, cell, track, 0, TRUE);
++      key_set_start (cell, frame, TRUE);
++    }
++  g_list_free (frames);
++
++  /*  the layers go as they were shown  */
++  anim_apply_frame (image, f0);
++  gimp_image_remove_layer (image, group, TRUE, NULL);
++  anim_apply_frame (image, f0);
++
++  if (chopgimp_anim_autocrop_enabled ())
++    {
++      GList *keys = chopgimp_anim_get_keys (track);
++
++      chopgimp_anim_crop_keys (image, keys, NULL, FALSE);
++      g_list_free (keys);
++    }
++
++  anim_changed (image);
++
++  return track;
++}
 diff --git a/app/core/chopgimp-animation.h b/app/core/chopgimp-animation.h
 new file mode 100644
-index 0000000..f188159
+index 0000000..afe9468
 --- /dev/null
 +++ b/app/core/chopgimp-animation.h
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,516 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -15959,9 +16192,353 @@ index 0000000..f188159
 +gboolean        chopgimp_anim_layer_snaps       (GimpLayer            *layer);
 +void            chopgimp_anim_snap_mark         (GimpImage            *image);
 +
++/*  4.6.3: « Fusionner les calques sélectionnés », Ctrl+G, « Supprimer les
++ *  calques masqués » (app/core/gimpimage-merge.c):
++ *  - stack_owner: the outermost animated layer holding @layer, or @layer;
++ *  - layer_is_driven: the animation shows / hides @layer (cell, switch,
++ *    motion, puppet bone…), or it holds such a layer;
++ *  - merge_check: 1 frame by frame (animated layers in @members), 0 plain
++ *    merge, -1 refused (@error: an animation would be lost);
++ *  - merge_frames: @group (plain, attached) becomes an animated layer, one
++ *    cell (its composite) at each start of a key of its layers, the motion
++ *    frozen at those frames (the caller opens the undo group)
++ */
++GimpLayer     * chopgimp_anim_stack_owner       (GimpLayer            *layer);
++gboolean        chopgimp_anim_layer_is_driven   (GimpLayer            *layer);
++gint            chopgimp_anim_merge_check       (GimpImage            *image,
++                                                 GList                *members,
++                                                 GError              **error);
++GimpLayer     * chopgimp_anim_merge_frames      (GimpImage            *image,
++                                                 GimpLayer            *group);
++
 +/*  « frame-rendered » (image, frame) is emitted during playback once the
 + *  projection of the frame is drawn
 + */
+diff --git a/app/core/gimpimage-merge.c b/app/core/gimpimage-merge.c
+index cbe24a8..b093491 100644
+--- a/app/core/gimpimage-merge.c
++++ b/app/core/gimpimage-merge.c
+@@ -52,6 +52,9 @@
+ #include "gimpprojectable.h"
+ #include "gimpundostack.h"
+ 
++#include "chopgimp-animation.h"
++#include "chopgimp-animation-rig.h"
++
+ #include "gimp-intl.h"
+ 
+ 
+@@ -549,6 +552,290 @@ gimp_image_merge_group_layer (GimpImage      *image,
+ }
+ 
+ 
++/*  ChopGimp 4.6.3: Photoshop's « Fusionner les calques » (Ctrl+E on several
++ *  layers), « Grouper les calques » (Ctrl+G), « Supprimer les calques
++ *  masqués »
++ */
++
++/*  the layers to act on, top first: a cell stands for its animated layer,
++ *  a layer under another one of the list goes with it
++ */
++static GList *
++chop_stack_members (GimpImage  *image,
++                    GList      *layers,
++                    GError    **error)
++{
++  GList *set = NULL;
++  GList *out = NULL;
++  GList *all;
++
++  for (GList *l = layers; l; l = l->next)
++    {
++      GimpLayer *layer = l->data;
++      GimpItem  *parent;
++
++      if (! GIMP_IS_LAYER (layer) || ! gimp_item_is_attached (GIMP_ITEM (layer)))
++        continue;
++
++      if (gimp_layer_is_floating_sel (layer))
++        {
++          g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                               _("Ancrez d'abord la sélection flottante."));
++          g_list_free (set);
++          return NULL;
++        }
++
++      layer = chopgimp_anim_stack_owner (layer);
++
++      for (parent = gimp_item_get_parent (GIMP_ITEM (layer)); parent;
++           parent = gimp_item_get_parent (parent))
++        if (chopgimp_switch_is (GIMP_LAYER (parent)))
++          {
++            g_set_error (error, GIMP_ERROR, GIMP_FAILED,
++                         _("« %s » est un état du commutateur « %s » : sélectionnez "
++                           "le commutateur entier."),
++                         gimp_object_get_name (layer), gimp_object_get_name (parent));
++            g_list_free (set);
++            return NULL;
++          }
++
++      if (! g_list_find (set, layer))
++        set = g_list_prepend (set, layer);
++    }
++
++  all = gimp_image_get_layer_list (image);
++  for (GList *l = all; l; l = l->next)
++    if (g_list_find (set, l->data))
++      {
++        gboolean nested = FALSE;
++
++        for (GList *s = set; s && ! nested; s = s->next)
++          nested = s->data != l->data &&
++                   gimp_viewable_is_ancestor (s->data, l->data);
++
++        if (! nested)
++          out = g_list_prepend (out, l->data);
++      }
++  g_list_free (all);
++  g_list_free (set);
++
++  return g_list_reverse (out);
++}
++
++/*  a new group at the place of @top, holding @members (in their order)  */
++static GimpLayer *
++chop_group_members (GimpImage   *image,
++                    GList       *members,
++                    gboolean     plain,
++                    GError     **error)
++{
++  GimpLayer *top    = members->data;
++  GimpLayer *parent = gimp_layer_get_parent (top);
++  gint       index  = gimp_item_get_index (GIMP_ITEM (top));
++  GimpLayer *group  = GIMP_LAYER (gimp_group_layer_new (image));
++  gint       i      = 0;
++
++  if (plain)
++    {
++      /*  isolated: the merged layer composites as the layers did together  */
++      gimp_object_set_name (GIMP_OBJECT (group), gimp_object_get_name (top));
++      gimp_layer_set_mode (group, GIMP_LAYER_MODE_NORMAL, FALSE);
++    }
++  gimp_image_add_layer (image, group, parent, index, TRUE);
++
++  for (GList *m = members; m; m = m->next)
++    if (! gimp_image_reorder_item (image, m->data, GIMP_ITEM (group), i++, TRUE, NULL))
++      {
++        g_set_error (error, GIMP_ERROR, GIMP_FAILED,
++                     _("« %s » ne peut pas être déplacé (verrouillé ?)."),
++                     gimp_object_get_name (m->data));
++        return NULL;
++      }
++
++  return group;
++}
++
++GimpLayer *
++gimp_image_merge_selected_layers (GimpImage     *image,
++                                  GList         *layers,
++                                  GimpContext   *context,
++                                  GError       **error)
++{
++  GList     *members;
++  GList     *visible = NULL;
++  GimpLayer *group;
++  GimpLayer *result  = NULL;
++  gint       kind;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++  g_return_val_if_fail (error == NULL || *error == NULL, NULL);
++
++  if (gimp_image_get_floating_selection (image))
++    {
++      g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                           _("Ancrez d'abord la sélection flottante."));
++      return NULL;
++    }
++
++  members = chop_stack_members (image, layers, error);
++  if (! members)
++    return NULL;
++
++  /*  the hidden layers of the selection stay as they are  */
++  for (GList *m = members; m; m = m->next)
++    if (gimp_item_get_visible (m->data))
++      visible = g_list_append (visible, m->data);
++  g_list_free (members);
++
++  if (g_list_length (visible) < 2)
++    {
++      g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                           _("Sélectionnez au moins deux calques visibles à fusionner."));
++      g_list_free (visible);
++      return NULL;
++    }
++
++  for (GList *m = visible; m; m = m->next)
++    if (gimp_item_is_content_locked (m->data, NULL))
++      {
++        g_set_error (error, GIMP_ERROR, GIMP_FAILED,
++                     _("Le calque « %s » est verrouillé."),
++                     gimp_object_get_name (m->data));
++        g_list_free (visible);
++        return NULL;
++      }
++
++  kind = chopgimp_anim_merge_check (image, visible, error);
++  if (kind < 0)
++    {
++      g_list_free (visible);
++      return NULL;
++    }
++
++  gimp_set_busy (image->gimp);
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_IMAGE_LAYERS_MERGE,
++                               _("Fusionner les calques sélectionnés"));
++
++  {
++    gchar *name = g_strdup (gimp_object_get_name (visible->data));
++
++    group = chop_group_members (image, visible, TRUE, error);
++    if (group)
++      {
++        if (kind == 1)
++          result = chopgimp_anim_merge_frames (image, group);
++        else
++          result = gimp_image_merge_group_layer (image, GIMP_GROUP_LAYER (group));
++      }
++
++    /*  the name of the topmost layer, now free (not « … #1 »)  */
++    if (result)
++      gimp_item_rename (GIMP_ITEM (result), name, NULL);
++    g_free (name);
++  }
++
++  gimp_image_undo_group_end (image);
++  gimp_unset_busy (image->gimp);
++
++  if (! result)
++    {
++      /*  nothing half done  */
++      gimp_image_undo (image);
++      if (error && ! *error)
++        g_set_error_literal (error, GIMP_ERROR, GIMP_FAILED,
++                             _("La fusion a échoué."));
++    }
++  else
++    {
++      GList one = { result, NULL, NULL };
++
++      gimp_image_set_selected_layers (image, &one);
++    }
++
++  g_list_free (visible);
++
++  return result;
++}
++
++GimpLayer *
++gimp_image_group_selected_layers (GimpImage  *image,
++                                  GList      *layers,
++                                  GError    **error)
++{
++  GList     *members;
++  GimpLayer *group;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), NULL);
++  g_return_val_if_fail (error == NULL || *error == NULL, NULL);
++
++  members = chop_stack_members (image, layers, error);
++  if (! members)
++    return NULL;
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_LAYER_ADD,
++                               _("Grouper les calques"));
++  group = chop_group_members (image, members, FALSE, error);
++  gimp_image_undo_group_end (image);
++  g_list_free (members);
++
++  if (! group)
++    {
++      gimp_image_undo (image);
++      return NULL;
++    }
++
++  {
++    GList one = { group, NULL, NULL };
++
++    gimp_image_set_selected_layers (image, &one);
++  }
++
++  return group;
++}
++
++gint
++gimp_image_delete_hidden_layers (GimpImage *image)
++{
++  GList *all;
++  GList *doomed = NULL;
++  gint   n;
++
++  g_return_val_if_fail (GIMP_IS_IMAGE (image), 0);
++
++  all = gimp_image_get_layer_list (image);
++  for (GList *l = all; l; l = l->next)
++    {
++      GimpLayer *layer = l->data;
++      gboolean   inside = FALSE;
++
++      if (gimp_item_get_visible (GIMP_ITEM (layer)) || gimp_layer_is_floating_sel (layer))
++        continue;
++
++      for (GList *d = doomed; d && ! inside; d = d->next)
++        inside = gimp_viewable_is_ancestor (d->data, GIMP_VIEWABLE (layer));
++
++      /*  the animation shows and hides its cells, switches, bones…  */
++      if (! inside && ! chopgimp_anim_layer_is_driven (layer))
++        doomed = g_list_prepend (doomed, layer);
++    }
++  g_list_free (all);
++
++  n = g_list_length (doomed);
++  if (n == 0)
++    return 0;
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_IMAGE_ITEM_REMOVE,
++                               _("Supprimer les calques masqués"));
++  for (GList *d = doomed; d; d = d->next)
++    gimp_image_remove_layer (image, d->data, TRUE, NULL);
++  gimp_image_undo_group_end (image);
++
++  g_list_free (doomed);
++
++  return n;
++}
++
++
+ /* merging paths */
+ 
+ GimpPath *
+diff --git a/app/core/gimpimage-merge.h b/app/core/gimpimage-merge.h
+index f92a2c4..ca98cf3 100644
+--- a/app/core/gimpimage-merge.h
++++ b/app/core/gimpimage-merge.h
+@@ -39,5 +39,15 @@ GimpLayer   * gimp_image_flatten               (GimpImage      *image,
+                                                 GimpProgress   *progress,
+                                                 GError        **error);
+ 
++/*  ChopGimp 4.6.3  */
++GimpLayer   * gimp_image_merge_selected_layers (GimpImage      *image,
++                                                GList          *layers,
++                                                GimpContext    *context,
++                                                GError        **error);
++GimpLayer   * gimp_image_group_selected_layers (GimpImage      *image,
++                                                GList          *layers,
++                                                GError        **error);
++gint          gimp_image_delete_hidden_layers  (GimpImage      *image);
++
+ GimpPath    * gimp_image_merge_visible_paths   (GimpImage      *image,
+                                                 GError        **error);
 diff --git a/app/dialogs/image-new-dialog.c b/app/dialogs/image-new-dialog.c
 index aea2895..1a17a8e 100644
 --- a/app/dialogs/image-new-dialog.c

@@ -373,6 +373,20 @@ trajectoire en pointillés (un point par image).
   de 1000 px propose **Réduire à 50 %** ; le poids est mesuré sur 3 images réelles ; le
   flou de mouvement est sous **Avancé**.
 
+### Fusionner, grouper, faire le ménage (4.6.3)
+- **Ctrl+E** avec plusieurs calques sélectionnés : ils deviennent un seul calque, à la
+  place du plus haut (Calque > **Fusionner les calques sélectionnés**). Les calques
+  masqués de la sélection ne sont pas touchés. Un seul Ctrl+Z.
+- Avec des calques animés (ou une de leurs cellules) dans la sélection, la fusion se
+  fait **image par image** : le résultat est un calque animé dont chaque image montre
+  ce que montraient les calques fusionnés à cette image. Le mouvement est figé à
+  chaque début d'image. Un calque en mouvement seul, ou une pièce de pantin séparée
+  de son parent, n'est pas fusionné : un message l'explique.
+- **Ctrl+G** range les calques sélectionnés dans un nouveau groupe (une cellule :
+  tout son calque animé).
+- Calque > Supprimer > **Calques masqués** : retire les calques masqués, sauf les
+  cellules et tout ce que l'animation montre et cache.
+
 ### Animer du vectoriel
 « Animer du vectoriel », puis sélectionnez un objet avec l'outil Objet : chaque objet
 a ses clés (position, rotation, fond, contour, épaisseur, tracé progressif). Deux

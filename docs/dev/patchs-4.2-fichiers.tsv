@@ -101,6 +101,8 @@ app/core/gimpgrouplayer.c	T11
 app/core/gimpimage-color-profile.c	T20
 app/core/gimpimage-crop.c	T18
 app/core/gimpimage-flip.c	T18
+app/core/gimpimage-merge.c	T23
+app/core/gimpimage-merge.h	T23
 app/core/gimpimage-resize.c	T18
 app/core/gimpimage-rotate.c	T18
 app/core/gimpimage-scale.c	T18
@@ -118,6 +120,7 @@ app/core/gimpprojection.c	T11
 app/core/gimpprojection.h	T11
 app/core/gimptooloptions.c	T01
 app/core/meson.build	T11
+app/dialogs/about-dialog.c	T01
 app/dialogs/chopgimp-artboards-panel.c	T18
 app/dialogs/chopgimp-artboards-panel.h	T18
 app/dialogs/chopgimp-brushes-panel.c	T17
@@ -212,6 +215,7 @@ app/gegl/gimp-gegl.h	T11
 app/gegl/gimptilehandlervalidate.c	T11
 app/gegl/gimptilehandlervalidate.h	T11
 app/gegl/meson.build	T11
+app/gimp-version.c	T01
 app/gimpcoreapp.h	T01
 app/gui/chopgimp-autosave.c	T21
 app/gui/chopgimp-autosave.h	T21

@@ -109,6 +109,9 @@ Les paquets sont produits par GitHub Actions à chaque étiquette `v*`
 - **Calques de réglage** (15 réglages), **calques de remplissage**, **options de
   fusion « Si »**, **compositions de calques**, **instantanés**.
 - **Objets dynamiques** : Placer (lié ou incorporé), calques liés surveillés.
+- **Plusieurs calques à la fois (4.6.3)** : Ctrl+E fusionne les calques sélectionnés
+  (les masqués restent), Ctrl+G les range dans un groupe, Calque > Supprimer les
+  calques masqués.
 - **Outil Déplacement** : Maj+clic et rectangle pour plusieurs calques, un texte pris
   n'importe où dans son cadre, cadre de transformation.
 - **Effets rapides** : cache par calque (gardé dans le XCF), effets consécutifs en une
@@ -417,7 +420,7 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.6 | 4.6.0 : animation complète (ligne de temps façon montage, clés par propriété, vectoriel animé, pantin avancé, cycles, physique, synchronisation labiale, export en arrière-plan) ; effets et gros fichiers plus fluides ; mémoire |
+| 4.6 | 4.6.3 : Fusionner les calques sélectionnés (Ctrl+E à plusieurs, image par image pour les calques animés), Ctrl+G range les calques sélectionnés, Supprimer les calques masqués. 4.6.0 : animation complète (ligne de temps façon montage, clés par propriété, vectoriel animé, pantin avancé, cycles, physique, synchronisation labiale, export en arrière-plan) ; effets et gros fichiers plus fluides ; mémoire |
 | 4.5 | 4.5.2 : plantage « Effets de calque » corrigé, effets numérotés. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans
