@@ -3741,6 +3741,99 @@ try:
                         ("4.4.0 Espace de travail BD",
                          os.path.join(Gimp.sysconf_directory(), "workspaces", "bd.sessionrc"))]:
         report(os.path.exists(path), label, path)
+    try:
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report("windows-workspace-animation" in ui and "windows-workspace-bd" not in ui,
+               "4.6.1 Espace Animation dans le menu, espace BD masqué")
+    except Exception:
+        report(False, "4.5.3 Espaces masqués", traceback.format_exc().replace("\n", " | ")[:300])
+
+    # 4.5.4 — Fichier > Aplatir des affiches PDF… (plug-in chopgimp_aplatir)
+    try:
+        import hashlib
+        gi_ = __import__("gi")
+        gi_.require_version("Poppler", "0.18")
+        from gi.repository import Poppler
+        import cairo
+        adir = os.path.join(TMP, "aplatir")
+        import shutil
+        shutil.rmtree(adir, ignore_errors=True)
+        os.makedirs(os.path.join(adir, "sous"))
+        # A4, rectangle bleu visible, rectangle rouge dans un calque OCG masqué, texte Helvetica
+        cont = (b"q 0 0 1 rg 50 50 200 200 re f Q\n"
+                b"/OC /L1 BDC q 1 0 0 rg 300 500 200 200 re f Q EMC\n"
+                b"BT /F1 24 Tf 0 0 0 rg 50 750 Td (Affiche) Tj ET\n")
+        objs = [b"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] "
+                b"/D << /Order [5 0 R] /OFF [5 0 R] >> >> >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.276 841.89] /Contents 4 0 R "
+                b"/Resources << /Font << /F1 6 0 R >> /Properties << /L1 5 0 R >> >> >>",
+                b"<< /Length %d >>\nstream\n" % len(cont) + cont + b"endstream",
+                b"<< /Type /OCG /Name (Masque) >>",
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        pdf, offs = b"%PDF-1.5\n", []
+        for i, o in enumerate(objs, 1):
+            offs.append(len(pdf))
+            pdf += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+        x = len(pdf)
+        pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+        pdf += b"".join(b"%010d 00000 n \n" % o for o in offs)
+        pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+        src = os.path.join(adir, "sous", "affiche.pdf")
+        open(src, "wb").write(pdf)
+        h0 = hashlib.sha256(pdf).hexdigest()
+
+        def flatten():
+            return run("chopgimp-pdf-flatten", **{"run-mode": Gimp.RunMode.NONINTERACTIVE,
+                       "folder": Gio.File.new_for_path(adir), "scale": 50.0, "margin": 10.0,
+                       "suffix": "-plat"})
+        res = flatten()
+        st, out, nok = res.index(0), res.index(1), res.index(2)
+        dest = os.path.join(out or "", "sous", "affiche-plat.pdf")
+        report(st == Gimp.PDBStatusType.SUCCESS and nok == 1 and os.path.isfile(dest),
+               "4.5.4 Aplatir des affiches : PDF aplati (non interactif, sous-dossier, suffixe)",
+               "%s %s %s" % (st, out, nok))
+        doc = Poppler.Document.new_from_file(Gio.File.new_for_path(dest).get_uri(), None)
+        pg = doc.get_page(0)
+        wmm, hmm = [v * 25.4 / 72 for v in pg.get_size()]
+        report(abs(wmm - 125) < 0.2 and abs(hmm - 168.5) < 0.2,
+               "4.5.4 Aplatir : A4 à 50 % + marge 10 mm → 125 × 168,5 mm", "%.2f × %.2f" % (wmm, hmm))
+        pw, ph = pg.get_size()
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(pw) + 1, int(ph) + 1)
+        cr = cairo.Context(surf)
+        cr.set_source_rgb(1, 1, 1)
+        cr.paint()
+        pg.render_for_printing(cr)
+        surf.flush()
+        data, stride = surf.get_data(), surf.get_stride()
+
+        def bgr(px, py):   # coordonnées PDF (origine en bas)
+            i = int(ph - py) * stride + int(px) * 4
+            return tuple(data[i:i + 3])
+        m = 10 * 72 / 25.4
+        blue, hidden = bgr(m + 75, m + 75), bgr(m + 200, m + 300)
+        raw = open(dest, "rb").read()
+        flux = b"".join(zlib.decompress(mm_.group(1)) for mm_ in
+                        re.finditer(rb"stream\r?\n(x.*?)endstream", raw, re.S))
+        # le contenu masqué doit être supprimé, pas seulement recopié dans un calque éteint
+        report(blue[0] > 200 and blue[2] < 60 and min(hidden) > 240 and b"0 0 1 rg" in flux and
+               b"1 0 0 rg" not in flux and b"BDC" not in flux,
+               "4.5.4 Aplatir : calque masqué supprimé, visible gardé", "bleu %s, masqué %s" % (blue, hidden))
+        rap = open(os.path.join(out, "rapport.txt"), encoding="utf-8").read()
+        report(rap.startswith("Aplatissement : traces · photos : impression · échelle : 50 % · marge : 10 mm"
+                              " · suffixe : -plat") and "OK     sous/affiche.pdf  (210 × 297 mm → 125 × 168 mm)"
+               in rap and "remplacées : Helvetica" in rap and "Terminé : 1 aplatie(s), 0 échec(s), 1 avec" in rap,
+               "4.5.4 Aplatir : rapport.txt (même contenu que le script)", rap.replace("\n", " | ")[:300])
+        res2 = flatten()
+        report(res2.index(1) == out + "-2" and res2.index(2) == 1 and
+               hashlib.sha256(open(src, "rb").read()).hexdigest() == h0 and
+               os.path.exists(os.path.join(out, ".aplatir-affiches")),
+               "4.5.4 Aplatir : sortie jamais écrasée (-2), ancienne sortie ignorée, original intact",
+               "%s %s" % (res2.index(1), res2.index(2)))
+        ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
+        report("app.chopgimp-pdf-flatten" in ui, "4.5.4 Menu Fichier > Aplatir des affiches PDF…")
+    except Exception:
+        report(False, "4.5.4 Aplatir des affiches PDF", traceback.format_exc().replace("\n", " | ")[:500])
 
     # 4.5.0 — calques et objets (lot 1)
     def nobj(l):

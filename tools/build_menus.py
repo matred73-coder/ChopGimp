@@ -711,7 +711,8 @@ fichier = _F[:2] + \
          acts(["file-create-template"], 8), "Export") + \
     sec_(submenu("_Générer", [["chopgimp-generate-assets", "chopgimp-generator-toggle"],
                               ["python-fu-icon-generator"]], 8) +
-         submenu("_Automatisation", [["chopgimp-batch"]], 8)) + \
+         submenu("_Automatisation", [["chopgimp-batch"]], 8) +
+         acts(["chopgimp-pdf-flatten"], 8)) + \
     sec_([], "Send") + \
     sec_(acts(["file-copy-location", "file-show-in-file-manager"], 8), "Info") + \
     sec_(item_mac("file-quit", 8)) + _F[-1:]
@@ -773,8 +774,8 @@ espace = ["      <section>",
           '        <attribute name="label" translatable="no">_Espace de travail</attribute>',
           "        <section>"] + \
     ['          <item><attribute name="action">app.windows-workspace-%s</attribute></item>' % w
-     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration",
-               "animation", "bd"]] + \
+     for w in ["essentiel", "photographie", "peinture", "typographie", "illustration"] +
+              (["animation"] if MONTRER_ANIMATION else []) + (["bd"] if MONTRER_BD else [])] + \
     ["        </section>", "        <section>",
      '          <item><attribute name="action">app.windows-workspace-personnel</attribute></item>',
      '          <item><attribute name="action">app.windows-workspace-save</attribute></item>',
