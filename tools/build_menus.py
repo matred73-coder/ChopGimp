@@ -217,7 +217,11 @@ def pick(secs, marker):
 
 
 def acts(actions, indent):
-    return [" " * indent + '<item><attribute name="action">app.%s</attribute></item>' % a
+    # 4.6.2 : (action, libellé) pour un libellé propre au menu
+    return [" " * indent + ('<item><attribute name="label" translatable="no">%s</attribute>'
+                            '<attribute name="action">app.%s</attribute></item>' % (a[1], a[0])
+                            if isinstance(a, tuple) else
+                            '<item><attribute name="action">app.%s</attribute></item>' % a)
             for a in actions]
 
 
@@ -443,8 +447,14 @@ def top_menu(label, sections):
 # les réglages (pelure d'oignon, caméra) et l'import / export.
 # CHOPGIMP_NO_ANIM_MENU_SHORT=1 au moment de générer : menu complet 4.4.
 ANIMATION_MENU_COURT = not os.environ.get("CHOPGIMP_NO_ANIM_MENU_SHORT")
-animation_menu_court = top_menu("_Animation", [
-    ["dialogs-animation", "layers-anim-onion", "layers-anim-camera"],
+# 4.6.2 (audit, point 8) : en tête, la ligne de temps et l'espace Animation
+# (CHOPGIMP_NO_ANIM_MENU_TOP=1 au moment de générer : comme en 4.6.1)
+ANIM_MENU_TOP = not os.environ.get("CHOPGIMP_NO_ANIM_MENU_TOP")
+animation_menu_court = top_menu("_Animation", ([
+    [("dialogs-animation", "_Ligne de temps"),
+     ("windows-workspace-animation", "_Espace Animation (ligne de temps en bas)")],
+    ["layers-anim-onion", "layers-anim-camera"]] if ANIM_MENU_TOP else [
+    ["dialogs-animation", "layers-anim-onion", "layers-anim-camera"]]) + [
     ["chopgimp-anim-sound-import", "chopgimp-anim-import", "chopgimp-anim-export"]])
 
 animation_menu = animation_menu_court if ANIMATION_MENU_COURT else top_menu("_Animation", [
@@ -853,6 +863,10 @@ HOME = {
     "view-perspective-release": "_View",
     "view-perspective-grid-show": "_View",
 }
+# 4.6.2 : la ligne de temps et l'espace Animation, en tête du menu Animation
+if ANIM_MENU_TOP:
+    HOME["dialogs-animation"] = "_Animation"
+    HOME["windows-workspace-animation"] = "_Animation"
 
 
 def menu_of(block):

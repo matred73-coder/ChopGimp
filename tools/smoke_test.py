@@ -6424,7 +6424,9 @@ try:
         im8.delete()
 
         # 4. à 7. : l'interface (vérifiée au banc graphique) et ses interrupteurs
-        tip = re.search(r'CHOPGIMP_NO_SHORT_TIMELINE_TIP.*?_\(((?:\s*"[^"]*")+)\)', tl7, re.S)
+        # 4.6.2 : le texte court est dans GRID_TIP (affiché les 3 premières fois)
+        tip = re.search(r'#define GRID_TIP N_\(((?:\s*"[^"]*"\s*\\?)+)\)', tl7) or \
+            re.search(r'CHOPGIMP_NO_SHORT_TIMELINE_TIP.*?_\(((?:\s*"[^"]*")+)\)', tl7, re.S)
         tip = "".join(re.findall(r'"([^"]*)"', tip.group(1))) if tip else ""
         report("Ouvrez ou créez une image pour animer" in tl7 and "CHOPGIMP_NO_TIMELINE_NO_IMAGE" in tl7
                and '"image-new"' in tl7,
@@ -6599,6 +6601,137 @@ try:
                "4.6.2 Cadre du calque et poignées suivent le mouvement affiché (audit point 14)")
     except Exception:
         report(False, "4.6.2 Élément animé", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.6.2 — lot 2 (audit 4.6.1, section 4, points 3 à 11, et section 6) :
+    # clavier, pelure d'emblée, pantin, préréglages, boutons nommés, menu
+    # Animation, clic droit, propriétés utiles, poignée, barre allégée
+    try:
+        def acmd12(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def ptext12(it, name):
+            p = it.get_parasite(name)
+            return bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0") if p else ""
+
+        repo12 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        src12 = os.path.join(repo12, "build", "gimp-src", "app")
+
+        def src12_text(*parts):
+            return open(os.path.join(src12, *parts), encoding="utf-8").read()
+
+        tl12 = src12_text("widgets", "chopgimp-timeline.c")
+        au12 = src12_text("widgets", "chopgimp-animauto.c")
+        ev12 = src12_text("display", "gimpdisplayshell-tool-events.c")
+        an12 = src12_text("core", "chopgimp-animation.c")
+        wc12 = src12_text("actions", "windows-commands.c")
+
+        # point 3 : clavier (M = son raccourci habituel, Maj+M = repère ;
+        # ← → sur le canevas quand l'outil n'en fait rien)
+        report("CHOPGIMP_NO_ANIM_KEY_M" in tl12 and "Repères (Maj+M)" in tl12 and
+               "CHOPGIMP_NO_ANIM_CANVAS_ARROWS" in ev12 and "chopgimp_anim_step (image" in ev12,
+               "4.6.2 Clavier : M comme sur le canevas (Maj+M : repère), ← → sur le canevas")
+
+        # point 4 : pelure d'oignon active au premier calque image par image
+        im12 = Gimp.Image.new(320, 240, Gimp.ImageBaseType.RGB)
+        acmd12(im12, "new")
+        st12 = ptext12(im12, "chopgimp-animation")
+        report("onion=1" in st12 and "before=1" in st12 and "after=0" in st12 and
+               "CHOPGIMP_NO_ANIM_ONION_START" in an12,
+               "4.6.2 Pelure d'oignon active d'emblée (1 image avant)", st12[:60])
+        im12.delete()
+
+        # point 5 : pantin — « tronc », « _g », « _d », Cycle depuis une partie
+        # (même rangée dans un sous-groupe), message non bloquant
+        im12 = Gimp.Image.new(400, 400, Gimp.ImageBaseType.RGB)
+        acmd12(im12, "settings:24:0:47:0")
+        g12 = Gimp.GroupLayer.new(im12, "Bonhomme")
+        im12.insert_layer(g12, None, 0)
+        haut12 = Gimp.GroupLayer.new(im12, "Haut")
+        im12.insert_layer(haut12, g12, 0)
+        geo = {"tete": (170, 40, 60, 60), "tronc": (165, 100, 70, 120),
+               "bras_g": (130, 105, 35, 100), "bras_d": (235, 105, 35, 100),
+               "jambe_g": (170, 220, 30, 130), "jambe_d": (200, 220, 30, 130)}
+        parts12 = {}
+        for nm, (x, y, w, h) in geo.items():
+            l = Gimp.Layer.new(im12, nm, w, h, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im12.insert_layer(l, haut12 if nm == "tronc" else g12, 0)
+            l.set_offsets(x, y)
+            l.fill(Gimp.FillType.WHITE)
+            parts12[nm] = l
+        n12 = acmd12(im12, "cycle:0:0:24:1:1:25:20:0:0:1", parts12["bras_g"])
+        n12b = acmd12(im12, "cycle:0:0:24:1:1:25:20:0:0:1", parts12["tronc"])
+        report(n12 is not None and int(n12) >= 5 and n12b is not None and int(n12b) >= 5,
+               "4.6.2 Pantin : tronc, _g, _d reconnus ; Cycle depuis une partie (sous-groupe compris)",
+               "bras_g=%s tronc=%s" % (n12, n12b))
+        report("chopgimp_infobar_notice (display, text)" in tl12 and
+               "CHOPGIMP_NO_ANIM_NOTICE" in tl12,
+               "4.6.2 Messages de la ligne de temps (pantin…) dans la barre d'info, sans fenêtre")
+        im12.delete()
+
+        # point 6 : préréglages — un clic, durée réelle, « au début / ici »
+        report("CHOPGIMP_NO_ANIM_PRESET_CLICK" in au12 and "Au début du calque" in au12 and
+               '_("%d im.")' in au12 and "chopgimp_animauto_presets_at_start" in tl12,
+               "4.6.2 Préréglages : un clic applique, durée en images, au début du calque / ici")
+
+        # point 7 : boutons nommés, ligne « + Animer un calque… »
+        report('_("Animer « %s »")' in tl12 and "+ Animer un calque…" in tl12 and
+               "CHOPGIMP_NO_ANIM_NAMED_BUTTONS" in tl12 and "CHOPGIMP_NO_ANIM_ADD_ROW" in tl12,
+               "4.6.2 Boutons « Animer « calque » » et ligne permanente « + Animer un calque… »")
+
+        # point 8 : menu Animation (ligne de temps, espace en tête),
+        # ajustement de l'image, panneau Calques plus haut
+        import subprocess, tempfile
+        out12 = tempfile.mkdtemp()
+        raw12 = os.path.join(os.path.expanduser("~/.cache/chopgimp-dev/gimp-build/menus"))
+        top12 = ""
+        if os.path.isdir(raw12):
+            subprocess.run(["python3", os.path.join(repo12, "tools", "build_menus.py"), raw12, out12],
+                           capture_output=True)
+            ui12 = open(os.path.join(out12, "image-menu.ui"), encoding="utf-8").read()
+            a12 = ui12.find(">_Animation<")
+            top12 = ui12[a12:a12 + 600]
+        ws12 = open(os.path.join(repo12, "config", "workspaces", "animation.sessionrc"),
+                    encoding="utf-8").read()
+        report("app.dialogs-animation" in top12 and "app.windows-workspace-animation" in top12 and
+               top12.find("dialogs-animation") < top12.find("layers-anim-onion"),
+               "4.6.2 Menu Animation : Ligne de temps et Espace Animation en tête")
+        report("chopgimp_workspace_fit" in wc12 and "(position 170)" in ws12 and
+               "(preview-size 24)" in ws12,
+               "4.6.2 Espace Animation : image ajustée, panneau Calques d'au moins 4 lignes")
+
+        # point 9 : clic droit allégé (grisé masqué, menu selon la cible)
+        report("menu_tidy (menu, TRUE)" in tl12 and "z_cell" in tl12 and "z_key" in tl12 and
+               "Pantin automatique « %s »" in tl12 and "CHOPGIMP_NO_ANIM_MENU_SCOPE" in tl12,
+               "4.6.2 Clic droit : entrées grisées masquées, menu selon la cible, Pantin en tête")
+
+        # point 10 : propriétés utiles d'abord, « Toutes… »
+        report("CHOPGIMP_NO_ANIM_USEFUL_PROPS" in tl12 and '_("Toutes…")' in tl12 and
+               "prop_shown (p, &r" in tl12,
+               "4.6.2 Propriétés : Position et propriétés animées d'abord, « Toutes… »")
+
+        # point 11 : poignée visible au survol, zoom Ajuster par défaut
+        report("CHOPGIMP_NO_ANIM_HANDLE_HOVER" in tl12 and "p->hover_row" in tl12 and
+               "CHOPGIMP_NO_ANIM_AUTO_FIT" in tl12,
+               "4.6.2 Poignée de durée au survol, zoom Ajuster pour une séquence courte")
+
+        # section 6 : barre allégée, 1:1 automatique (½ au-delà de 4 Mpx),
+        # bandes vides masquées, solo / laisse au survol, infobulle discrète
+        im12 = Gimp.Image.new(320, 240, Gimp.ImageBaseType.RGB)
+        acmd12(im12, "new")
+        acmd12(im12, "set:prev=3")
+        p3 = "prev=3" in ptext12(im12, "chopgimp-animation")
+        acmd12(im12, "set:prev=0")
+        p0 = "prev=" not in ptext12(im12, "chopgimp-animation")
+        im12.delete()
+        report(p3 and p0 and "CHOPGIMP_NO_ANIM_AUTO_PREVIEW" in an12 and "4e6" in an12,
+               "4.6.2 Résolution de lecture automatique (½ au-delà de 4 Mpx), 1:1 au choix")
+        report("CHOPGIMP_NO_ANIM_SLIM_BAR" in tl12 and "CHOPGIMP_NO_ANIM_HIDE_BANDS" in tl12 and
+               "CHOPGIMP_NO_ANIM_ICONS_HOVER" in tl12 and "CHOPGIMP_NO_ANIM_TIP_FEW" in tl12,
+               "4.6.2 Barre allégée (rares dans Affichage ▾), bandes vides masquées, S / laisse au survol")
+    except Exception:
+        report(False, "4.6.2 Lot 2 (ergonomie)", traceback.format_exc().replace("\n", " | ")[:400])
 
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()

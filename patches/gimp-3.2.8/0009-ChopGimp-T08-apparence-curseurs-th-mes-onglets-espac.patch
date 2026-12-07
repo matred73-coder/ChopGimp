@@ -10,7 +10,7 @@ Content-Transfer-Encoding: 8bit
 Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
 ---
  app/actions/windows-actions.c    |  256 +++++++
- app/actions/windows-commands.c   |  434 ++++++++++++
+ app/actions/windows-commands.c   |  459 +++++++++++++
  app/actions/windows-commands.h   |   34 +
  app/dialogs/preferences-dialog.c |  143 ++++
  app/gui/themes.c                 |  157 +++++
@@ -19,7 +19,7 @@ Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
  app/widgets/gimpprefsbox.h       |    2 +
  libgimpwidgets/gimppropwidgets.c |   34 +
  libgimpwidgets/gimpspinscale.c   | 1104 +++++++++++++++++++++++++++++-
- 10 files changed, 2405 insertions(+), 26 deletions(-)
+ 10 files changed, 2430 insertions(+), 26 deletions(-)
 
 diff --git a/app/actions/windows-actions.c b/app/actions/windows-actions.c
 index 88d6220..4396607 100644
@@ -331,7 +331,7 @@ index 88d6220..4396607 100644
  }
  
 diff --git a/app/actions/windows-commands.c b/app/actions/windows-commands.c
-index 9bd6798..a2c9aa0 100644
+index 9bd6798..b4eaf10 100644
 --- a/app/actions/windows-commands.c
 +++ b/app/actions/windows-commands.c
 @@ -22,11 +22,14 @@
@@ -349,7 +349,7 @@ index 9bd6798..a2c9aa0 100644
  #include "config/gimpguiconfig.h"
  
  #include "core/gimp.h"
-@@ -34,11 +37,19 @@
+@@ -34,11 +37,20 @@
  
  #include "widgets/gimpactiongroup.h"
  #include "widgets/gimpdialogfactory.h"
@@ -365,11 +365,12 @@ index 9bd6798..a2c9aa0 100644
  
  #include "display/gimpdisplay.h"
  #include "display/gimpdisplayshell.h"
++#include "display/gimpdisplayshell-scale.h"
 +#include "display/gimpimagewindow.h"
  
  #include "dialogs/dialogs.h"
  
-@@ -66,6 +77,282 @@ windows_hide_docks_cmd_callback (GimpAction *action,
+@@ -66,6 +78,306 @@ windows_hide_docks_cmd_callback (GimpAction *action,
                    NULL);
  }
  
@@ -420,6 +421,27 @@ index 9bd6798..a2c9aa0 100644
 +}
 +
 +/*  ChopGimp: Fenêtres > Espace de travail  */
++/*  ChopGimp 4.6.2: the image fits the window once the panels are placed
++ *  (cut off before, by the bottom timeline of « Animation »)
++ */
++static gboolean
++chopgimp_workspace_fit (gpointer data)
++{
++  Gimp  *gimp    = data;
++  GList *windows = gimp_get_image_windows (gimp);
++
++  for (GList *l = windows; l; l = l->next)
++    {
++      GimpDisplayShell *shell = gimp_image_window_get_active_shell (l->data);
++
++      if (shell && gimp_display_get_image (shell->display))
++        gimp_display_shell_scale_fit_in (shell);
++    }
++  g_list_free (windows);
++
++  return G_SOURCE_REMOVE;
++}
++
 +void
 +windows_workspace_cmd_callback (GimpAction *action,
 +                                GVariant   *value,
@@ -468,6 +490,9 @@ index 9bd6798..a2c9aa0 100644
 +  g_list_free (windows);
 +
 +  g_object_unref (file);
++
++  if (! g_getenv ("CHOPGIMP_NO_WORKSPACE_FIT"))
++    g_timeout_add (400, chopgimp_workspace_fit, gimp);
 +}
 +
 +/*  ChopGimp: the current arrangement of the panels into @file  */
@@ -652,7 +677,7 @@ index 9bd6798..a2c9aa0 100644
  void
  windows_use_single_window_mode_cmd_callback (GimpAction *action,
                                               GVariant   *value,
-@@ -232,3 +519,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
+@@ -232,3 +544,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
  
    g_object_unref (info);
  }

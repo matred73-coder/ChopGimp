@@ -219,38 +219,55 @@ l'impression offset.
 
 ## 5 bis. Animer (4.6)
 
-Tout se fait dans la **ligne de temps**, en bas de la fenêtre. Le menu Animation ne
-sert qu'à la pelure d'oignon, la caméra, l'import (son, GIF, PNG animé) et l'export.
+Tout se fait dans la **ligne de temps**, en bas de la fenêtre. Le menu Animation
+commence par **Ligne de temps** et **Espace Animation** ; il donne ensuite la pelure
+d'oignon, la caméra, l'import (son, GIF, PNG animé) et l'export.
 
 ### Préparer l'écran
-Fenêtres > Espace de travail > **Animation** : la ligne de temps s'ancre en bas, sur
-toute la largeur (tirez sa poignée pour la hauteur). Si elle est fermée : Fenêtres >
-Animation. Chaque calque animé occupe **une ligne** ; sa couleur dit son type :
+Animation > **Espace Animation** : la ligne de temps s'ancre en bas, sur toute la
+largeur (tirez sa poignée pour la hauteur), le panneau Calques garde au moins 4 lignes,
+et l'image est ajustée à la fenêtre (comme après tout changement d'espace). Si la
+ligne de temps est fermée : Animation > **Ligne de temps**. Chaque calque animé occupe **une ligne** ; sa couleur dit son type :
 bleu = image par image, vert = mouvement, violet = vectoriel, orange = texte.
 
 ### Une seule barre
 Tout tient sur une barre au-dessus de la grille :
-- transport (début, clé précédente, image précédente, lire, arrêter…, boucle ⟳,
-  aller-retour ⇄, feuilleter), **Image**, temps, **i/s**, **● Enreg.**, **1:1** ;
+- transport (début, image précédente, lire, image suivante, fin, boucle ⟳), **Image**,
+  temps, **i/s**, **● Enreg.** ;
 - **+ Calque ▾** : **Animer ce calque**, calque animé, brouillon, convertir le calque
   sélectionné, substitution (aussi au clic droit dans la ligne de temps) ;
 - **Ajouter ▾** : Animer ce calque, puis Mouvement, Effets, Caméra, Son, Pose,
   Automatismes, Préréglages, Contrôleurs, chacun en sous-menu (‹ pour revenir) ;
 - **◐** pelure d'oignon, **Affichage ▾** (pivots et trajectoires, marges de sécurité,
-  lecture en cache, **plage de lecture**, **Ajuster** : toute la plage dans la vue) ;
+  lecture en cache, **plage de lecture**, **Ajuster** : toute la plage dans la vue, et
+  la ligne **Lecture** : clé précédente / suivante, arrêter, aller-retour ⇄, feuilleter,
+  résolution **Auto** — ½ au-delà de 4 Mpx — puis 1:1, ½, ¼ ; raccourcis inchangés) ;
 - le zoom horizontal, à droite.
 
 Les propriétés se déplient sous chaque calque avec **▸**, comme dans After Effects :
 nom, **valeur** (un clic dessus pour la taper : une clé est posée à l'image courante)
-et **⏱** ; leurs clés sont sur la même ligne de la grille. Les effets animés et la
+et **⏱** ; leurs clés sont sur la même ligne de la grille. Seules **Position** et les
+propriétés déjà animées se déplient ; **Toutes…** (sur la ligne du calque) montre les
+autres (échelle, rotation, opacité, pivot, mode), **Moins** les replie. Les effets animés et la
 caméra (centre du cadre, zoom, rotation) ont aussi leurs sous-lignes. Les images
 (nouvelle, dupliquer, supprimer, insérer, retirer) sont au clic droit sur une cellule.
-Le **clic droit** commence par les actions courantes : **Animer ce calque**, puis
-Mouvement, Effets animés, Préréglages, Caméra, Son (ouvrent la page d'Ajouter ▾).
+Le **clic droit** ne montre que ce qui sert là où l'on clique (les entrées grisées sont
+masquées) : sur une **cellule**, les images ; sur une **clé**, les clés et passages ;
+dans la **zone vide**, Animer ce calque, Mouvement, Effets, Préréglages, Caméra, Son, la
+plage, les nouveaux calques ; sur le **nom** d'une ligne, tout ce qui concerne la ligne.
+Avec un groupe sélectionné, **Pantin automatique « groupe »** vient en tête.
+Sous les lignes, **+ Animer un calque…** liste les calques pas encore animés.
+Les boutons nomment leur cible : **Animer « Personnage »**. Le **S** (solo) et la laisse
+◎ n'apparaissent qu'au survol de la ligne (ou s'ils sont actifs) ; les bandes Scènes et
+Repères n'apparaissent qu'une fois une scène ou un repère créé (clic droit > Nouveau
+repère ici, ou **Maj+M**). Les messages s'affichent dans la barre au-dessus de l'image,
+sans fenêtre à fermer.
 La ligne du **calque actif** est surlignée (bandeau bleu, nom en gras) ; s'il n'est pas
 encore animé, son nom s'affiche sous les lignes (« Calque actif : … (pas animé) ») :
 vérifiez-le avant d'animer. L'infobulle de la grille résume les gestes en 4 lignes ;
-sans image ouverte, la ligne de temps propose **Nouvelle image…**.
+sans image ouverte, la ligne de temps propose **Nouvelle image…**. L'infobulle de la grille
+ne s'affiche sur les cellules qu'aux 3 premières ouvertures, ensuite sur la règle.
+Une séquence courte remplit la largeur de la grille dès l'ouverture (zoom Ajuster).
 Pour retrouver l'ancienne disposition (barre de propriétés et quatre rangées) :
 lancer ChopGimp avec `CHOPGIMP_NO_TIMELINE_COMPACT=1`.
 
@@ -266,12 +283,16 @@ Sur une image sans animation, trois gros boutons s'affichent au milieu de la gri
 2. **Alt+N** : nouvelle image vide (**Maj+Alt+N** : la dupliquer) ; le dessin
    précédent apparaît en transparence. Ces raccourcis marchent aussi quand le
    curseur est sur le canevas.
-3. **Alt+O** ou le bouton ◐ : pelure d'oignon (nombre d'images, couleurs).
-4. **Espace** : lire / arrêter. ← → : image par image.
+3. La pelure d'oignon (1 image avant) est active dès le premier calque image par
+   image ; **Alt+O** ou ◐ pour la masquer ou la régler (nombre d'images, couleurs).
+4. **Espace** : lire / arrêter. **← →** : image par image, aussi avec le pointeur sur
+   le canevas quand l'outil ne s'en sert pas (pinceau, gomme… ; pas Déplacement ni
+   sélection). Les lettres des outils (V, M, B…) font la même chose dans la ligne de
+   temps que sur le canevas ; repère : **Maj+M**.
 Clic droit sur une cellule ▮ : exposer en 2 ou en 3, dupliquer, inverser, répéter,
 brouillon (bleu, jamais exporté), convertir, substitution.
-**Durée d'une image** : glissez la petite poignée au bout de sa cellule (le pointeur
-devient ↔) ; les images suivantes se décalent (une seule annulation). Raccourcie, la
+**Durée d'une image** : glissez la poignée au bout de sa cellule (blanche, bien
+visible au survol de la ligne ; le pointeur devient ↔) ; les images suivantes se décalent (une seule annulation). Raccourcie, la
 dernière image laisse une cellule vide : le calque disparaît ensuite. Clic droit >
 **Prolonger jusqu'à la fin de la séquence**. Quand la séquence s'allonge (règle, Fin
 de la plage), ChopGimp propose de prolonger la dernière image des calques qui
@@ -347,9 +368,15 @@ nets, même pliés par des os.
    pour les cheveux ou une queue, étirement).
 4. Clic droit sur la ligne : **Cycle** (marche, course, saut, respiration ; vue de
    face ou de profil), **Bibliothèque de poses**, **Synchronisation labiale** sur le son.
+   Le Cycle retrouve le pantin depuis n'importe quelle partie. Noms reconnus : tronc,
+   torse, corps, buste, tête, bras, avant-bras, main, cuisse, jambe, pied, avec
+   « gauche / droit », « _g / _d », « -g / -d », « .g / .d » (ou _l / _r, left / right).
 
 ### Effets tout faits
 - **Ajouter ▾ > Préréglages** : fondu, glissement, zoom, rebond, secousse, pulsation…
+  **Un clic** l'applique au calque sélectionné, **au début du calque** (ou **ici**, à
+  l'image courante) ; sa durée réelle est affichée en images à droite (Durée 0 = durée
+  propre). On peut aussi le glisser sur la ligne d'un calque, à l'image voulue.
 - Clic droit sur une ligne : **Physique** (chute, rebonds), **Tremblement / oscillation**,
   **Texte animé** (lettre par lettre, machine à écrire…), **Occurrence** (réutiliser une
   animation ailleurs avec un décalage).

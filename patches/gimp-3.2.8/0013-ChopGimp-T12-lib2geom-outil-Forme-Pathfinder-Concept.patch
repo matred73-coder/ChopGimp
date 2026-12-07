@@ -6202,7 +6202,7 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..c0734b7
+index 0000000..8f546c9
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
 @@ -0,0 +1,4368 @@
@@ -10135,7 +10135,7 @@ index 0000000..c0734b7
 +          else if (! strcmp (kv[i], "cache")) s.cache        = atoi (eq) != 0;
 +          else if (! strcmp (kv[i], "before")) s.before      = CLAMP (atoi (eq), 0, 10);
 +          else if (! strcmp (kv[i], "after")) s.after        = CLAMP (atoi (eq), 0, 10);
-+          else if (! strcmp (kv[i], "prev"))  s.preview      = CLAMP (atoi (eq), 0, 2);
++          else if (! strcmp (kv[i], "prev"))  s.preview      = CLAMP (atoi (eq), 0, 3);
 +        }
 +      g_strfreev (kv);
 +      chopgimp_anim_set_settings (image, &s);

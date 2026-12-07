@@ -166,10 +166,15 @@ def workspace_books(name):
     if name == "animation":
         # 4.6.0 : la ligne de temps est dans la zone d'ancrage du bas, sur
         # toute la largeur (voir BOTTOM) ; à droite couleurs, brosses, calques
+        # 4.6.2 (audit, point 8) : le panneau Calques garde au moins 4 lignes
+        # (groupe des couleurs plus bas, vignettes de 24 px) ;
+        # CHOPGIMP_NO_ANIM_LAYERS_ROOM=1 au moment de générer : comme en 4.6.1
+        room = not os.environ.get("CHOPGIMP_NO_ANIM_LAYERS_ROOM")
         return (book(None, [dockable("gimp-color-editor"), dockable("gimp-palette-editor"),
                             dockable("gimp-brush-grid"), dockable("gimp-mypaint-brush-grid")]),
-                book(300, [dockable("gimp-layer-list", tab="name", preview=32),
-                           dockable("gimp-undo-history")]),
+                book(170 if room else 300,
+                     [dockable("gimp-layer-list", tab="name", preview=24 if room else 32),
+                      dockable("gimp-undo-history")]),
                 "")
     if name == "bd":
         # 4.4.0 : mode BD : planches (plans de travail), encrage, lettrage
@@ -183,7 +188,8 @@ def workspace_books(name):
 
 
 # 4.6.0 : zone d'ancrage du bas (pleine largeur) : panneaux et hauteur
-BOTTOM = {"animation": ([dockable("chopgimp-animation")], 300)}
+BOTTOM = {"animation": ([dockable("chopgimp-animation")],
+                        260 if not os.environ.get("CHOPGIMP_NO_ANIM_LAYERS_ROOM") else 300)}
 
 
 def bottom_dock(workspace):

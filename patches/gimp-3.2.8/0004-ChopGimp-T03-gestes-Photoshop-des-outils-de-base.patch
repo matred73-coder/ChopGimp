@@ -5,11 +5,11 @@ Subject: [PATCH 04/24] ChopGimp T03: gestes Photoshop des outils de base
 
 Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 0099, 0100.
 ---
- app/actions/tools-actions.c                |  95 ++++++-
+ app/actions/tools-actions.c                |  95 +++++-
  app/actions/tools-commands.h               |   9 +
  app/display/gimpdisplayshell-cursor.c      |  39 ++-
  app/display/gimpdisplayshell-cursor.h      |   4 +
- app/display/gimpdisplayshell-tool-events.c | 306 ++++++++++++++++++---
+ app/display/gimpdisplayshell-tool-events.c | 320 ++++++++++++++++++---
  app/display/gimpdisplayshell.h             |   6 +
  app/tools/gimpmagnifytool.c                |  12 +-
  app/tools/gimpselectiontool.c              |  50 +++-
@@ -17,8 +17,8 @@ Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 009
  app/widgets/gimpcontainertreeview.c        |  17 ++
  app/widgets/gimpdevicemanager.c            |  22 ++
  app/widgets/gimpmenu.c                     |  28 ++
- app/widgets/gimptoolbutton.c               |  79 +++++-
- 13 files changed, 623 insertions(+), 58 deletions(-)
+ app/widgets/gimptoolbutton.c               |  79 ++++-
+ 13 files changed, 637 insertions(+), 58 deletions(-)
 
 diff --git a/app/actions/tools-actions.c b/app/actions/tools-actions.c
 index 9efa957..c55bfdc 100644
@@ -258,7 +258,7 @@ index c97570a..91a996d 100644
  
  
 diff --git a/app/display/gimpdisplayshell-tool-events.c b/app/display/gimpdisplayshell-tool-events.c
-index 40d8bb7..dea16ee 100644
+index 40d8bb7..cd87cf7 100644
 --- a/app/display/gimpdisplayshell-tool-events.c
 +++ b/app/display/gimpdisplayshell-tool-events.c
 @@ -17,7 +17,10 @@
@@ -525,7 +525,28 @@ index 40d8bb7..dea16ee 100644
                }
            }
  
-@@ -1170,7 +1300,7 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
+@@ -1116,6 +1246,20 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
+                                                               kevent,
+                                                               display);
+ 
++                /*  ChopGimp 4.6.2: ← → change the frame of an animation
++                 *  when the tool has no use for them (painting…), like Krita
++                 */
++                if (! return_val &&
++                    (kevent->keyval == GDK_KEY_Left || kevent->keyval == GDK_KEY_Right) &&
++                    ! (kevent->state & (gimp_get_all_modifiers_mask () & ~GDK_SHIFT_MASK)) &&
++                    chopgimp_anim_has_animation (image) &&
++                    ! g_getenv ("CHOPGIMP_NO_ANIM_CANVAS_ARROWS"))
++                  {
++                    chopgimp_anim_step (image, kevent->keyval == GDK_KEY_Left ? -1 : 1,
++                                        (kevent->state & GDK_SHIFT_MASK) != 0);
++                    return_val = TRUE;
++                  }
++
+                 if (! return_val)
+                   {
+                     GimpControllerManager *controller_manager;
+@@ -1170,7 +1314,7 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
  
              tool_manager_oper_update_active (gimp,
                                               &image_coords, state,
@@ -534,7 +555,7 @@ index 40d8bb7..dea16ee 100644
                                               display);
            }
        }
-@@ -1262,7 +1392,15 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
+@@ -1262,7 +1406,15 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
                {
                case GDK_KEY_space:
                case GDK_KEY_KP_Space:
@@ -551,7 +572,7 @@ index 40d8bb7..dea16ee 100644
                    {
                      shell->button1_release_pending = TRUE;
                      shell->space_release_pending   = FALSE;
-@@ -1303,7 +1441,7 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
+@@ -1303,7 +1455,7 @@ gimp_display_shell_canvas_tool_events (GtkWidget        *canvas,
  
              tool_manager_oper_update_active (gimp,
                                               &image_coords, state,
@@ -560,7 +581,7 @@ index 40d8bb7..dea16ee 100644
                                               display);
            }
        }
-@@ -1720,6 +1858,11 @@ gimp_display_shell_check_device_cursor (GimpDisplayShell *shell)
+@@ -1720,6 +1872,11 @@ gimp_display_shell_check_device_cursor (GimpDisplayShell *shell)
    shell->draw_cursor = (current_device && ! gimp_device_info_has_cursor (current_device));
  }
  
@@ -572,7 +593,7 @@ index 40d8bb7..dea16ee 100644
  static void
  gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
                                      const GdkEvent   *event,
-@@ -1729,7 +1872,8 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
+@@ -1729,7 +1886,8 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
  {
    GimpModifierAction mod_action = shell->mod_action;
  
@@ -582,7 +603,7 @@ index 40d8bb7..dea16ee 100644
      {
        /* XXX The space actions are still hard-coded (instead of
         * customizable throguh GimpModifiersManager). It might be
-@@ -1760,6 +1904,8 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
+@@ -1760,6 +1918,8 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
    shell->scroll_last_y     = y;
    shell->rotate_drag_angle = shell->rotate_angle;
  
@@ -591,7 +612,7 @@ index 40d8bb7..dea16ee 100644
    switch (mod_action)
      {
      case GIMP_MODIFIER_ACTION_ROTATING:
-@@ -1829,8 +1975,13 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
+@@ -1829,8 +1989,13 @@ gimp_display_shell_start_scrolling (GimpDisplayShell *shell,
      case GIMP_MODIFIER_ACTION_PANNING:
      case GIMP_MODIFIER_ACTION_ACTION:
      case GIMP_MODIFIER_ACTION_NONE:
@@ -607,7 +628,7 @@ index 40d8bb7..dea16ee 100644
        break;
      }
  }
-@@ -1865,6 +2016,8 @@ gimp_display_shell_stop_scrolling (GimpDisplayShell *shell,
+@@ -1865,6 +2030,8 @@ gimp_display_shell_stop_scrolling (GimpDisplayShell *shell,
    shell->scroll_last_y     = 0;
    shell->rotate_drag_angle = 0.0;
  
@@ -616,7 +637,7 @@ index 40d8bb7..dea16ee 100644
    /* We may have ungrabbed the pointer when space was released while
     * mouse was down, to be able to catch a GDK_BUTTON_RELEASE event.
     */
-@@ -1883,7 +2036,8 @@ gimp_display_shell_handle_scrolling (GimpDisplayShell *shell,
+@@ -1883,7 +2050,8 @@ gimp_display_shell_handle_scrolling (GimpDisplayShell *shell,
    gboolean           size_update_pos = TRUE;
    gdouble            size_multiplier = 1.0;
  
@@ -626,7 +647,7 @@ index 40d8bb7..dea16ee 100644
      {
        state &= gimp_get_all_modifiers_mask ();
  
-@@ -1947,6 +2101,26 @@ gimp_display_shell_handle_scrolling (GimpDisplayShell *shell,
+@@ -1947,6 +2115,26 @@ gimp_display_shell_handle_scrolling (GimpDisplayShell *shell,
            size = (gint) (sqrt (pow ((x - shell->scroll_start_x) / shell->scale_x, 2) +
                                 pow ((y - shell->scroll_start_y) / shell->scale_y, 2)));
  
@@ -653,7 +674,7 @@ index 40d8bb7..dea16ee 100644
            /* TODO: different logics with "lock brush to view". */
            /* TODO 2: scale aware? */
            action = gimp_tool_control_get_action_pixel_size (active_tool->control);
-@@ -2073,23 +2247,13 @@ gimp_display_shell_space_pressed (GimpDisplayShell *shell,
+@@ -2073,23 +2261,13 @@ gimp_display_shell_space_pressed (GimpDisplayShell *shell,
        break;
  
      case GIMP_SPACE_BAR_ACTION_PAN:
@@ -684,7 +705,7 @@ index 40d8bb7..dea16ee 100644
        break;
  
      case GIMP_SPACE_BAR_ACTION_MOVE:
-@@ -2133,7 +2297,31 @@ gimp_display_shell_released (GimpDisplayShell *shell,
+@@ -2133,7 +2311,31 @@ gimp_display_shell_released (GimpDisplayShell *shell,
        break;
  
      case GIMP_SPACE_BAR_ACTION_PAN:
@@ -717,7 +738,7 @@ index 40d8bb7..dea16ee 100644
        break;
  
      case GIMP_SPACE_BAR_ACTION_MOVE:
-@@ -2166,6 +2354,42 @@ gimp_display_shell_released (GimpDisplayShell *shell,
+@@ -2166,6 +2368,42 @@ gimp_display_shell_released (GimpDisplayShell *shell,
    shell->button1_release_pending = FALSE;
  }
  
@@ -760,7 +781,7 @@ index 40d8bb7..dea16ee 100644
  static gboolean
  gimp_display_shell_tab_pressed (GimpDisplayShell  *shell,
                                  const GdkEventKey *kevent)
-@@ -2211,6 +2435,14 @@ gimp_display_shell_tab_pressed (GimpDisplayShell  *shell,
+@@ -2211,6 +2449,14 @@ gimp_display_shell_tab_pressed (GimpDisplayShell  *shell,
        return FALSE;
      }
  #endif
@@ -775,7 +796,7 @@ index 40d8bb7..dea16ee 100644
    else
      {
        gimp_ui_manager_activate_action (manager, "windows",
-@@ -2265,7 +2497,7 @@ gimp_display_shell_update_focus (GimpDisplayShell *shell,
+@@ -2265,7 +2511,7 @@ gimp_display_shell_update_focus (GimpDisplayShell *shell,
    if (image_coords)
      tool_manager_oper_update_active (gimp,
                                       image_coords, state,
@@ -784,7 +805,7 @@ index 40d8bb7..dea16ee 100644
                                       shell->display);
  }
  
-@@ -2563,7 +2795,7 @@ gimp_display_triggers_context_menu (const GdkEvent   *event,
+@@ -2563,7 +2809,7 @@ gimp_display_triggers_context_menu (const GdkEvent   *event,
            if (! ui_manager)
              {
                ui_manager = shell->popup_manager;
