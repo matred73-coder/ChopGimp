@@ -150,9 +150,17 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
 | **PDF/X, TIFF CMJN** | Fichier > Exporter > Exporter pour l'imprimeur… | Voir [Imprimer en CMJN](#5-imprimer-en-cmjn). |
 | **XCF** | Fichier > Enregistrer (Ctrl+S) | Le format natif garde tout : objets, effets, plans, grille. Un GIMP standard l'ouvre et y voit les pixels. |
 
-### Aplatir des affiches PDF (4.5.4)
+### Préparer des PDF (4.5.8)
 
-Fichier > **Aplatir des affiches PDF…** traite tout un dossier de PDF (sous-dossiers compris, même arborescence en sortie) : les calques visibles sont fusionnés, les calques masqués disparaissent, le texte passe en tracés (ou la page en image, au dpi choisi). Échelle en % (proportions gardées), marge blanche en mm, photos intactes ou réduites pour l'écran, suffixe facultatif (« affiche.pdf → affiche-aplatie.pdf »). Les originaux ne sont jamais modifiés : les résultats vont dans un sous-dossier (« aplaties », sinon « aplaties-2 »…) qui ne sera jamais retraité, avec un `rapport.txt` (tailles avant / après, échecs, polices non incluses remplacées) affiché à la fin. La case « Ouvrir les résultats dans ChopGimp » ouvre les 20 premiers. Nécessite Ghostscript (inclus dans le paquet Linux) : sinon la commande se dit indisponible.
+Fichier > **Préparer des PDF…** (ex-« Aplatir des affiches PDF… », 4.5.4) traite tout un dossier de PDF (sous-dossiers compris, même arborescence en sortie) : les calques visibles sont fusionnés, les calques masqués disparaissent (case « Supprimer les calques masqués »), le texte passe en tracés (ou la page en image, au dpi choisi). La fenêtre montre à droite l'aperçu de la 1re page du 1er PDF dans le format choisi.
+
+- **Préréglage** (en haut) : rappelle un jeu de réglages ; « Enregistrer… » garde les réglages actuels sous un nom, « Supprimer » retire un préréglage personnel. Fournis : « Affiches A3 imprimeur » (A3, ajuster, fond perdu 3 mm, traits de coupe, CMJN), « Web 1080 px » (JPG de 1080 px de grand côté, sans PDF), « Archive A4 gris ».
+- **Taille** : garder la taille d'origine (échelle en %) ou harmoniser vers un format (A5 à A0, B1, affiches 40 × 60, 60 × 80, 120 × 176 cm, sur mesure en mm). *Ajuster* montre toute la page avec des bandes (blanches, noires ou de la couleur choisie) ; *Remplir* couvre tout le format et rogne ce qui dépasse. Orientation automatique (celle de chaque original), portrait ou paysage ; position centre, haut ou bas.
+- **Marges et impression** : marge en mm (autour en taille d'origine, à l'intérieur du format sinon) ; fond perdu de 0 à 10 mm : ce qui touche le bord est légèrement agrandi pour déborder (perte au bord au plus égale au fond perdu), bandes et marges sont prolongées ; traits de coupe aux coins (le PDF grandit de 7 mm de chaque côté au-delà du fond perdu).
+- **Contenu** : tracés ou image ; qualité des photos ; couleurs gardées, niveaux de gris ou CMJN avec le **profil ICC** de l'imprimeur : profils de Ghostscript, du système, de `~/.local/share/color/icc`, ou « Autre fichier .icc… » ; toutes les pages ou la première seulement.
+- **Sortie** : sous-dossier créé dans le dossier des PDF (« prepares », jamais écrasé : « prepares-2 »…), suffixe facultatif ; PDF et/ou images PNG, JPG (résolution en dpi ou plus grand côté en pixels) ; un seul PDF multipage ; planche contact A4 de miniatures ; ouvrir les résultats dans ChopGimp (20 au plus).
+
+Les originaux ne sont jamais modifiés ; un `rapport.txt` (réglages, tailles avant / après, échecs, polices non incluses remplacées) est écrit dans la sortie et affiché à la fin. Nécessite Ghostscript (inclus dans le paquet Linux et l'installateur Windows) : sinon la commande se dit indisponible.
 
 ## 5. Imprimer en CMJN
 

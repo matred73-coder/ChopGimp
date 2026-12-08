@@ -3831,9 +3831,176 @@ try:
                "4.5.4 Aplatir : sortie jamais écrasée (-2), ancienne sortie ignorée, original intact",
                "%s %s" % (res2.index(1), res2.index(2)))
         ui = open(os.path.join(Gimp.data_directory(), "menus", "image-menu.ui"), encoding="utf-8").read()
-        report("app.chopgimp-pdf-flatten" in ui, "4.5.4 Menu Fichier > Aplatir des affiches PDF…")
+        report("app.chopgimp-pdf-prepare" in ui and "app.chopgimp-pdf-flatten" not in ui and
+               pdb.lookup_procedure("chopgimp-pdf-flatten") is not None,
+               "4.5.8 Menu Fichier > Préparer des PDF… (chopgimp-pdf-flatten gardé hors menu)")
     except Exception:
         report(False, "4.5.4 Aplatir des affiches PDF", traceback.format_exc().replace("\n", " | ")[:500])
+
+    # 4.5.8 — Fichier > Préparer des PDF… (chopgimp_aplatir) : formats, fond perdu,
+    # traits de coupe, gris / CMJN, PNG, PDF regroupé, planche contact, préréglages
+    try:
+        import hashlib
+        import struct as struct_
+        gi_ = __import__("gi")
+        gi_.require_version("Poppler", "0.18")
+        from gi.repository import Poppler
+        import cairo
+        import shutil
+        pdir = os.path.join(TMP, "preparer")
+        shutil.rmtree(pdir, ignore_errors=True)
+        os.makedirs(os.path.join(pdir, "p"))
+        os.makedirs(os.path.join(pdir, "l"))
+        # A4 portrait (bleu en bas à gauche, texte en haut) et la même page en paysage
+        cont = (b"q 0 0 1 rg 50 50 200 200 re f Q\n"
+                b"BT /F1 24 Tf 0 0 0 rg 50 750 Td (Affiche) Tj ET\n")
+
+        def mkpdf(box):
+            objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+                    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s] /Contents 4 0 R "
+                    b"/Resources << /Font << /F1 5 0 R >> >> >>" % box,
+                    b"<< /Length %d >>\nstream\n" % len(cont) + cont + b"endstream",
+                    b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+            pdf, offs = b"%PDF-1.5\n", []
+            for i, o in enumerate(objs, 1):
+                offs.append(len(pdf))
+                pdf += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+            x = len(pdf)
+            pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+            pdf += b"".join(b"%010d 00000 n \n" % o for o in offs)
+            pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+            return pdf
+        srcs = {os.path.join(pdir, "p", "affiche.pdf"): mkpdf(b"595.276 841.89"),
+                os.path.join(pdir, "l", "paysage.pdf"): mkpdf(b"841.89 595.276")}
+        for pth, data in srcs.items():
+            open(pth, "wb").write(data)
+        h0 = {pth: hashlib.sha256(d).hexdigest() for pth, d in srcs.items()}
+
+        def prep(**kw):
+            kw2 = {"run-mode": Gimp.RunMode.NONINTERACTIVE, "folder": Gio.File.new_for_path(pdir)}
+            kw2.update(kw)
+            r = run("chopgimp-pdf-prepare", **kw2)
+            return r.index(0), r.index(1) or "", r.index(2)
+
+        def taille(pth, n=0):
+            pg = Poppler.Document.new_from_file(Gio.File.new_for_path(pth).get_uri(), None).get_page(n)
+            return tuple(round(v * 25.4 / 72, 1) for v in pg.get_size())
+
+        def npages(pth):
+            return Poppler.Document.new_from_file(Gio.File.new_for_path(pth).get_uri(), None).get_n_pages()
+
+        def pixel(pth, xmm, ymm):   # mm depuis le coin haut gauche
+            pg = Poppler.Document.new_from_file(Gio.File.new_for_path(pth).get_uri(), None).get_page(0)
+            pw, ph = pg.get_size()
+            k = 2.0
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(pw * k) + 1, int(ph * k) + 1)
+            cr = cairo.Context(surf)
+            cr.set_source_rgb(1, 1, 1)
+            cr.paint()
+            cr.scale(k, k)
+            pg.render_for_printing(cr)
+            surf.flush()
+            i = int(ymm * 72 / 25.4 * k) * surf.get_stride() + int(xmm * 72 / 25.4 * k) * 4
+            b_, g_, r_ = surf.get_data()[i:i + 3]
+            return (r_, g_, b_)
+
+        def flux(pth):
+            raw = open(pth, "rb").read()
+            return raw + b"".join(zlib.decompress(m_.group(1)) for m_ in
+                                  re.finditer(rb"stream\r?\n(x.*?)endstream", raw, re.S))
+
+        # format A3, ajuster, orientation auto : portrait → 297 × 420, paysage → 420 × 297
+        st, out, nok = prep(**{"size-mode": "format", "paper-format": "A3", "fit": "ajuster"})
+        tp, tl = taille(os.path.join(out, "p", "affiche.pdf")), taille(os.path.join(out, "l", "paysage.pdf"))
+        report(st == Gimp.PDBStatusType.SUCCESS and nok == 2 and tp == (297.0, 420.0) and tl == (420.0, 297.0),
+               "4.5.8 Préparer des PDF : A4 → A3 ajuster, orientation auto (297 × 420 et 420 × 297 mm)",
+               "%s %s %s %s" % (st, nok, tp, tl))
+        rap = open(os.path.join(out, "rapport.txt"), encoding="utf-8").read()
+        report(os.path.basename(out) == "prepares" and "Préparation : format A3" in rap and
+               "OK     p/affiche.pdf  (210 × 297 mm → 297 × 420 mm)" in rap and
+               "Terminé : 2 préparé(s), 0 échec(s)" in rap and os.path.exists(os.path.join(out, ".aplatir-affiches")),
+               "4.5.8 Préparer : rapport.txt, sortie « prepares » marquée", rap.replace("\n", " | ")[:300])
+        # 40 × 60 cm : ajuster → bandes noires en haut et en bas ; remplir (haut) → pleine page, rognée
+        st, out, nok = prep(**{"size-mode": "format", "paper-format": "40x60", "fit": "ajuster",
+                               "orientation": "portrait", "band-color": "#000000"})
+        st2, out2, _n = prep(**{"size-mode": "format", "paper-format": "40x60", "fit": "remplir",
+                                "orientation": "portrait", "position": "haut", "band-color": "#000000"})
+        fa, fr = os.path.join(out, "p", "affiche.pdf"), os.path.join(out2, "p", "affiche.pdf")
+        ta, tr = taille(fa), taille(fr)
+        band, haut_r = pixel(fa, 200, 3), pixel(fr, 200, 3)
+        report(ta == (400.0, 600.0) and tr == (400.0, 600.0) and band == (0, 0, 0) and haut_r != (0, 0, 0)
+               and pixel(fr, 3, 590) == (255, 255, 255) and pixel(fa, 200, 300) == (255, 255, 255),
+               "4.5.8 Préparer : 40 × 60 ajuster (bandes noires) et remplir haut (rogné, sans bande)",
+               "%s %s bande %s remplir %s" % (ta, tr, band, haut_r))
+        # fond perdu 3 mm + traits de coupe : 400 + 2 × (3 + 7) mm, bandes prolongées dans le fond
+        # perdu ; fond perdu seul en A3 : 303 × 426
+        st, out, nok = prep(**{"size-mode": "format", "paper-format": "40x60", "orientation": "portrait",
+                               "band-color": "#000000", "bleed": 3.0, "crop-marks": True})
+        st2, out2, _n = prep(**{"size-mode": "format", "paper-format": "A3", "bleed": 3.0})
+        f3 = os.path.join(out, "p", "affiche.pdf")
+        tb, tb2 = taille(f3), taille(os.path.join(out2, "p", "affiche.pdf"))
+        px = (pixel(f3, 210, 8.5), pixel(f3, 210, 5), pixel(f3, 1, 10))
+        report(tb == (420.0, 620.0) and tb2 == (303.0, 426.0) and px[0] == (0, 0, 0) and
+               px[1] == (255, 255, 255) and px[2] != (255, 255, 255),
+               "4.5.8 Préparer : fond perdu 3 mm + traits de coupe (40 × 60 → 420 × 620 mm), "
+               "fond perdu seul (A3 → 303 × 426)", "%s %s fond perdu/marge/trait %s" % (tb, tb2, px))
+        # niveaux de gris
+        st, out, nok = prep(**{"colors": "gris"})
+        fl = flux(os.path.join(out, "p", "affiche.pdf"))
+        report(st == Gimp.PDBStatusType.SUCCESS and re.search(rb"\n[\d.]+ g\n", fl) is not None and
+               re.search(rb"\n[\d.]+ [\d.]+ [\d.]+ rg\n", fl) is None and b"DeviceRGB" not in fl,
+               "4.5.8 Préparer : niveaux de gris (opérateurs g, aucun RVB)", "%s" % st)
+        # CMJN (profil par défaut de Ghostscript), vectoriel et image
+        st, out, nok = prep(**{"colors": "cmjn"})
+        fl = flux(os.path.join(out, "p", "affiche.pdf"))
+        st2, out2, _n = prep(**{"colors": "cmjn", "mode": "image", "dpi": 72})
+        fl2 = flux(os.path.join(out2, "p", "affiche.pdf"))
+        report(st == Gimp.PDBStatusType.SUCCESS and re.search(rb"\n[\d.]+ [\d.]+ [\d.]+ [\d.]+ k\n", fl)
+               is not None and re.search(rb"\n[\d.]+ [\d.]+ [\d.]+ rg\n", fl) is None and
+               b"/DeviceCMYK" in fl2 and b"/DeviceRGB" not in fl2,
+               "4.5.8 Préparer : CMJN (opérateurs k ; image en DeviceCMYK)", "%s %s" % (st, st2))
+        # profil ICC introuvable → refusé proprement
+        bad = prep(**{"colors": "cmjn", "icc-profile": os.path.join(pdir, "absent.icc")})
+        report(bad[0] != Gimp.PDBStatusType.SUCCESS,
+               "4.5.8 Préparer : profil ICC introuvable refusé proprement", "%s" % bad[0])
+        # PNG seul, 500 px de grand côté ; pas de PDF
+        st, out, nok = prep(**{"output-pdf": False, "image-format": "png", "image-px": 500})
+        png = os.path.join(out, "p", "affiche.png")
+        wh = struct_.unpack(">II", open(png, "rb").read()[16:24]) if os.path.isfile(png) else None
+        report(st == Gimp.PDBStatusType.SUCCESS and wh is not None and max(wh) == 500 and
+               not os.path.exists(os.path.join(out, "p", "affiche.pdf")),
+               "4.5.8 Préparer : PNG seul (500 px), aucun PDF", "%s %s" % (st, wh))
+        # PDF regroupé (2 pages) + planche contact A4
+        st, out, nok = prep(**{"group": True, "contact-sheet": True, "output-name": "lot"})
+        grp = os.path.join(out, "lot.pdf")
+        pc = os.path.join(out, "planche-contact.pdf")
+        report(st == Gimp.PDBStatusType.SUCCESS and os.path.isfile(grp) and npages(grp) == 2 and
+               not os.path.exists(os.path.join(out, "p")),
+               "4.5.8 Préparer : PDF regroupé (2 pages, pas de PDF séparés)",
+               "%s %s" % (st, npages(grp) if os.path.isfile(grp) else "absent"))
+        report(os.path.isfile(pc) and taille(pc) == (210.0, 297.0) and npages(pc) == 1,
+               "4.5.8 Préparer : planche contact A4", "%s" % ((taille(pc),) if os.path.isfile(pc) else "absente"))
+        # préréglages : enregistré, relu (A5 gris), préréglage fourni « Affiches A3 imprimeur »
+        jp = os.path.join(Gimp.directory(), "chopgimp-pdf-preparer.json")
+        st, out, nok = prep(**{"size-mode": "format", "paper-format": "A5", "colors": "gris",
+                               "save-preset": "Essai smoke"})
+        js = json.load(open(jp, encoding="utf-8")) if os.path.isfile(jp) else {}
+        st2, out2, _n = prep(**{"preset": "Essai smoke"})
+        t5 = taille(os.path.join(out2, "p", "affiche.pdf"))
+        fl = flux(os.path.join(out2, "p", "affiche.pdf"))
+        report(js.get("Essai smoke", {}).get("paper-format") == "A5" and t5 == (148.0, 210.0) and
+               re.search(rb"\n[\d.]+ g\n", fl) is not None,
+               "4.5.8 Préparer : préréglage enregistré puis relu (A5, gris)", "%s %s" % (sorted(js), t5))
+        st, out, nok = prep(**{"preset": "Affiches A3 imprimeur"})
+        fl = flux(os.path.join(out, "p", "affiche.pdf"))
+        report(os.path.basename(out) == "imprimeur" and taille(os.path.join(out, "p", "affiche.pdf")) ==
+               (317.0, 440.0) and re.search(rb"\n[\d.]+ [\d.]+ [\d.]+ [\d.]+ k\n", fl) is not None,
+               "4.5.8 Préparer : préréglage « Affiches A3 imprimeur » (A3 + 3 mm + traits, CMJN)", out)
+        report(all(hashlib.sha256(open(p_, "rb").read()).hexdigest() == h for p_, h in h0.items()),
+               "4.5.8 Préparer : originaux intacts")
+    except Exception:
+        report(False, "4.5.8 Préparer des PDF", traceback.format_exc().replace("\n", " | ")[:500])
 
     # 4.5.0 — calques et objets (lot 1)
     def nobj(l):
