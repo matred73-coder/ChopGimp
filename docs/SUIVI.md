@@ -2010,6 +2010,10 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
 
+## 4.5.7 — Publication de la 4.5.6
+
+- Même contenu que la 4.5.6. Le tag v4.5.6 avait échoué en CI (paquets `python3-pil` et `python3-gi-cairo` manquants pour `make_branding.py`, corrigés en 567cb61 et 957820c) ; le tag publié n'est pas déplacé, la publication se fait sous v4.5.7.
+
 ## 4.5.6 — Texture de papier corrigée, écran d'accueil à jour
 
 - **Quadrillage de lignes claires** dans le trait avec « Texture de papier » (`gimpbrushcore.c`, T21). Causes : (1) en mode constant, GIMP ajoute chaque touche au canevas jusqu'à l'opacité ; le masque multiplié par le grain ne faisait que ralentir ce cumul : avec les touches superposées tout se remplissait sauf les pixels les plus sombres du motif, répétés à chaque tuile (seuil du grain → lignes/grille) ; (2) le grain était la luminance linéaire brute du motif (assombrie, peu de contraste sur les papiers) ; (3) les jointures des motifs (bords de planche de Pine, motifs décalés d'une demi-tuile). Correctifs : le grain plafonne la couverture du trait (le canevas tend vers opacité × (1 − grain% + grain% × grain), lu sous chaque touche ; `CHOPGIMP_NO_PAPER_CAP=1` revient à l'ancien cumul) ; luminance perçue, transparence = sommet du papier, contraste étiré entre les 2e et 98e centiles ; jointures repérées (rangée/colonne bien plus rugueuse que les autres, bord compris) et fondues en miroir ; échantillonnage bilinéaire (lissé quand l'échelle agrandit le grain).

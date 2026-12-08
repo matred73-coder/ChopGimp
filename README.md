@@ -5,7 +5,7 @@ Gestes, raccourcis, menus, barre d'options, styles de calque, objets vectoriels,
 vectorisation, CMJN, import et export PSD, PDF, AI et SVG : tout en français, sous
 Linux et Windows.
 
-> **Version actuelle : 4.5.6** — Pinceau, « Texture de papier » : plus de quadrillage de
+> **Version actuelle : 4.5.7** — (publication de la 4.5.6, CI réparée) Pinceau, « Texture de papier » : plus de quadrillage de
 > lignes claires dans le trait ; grain lissé quand il est agrandi ; vignette du motif et
 > « Échelle » dans la barre d'options ; papier « Paper » avec le motif par défaut, Grain
 > 40 % par défaut. L'écran d'accueil affiche la bonne version.
@@ -412,7 +412,7 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.5 | 4.5.6 : texture de papier du Pinceau corrigée (plus de quadrillage, grain lissé), motif et échelle dans la barre, écran d'accueil à la bonne version. 4.5.5 : aplatissement des affiches PDF (Fichier), espaces Animation et BD retirés du menu, correctif du panneau des filtres, release Windows réparée. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
+| 4.5 | 4.5.7 : publication de la 4.5.6 (CI de l'écran d'accueil réparée). 4.5.6 : texture de papier du Pinceau corrigée (plus de quadrillage, grain lissé), motif et échelle dans la barre, écran d'accueil à la bonne version. 4.5.5 : aplatissement des affiches PDF (Fichier), espaces Animation et BD retirés du menu, correctif du panneau des filtres, release Windows réparée. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
