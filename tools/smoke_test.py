@@ -4369,6 +4369,82 @@ try:
     except Exception:
         report(False, "4.5.0 Magnétisme / menus", traceback.format_exc().replace("\n", " | ")[:300])
 
+    # 4.5.6 Texture de papier : grain sans quadrillage (jointures du motif,
+    # cumul des touches), lissé quand il est agrandi
+    try:
+        def paper_profile(pat, vertical, strength=0.7, scale=1.0, period=1, passes=1):
+            W6, H6 = (320, 512) if vertical else (512, 320)
+            im6 = Gimp.Image.new(W6, H6, Gimp.ImageBaseType.RGB)
+            l6 = Gimp.Layer.new(im6, "fond", W6, H6, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im6.insert_layer(l6, None, 0)
+            Gimp.context_push()
+            try:
+                Gimp.context_set_defaults()
+                Gimp.context_set_background(color(1, 1, 1)); l6.fill(Gimp.FillType.BACKGROUND)
+                Gimp.context_set_foreground(color(0, 0, 0))
+                Gimp.context_set_brush(Gimp.Brush.get_by_name("2. Hardness 100"))
+                Gimp.context_set_brush_size(200.0)
+                Gimp.context_set_pattern(Gimp.Pattern.get_by_name(pat))
+                run("gimp-context-set-paper-texture", enabled=True, strength=strength, scale=scale)
+                pts = [160.0, 20.0, 160.0, 492.0] if vertical else [20.0, 160.0, 492.0, 160.0]
+                for k6 in range(1, passes):     # back and forth in the same stroke
+                    pts += pts[0:2] if k6 % 2 else pts[2:4]
+                Gimp.paintbrush(l6, 0.0, pts, Gimp.PaintApplicationMode.CONSTANT, 0.0)
+            finally:
+                Gimp.context_pop()
+            d6 = bytes(l6.get_buffer().get(Gegl.Rectangle.new(0, 0, W6, H6), 1.0, "Y' u8", Gegl.AbyssPolicy.NONE))
+            im6.delete()
+            g6 = lambda a, b: d6[(b * W6 + a) if not vertical else (a * W6 + b)]
+            # along the stroke: a = position (40..472), b = across (110..210)
+            vals = [g6(a, b) for a in range(40, 472, 3) for b in range(110, 210, 3)]
+            mean = sum(vals) / len(vals)
+            sd = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
+            # joins of the tile (canvas x = k × period): step there vs everywhere
+            per = max(1, round(period * scale))
+            dif = {a: sum(abs(g6(a, b) - g6(a - 1, b)) for b in range(110, 210)) for a in range(41, 472)}
+            # mean step for each phase of the tile: a join (at the wrap or
+            # inside the tile) repeats at the same phase
+            ph = [[dif[a] for a in dif if a % per == f] for f in range(per)]
+            seam = max(sum(v) / len(v) for v in ph if v) / (sum(dif.values()) / len(dif) + 1e-6)
+            # staircase of a nearest-neighbour enlargement: equal neighbours
+            same = sum(1 for a in range(41, 472) for b in range(110, 210, 7) if g6(a, b) == g6(a - 1, b))
+            same /= 431.0 * len(range(110, 210, 7))
+            return seam, mean, sd, same
+        for pat in ["Pine", "Paper", "Crinkled Paper", "Burlap", "Leather", "Amethyst"]:
+            if not Gimp.Pattern.get_by_name(pat):
+                report(False, "4.5.6 Texture de papier « %s »" % pat, "motif absent"); continue
+            p6 = Gimp.Pattern.get_by_name("Paper" if pat == "Pine" else pat)
+            w6, h6 = p6.get_info()[1:3] if len(p6.get_info()) > 3 else p6.get_info()[0:2]
+            r6 = [paper_profile(pat, v, period=(h6 if v else w6)) for v in (False, True)]
+            seam6 = max(r[0] for r in r6)
+            report(seam6 < 2.5 and all(40 < r[1] < 215 and r[2] > 10 for r in r6),
+                   "4.5.6 Texture de papier « %s » : grain sans lignes ni quadrillage" % pat,
+                   "jointure/moyenne=%.2f moy=%s écart=%s" % (seam6, ["%.0f" % r[1] for r in r6], ["%.1f" % r[2] for r in r6]))
+        r6, r6b = paper_profile("Paper", False, 0.6, period=100), paper_profile("Paper", False, 0.6, period=100, passes=4)
+        report(abs(r6[1] - r6b[1]) < 15 and r6b[2] > 20,
+               "4.5.6 Texture de papier : le grain tient quand les touches se superposent (aller-retour)",
+               "moyenne 1 passage=%.0f, 4 passages=%.0f, écart=%.1f" % (r6[1], r6b[1], r6b[2]))
+        r6 = paper_profile("Burlap", False, 0.7, 3.0, 96)
+        report(r6[3] < 0.35 and r6[2] > 10, "4.5.6 Texture de papier agrandie (×3) : lissée, sans marches",
+               "voisins égaux=%.0f %% écart=%.1f" % (100 * r6[3], r6[2]))
+    except Exception:
+        report(False, "4.5.6 Texture de papier", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # 4.5.6 Barre d'options du Pinceau : vignette du motif entre « Texture de
+    # papier » et « Grain », puis « Échelle » ; Grain par défaut 40 %
+    try:
+        repo6 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        src6 = os.path.join(repo6, "build", "gimp-src", "app")
+        bar6 = open(os.path.join(src6, "display", "gimpoptionsbar.c"), encoding="utf-8").read()
+        opt6 = open(os.path.join(src6, "paint", "gimppaintoptions.c"), encoding="utf-8").read()
+        pat6 = bar6[bar6.index('if (! strcmp (prop, "pattern"))'):][:600]
+        report('"paper-texture", "pattern", "paper-strength",\n                                     "paper-scale"' in bar6 and
+               "gimp_prop_pattern_box_new" in pat6 and
+               re.search(r'"paper-strength",[^;]*0\.0, 1\.0, 0\.4,', opt6) is not None,
+               "4.5.6 Barre du Pinceau : Texture de papier, vignette du motif, Grain (40 %), Échelle")
+    except Exception:
+        report(False, "4.5.6 Barre du Pinceau (motif, échelle)", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

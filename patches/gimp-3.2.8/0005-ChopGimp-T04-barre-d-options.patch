@@ -5,14 +5,14 @@ Subject: [PATCH 05/24] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/gimpoptionsbar.c       | 4539 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.c       | 4548 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   52 +
  app/display/meson.build            |   10 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 5690 insertions(+), 31 deletions(-)
+ 7 files changed, 5699 insertions(+), 31 deletions(-)
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
@@ -20,10 +20,10 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..6146491
+index 0000000..afd8c47
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,4539 @@
+@@ -0,0 +1,4548 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -165,7 +165,7 @@ index 0000000..6146491
 +  { "gimp-paintbrush-tool",        { "@mix", PAINT_COMMON, "|", "use-smoothing", "stabilizer",
 +                                     "stabilizer-length", "|", "@pressure", "quickshape",
 +                                     "|", "paper-texture", "pattern", "paper-strength",
-+                                     "|", "defer-filters", NULL } },
++                                     "paper-scale", "|", "defer-filters", NULL } },
 +  { "gimp-pencil-tool",            { PAINT_COMMON, "|", "use-smoothing", "stabilizer",
 +                                     "stabilizer-length", "|", "@pressure", "quickshape",
 +                                     "|", "defer-filters", NULL } },
@@ -355,7 +355,7 @@ index 0000000..6146491
 +  {
 +    "clean-after", "load-after", "sample-merged", "pigment",
 +    "defer-filters", "@pressure", "quickshape", "paper-texture", "pattern",
-+    "paper-strength", "use-info-window", "auto-resize", "show-preview", "grid-type",
++    "paper-strength", "paper-scale", "use-info-window", "auto-resize", "show-preview", "grid-type",
 +    "clip", "highlight", "guide", "dither", "instant", "distance-metric",
 +    "diagonal-neighbors", "select-transparent", "fill-transparent", "sample-merged",
 +    "@text", "@vector-layer", "@stroke-dash", "box-mode", "mesh-visible",
@@ -3090,6 +3090,15 @@ index 0000000..6146491
 +                                  "font-view-type", "font-view-size");
 +      gimp_options_bar_widen_entry (w, GINT_TO_POINTER (130));
 +      return w;
++    }
++  if (! strcmp (prop, "pattern"))
++    {
++      /*  4.5.6: the pattern thumbnail (it was missing: an object
++       *  property has no generic widget)
++       */
++      *title = _("Motif");
++      return gimp_prop_pattern_box_new (NULL, context, NULL, 2,
++                                        "pattern-view-type", "pattern-view-size");
 +    }
 +  if (! strcmp (prop, "gradient"))
 +    {

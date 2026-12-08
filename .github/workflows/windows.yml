@@ -24,7 +24,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 4.5.6 : l'écran d'accueil et les icônes refaits avec le numéro de VERSION
+  # (make_branding.py a besoin de Pango/cairo : sous Linux), puis repris par
+  # la tâche Windows (windows_branding.py, install_data.sh).
+  branding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Identité visuelle (make_branding.py)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q python3-gi python3-cairo \
+              gir1.2-pango-1.0 fonts-noto-core && break
+            echo "::warning::paquets de make_branding.py : tentative $i échouée"; sleep 30
+          done
+          python3 tools/make_branding.py
+          python3 -c "import sys; d = open('branding/splash.png', 'rb').read(); v = open('VERSION').read().strip(); sys.exit(0 if b'tEXtChopGimp-Version\\0' + v.encode() in d else '::error::branding/splash.png ne porte pas la version ' + v)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: branding
+          path: branding/
+          retention-days: 3
+
   setup-exe:
+    needs: branding
     runs-on: windows-latest
     timeout-minutes: 340          # limite GitHub : 6 h par tâche
     env:
@@ -46,6 +70,17 @@ jobs:
           git config --global advice.detachedHead false
 
       - uses: actions/checkout@v5
+
+      - name: Identité visuelle refaite (tâche branding)
+        uses: actions/download-artifact@v8
+        with:
+          name: branding
+          path: branding
+
+      - name: Écran d'accueil à la bonne version
+        shell: bash
+        run: |
+          python -c "import sys; d = open('branding/splash.png', 'rb').read(); v = open('VERSION').read().strip(); sys.exit(0 if b'tEXtChopGimp-Version\\0' + v.encode() in d else '::error::branding/splash.png ne porte pas la version ' + v)"
 
       - name: Version
         id: ver
@@ -366,3 +401,4 @@ jobs:
         with:
           files: C:/gimpshop/out/*
           fail_on_unmatched_files: true
+          make_latest: true

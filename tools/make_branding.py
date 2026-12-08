@@ -193,6 +193,20 @@ def splash(path, w=1591, h=1080):
     cr.move_to(tx + 5, h * 0.635)
     PangoCairo.show_layout(cr, lay)
     surf.write_to_png(path)
+    tag_version(path)
+
+
+def tag_version(path):
+    """4.5.6 : VERSION écrite aussi dans le PNG (bloc tEXt « ChopGimp-Version »),
+    pour que la CI vérifie que l'écran d'accueil suit la version."""
+    import struct
+    import zlib
+    data = open(path, "rb").read()
+    body = b"ChopGimp-Version\0" + VERSION.encode()
+    chunk = struct.pack(">I", len(body)) + b"tEXt" + body + \
+        struct.pack(">I", zlib.crc32(b"tEXt" + body) & 0xFFFFFFFF)
+    end = data.rindex(b"IEND") - 4
+    open(path, "wb").write(data[:end] + chunk + data[end:])
 
 
 if __name__ == "__main__":

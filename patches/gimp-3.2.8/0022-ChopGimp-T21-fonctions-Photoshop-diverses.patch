@@ -21,7 +21,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/gui/chopgimp-timelapse.c         | 135 ++++++
  app/gui/chopgimp-timelapse.h         |   6 +
  app/gui/meson.build                  |   2 +
- app/paint/gimpbrushcore.c            | 133 +++++-
+ app/paint/gimpbrushcore.c            | 376 +++++++++++++++-
  app/plug-in/gimpplugin.c             |   7 +
  app/tools/gimpbucketfilltool.c       |  56 +++
  app/tools/gimptransformgridtool.h    |   6 +
@@ -30,7 +30,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2080 insertions(+), 239 deletions(-)
+ 25 files changed, 2323 insertions(+), 239 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -2689,10 +2689,10 @@ index dc87159..ca270f6 100644
    'gimpdbusservice.c',
    'gimpuiconfigurer.c',
 diff --git a/app/paint/gimpbrushcore.c b/app/paint/gimpbrushcore.c
-index c0baf62..a262f99 100644
+index c0baf62..530a218 100644
 --- a/app/paint/gimpbrushcore.c
 +++ b/app/paint/gimpbrushcore.c
-@@ -38,8 +38,10 @@
+@@ -38,9 +38,16 @@
  #include "core/gimpdynamicsoutput.h"
  #include "core/gimperror.h"
  #include "core/gimpimage.h"
@@ -2700,40 +2700,217 @@ index c0baf62..a262f99 100644
  #include "core/gimpsymmetry.h"
  #include "core/gimptempbuf.h"
 +#include "core/gimppattern.h"
++#include "core/gimp.h"
++#include "core/gimpcontainer.h"
++#include "core/gimpdatafactory.h"
++#include "config/gimpcoreconfig.h"
  
++#include "gimpairbrush.h"
  #include "gimpbrushcore.h"
  #include "gimpbrushcore-loops.h"
-@@ -228,6 +230,10 @@ gimp_brush_core_finalize (GObject *object)
+ #include "gimpbrushcore-kernels.h"
+@@ -228,6 +235,13 @@ gimp_brush_core_finalize (GObject *object)
        g_clear_pointer (&core->solid_brushes[i][j], gimp_temp_buf_unref);
  
    g_clear_pointer (&core->rand, g_rand_free);
 +  g_clear_pointer (&core->paper, g_free);
 +  g_clear_pointer (&core->paper_scratch, gimp_temp_buf_unref);
 +  g_clear_pointer (&core->paper_cols, g_free);
++  g_clear_pointer (&core->paper_colt, g_free);
 +  core->paper_cols_len = 0;
++  g_clear_pointer (&core->paper_canvas, g_free);
++  core->paper_canvas_len = 0;
  
    for (i = 0; i < KERNEL_SUBSAMPLE + 1; i++)
      for (j = 0; j < KERNEL_SUBSAMPLE + 1; j++)
-@@ -365,6 +371,26 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
+@@ -350,6 +364,176 @@ gimp_brush_core_post_paint (GimpPaintCore    *paint_core,
+     }
+ }
+ 
++/*  ChopGimp: the paper grain of @pattern, 0..1 (1 = peak of the paper,
++ *  which takes the paint). 4.5.6: perceptual luminance (transparent =
++ *  peak), contrast stretched between the 2nd and 98th percentiles (the
++ *  grain no longer depends on how dark the pattern is), and the joins of
++ *  the tile smoothed: no more grid of light lines at the joins. With the default
++ *  pattern (Pine, not a paper), the "Paper" pattern is used.
++ */
++static gint
++chopgimp_float_cmp (gconstpointer a,
++                    gconstpointer b)
++{
++  gfloat fa = *(const gfloat *) a;
++  gfloat fb = *(const gfloat *) b;
++
++  return (fa > fb) - (fa < fb);
++}
++
++static gfloat *
++chopgimp_paper_grain (GimpContext *context,
++                      GimpPattern *pattern,
++                      gint        *width,
++                      gint        *height)
++{
++  GimpTempBuf *mask;
++  const gchar *name = gimp_object_get_name (pattern);
++  const gchar *def  = context->gimp->config->default_pattern;
++  gfloat      *lum, *data;
++  gfloat       lo, hi;
++  gint         w, h, n, i, axis;
++  gint         hist[1024] = { 0 };
++
++  if (GIMP_DATA (pattern) == gimp_pattern_get_standard (context) ||
++      (name && def && ! strcmp (name, def)))
++    {
++      GimpContainer *patterns;
++      GimpObject    *paper;
++
++      patterns = gimp_data_factory_get_container (context->gimp->pattern_factory);
++      paper    = gimp_container_get_child_by_name (patterns, "Paper");
++
++      if (GIMP_IS_PATTERN (paper))
++        pattern = GIMP_PATTERN (paper);
++    }
++
++  mask = gimp_pattern_get_mask (pattern);
++  w    = gimp_temp_buf_get_width  (mask);
++  h    = gimp_temp_buf_get_height (mask);
++  n    = w * h;
++  lum  = g_new (gfloat, n);
++  data = gimp_temp_buf_lock (mask, babl_format ("Y'A float"), GEGL_ACCESS_READ);
++
++  for (i = 0; i < n; i++)
++    {
++      gfloat a = CLAMP (data[2 * i + 1], 0.0f, 1.0f);
++
++      lum[i] = CLAMP (data[2 * i] * a + (1.0f - a), 0.0f, 1.0f);
++    }
++
++  gimp_temp_buf_unlock (mask, data);
++
++  /*  seams: per axis, a boundary between two rows (or columns) of the
++   *  tile, the wrap included, much rougher than the others is a join
++   *  (Pine's plank edges, patterns offset by half a tile…). Both sides
++   *  are cross-faded with their mirror over a band, so the grain goes on
++   *  without a line.
++   */
++  for (axis = 0; axis < 2; axis++)
++    {
++      gint    len   = axis ? h : w;
++      gint    other = axis ? w : h;
++      gint    r     = CLAMP (len / 16, 2, len / 2);
++      gint    pass;
++      gfloat *bd;
++      gfloat *sorted;
++
++      if (len < 8)
++        continue;
++
++      bd     = g_new (gfloat, len);
++      sorted = g_new (gfloat, len);
++
++      for (pass = 0; pass < 3; pass++)
++        {
++          gfloat   med;
++          gboolean found = FALSE;
++          gint     p, q, o;
++
++          for (p = 0; p < len; p++)
++            {
++              gdouble sum = 0.0;
++
++              for (q = 0; q < other; q++)
++                {
++                  gint a = axis ? p * w + q : q * w + p;
++                  gint b = axis ? ((p + 1) % h) * w + q : q * w + (p + 1) % w;
++
++                  sum += fabsf (lum[a] - lum[b]);
++                }
++
++              bd[p] = sorted[p] = sum / other;
++            }
++
++          qsort (sorted, len, sizeof (gfloat), chopgimp_float_cmp);
++          med = sorted[len / 2];
++
++          for (p = 0; p < len; p++)
++            {
++              if (bd[p] <= 2.5f * med + 0.01f)
++                continue;
++
++              found = TRUE;
++
++              for (q = 0; q < other; q++)
++                for (o = 0; o < r; o++)
++                  {
++                    gint   pa = ((p - o) % len + len) % len;
++                    gint   pb = (p + 1 + o) % len;
++                    gint   a  = axis ? pa * w + q : q * w + pa;
++                    gint   b  = axis ? pb * w + q : q * w + pb;
++                    gfloat t  = 1.0f - (gfloat) o / r;
++                    gfloat m  = 0.5f * (lum[a] + lum[b]);
++
++                    t = t * t * (3.0f - 2.0f * t);
++                    lum[a] += t * (m - lum[a]);
++                    lum[b] += t * (m - lum[b]);
++                  }
++            }
++
++          if (! found)
++            break;
++        }
++
++      g_free (bd);
++      g_free (sorted);
++    }
++
++  /*  contrast stretch  */
++  {
++    gint lo_i = 0, hi_i = 1023, acc = 0;
++
++    for (i = 0; i < n; i++)
++      hist[(gint) (CLAMP (lum[i], 0.0f, 1.0f) * 1023.0f + 0.5f)]++;
++
++    for (i = 0; i < 1024; i++)
++      if ((acc += hist[i]) >= n / 50)
++        {
++          lo_i = i;
++          break;
++        }
++
++    for (acc = 0, i = 1023; i >= 0; i--)
++      if ((acc += hist[i]) >= n / 50)
++        {
++          hi_i = i;
++          break;
++        }
++
++    lo = lo_i / 1023.0f;
++    hi = hi_i / 1023.0f;
++  }
++
++  for (i = 0; i < n; i++)
++    lum[i] = (hi - lo > 1e-3f) ? CLAMP ((lum[i] - lo) / (hi - lo), 0.0f, 1.0f) : 1.0f;
++
++  *width  = w;
++  *height = h;
++
++  return lum;
++}
++
+ static gboolean
+ gimp_brush_core_start (GimpPaintCore     *paint_core,
+                        GList             *drawables,
+@@ -365,6 +549,17 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
  
    gimp_brush_core_set_brush (core, gimp_context_get_brush (context));
  
-+  /*  ChopGimp: paper texture, luminance of the active pattern  */
++  /*  ChopGimp: paper texture, grain of the active pattern  */
 +  g_clear_pointer (&core->paper, g_free);
 +  if (paint_options->paper_texture && gimp_context_get_pattern (context))
 +    {
-+      GimpTempBuf *mask = gimp_pattern_get_mask (gimp_context_get_pattern (context));
-+      gint         w    = gimp_temp_buf_get_width (mask);
-+      gint         h    = gimp_temp_buf_get_height (mask);
-+      gfloat      *lum  = g_new (gfloat, w * h);
-+      gpointer     data = gimp_temp_buf_lock (mask, babl_format ("Y float"), GEGL_ACCESS_READ);
-+
-+      memcpy (lum, data, sizeof (gfloat) * w * h);
-+      gimp_temp_buf_unlock (mask, data);
-+
-+      core->paper          = lum;
-+      core->paper_w        = w;
-+      core->paper_h        = h;
++      core->paper = chopgimp_paper_grain (context,
++                                          gimp_context_get_pattern (context),
++                                          &core->paper_w, &core->paper_h);
 +      core->paper_scale    = paint_options->paper_scale;
 +      core->paper_strength = paint_options->paper_strength;
 +    }
@@ -2741,27 +2918,46 @@ index c0baf62..a262f99 100644
    if (gimp_paint_options_are_dynamics_enabled (paint_options))
      {
        gimp_brush_core_set_dynamics (core, gimp_context_get_dynamics (context));
-@@ -963,6 +989,88 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
+@@ -963,6 +1158,160 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
      g_signal_emit (core, core_signals[SET_DYNAMICS], 0, dynamics);
  }
  
 +/*  ChopGimp: the brush mask modulated by the paper grain, in canvas
 + *  coordinates (the grain stays still on the sheet; x0, y0 are canvas
-+ *  coordinates of the mask's top-left pixel). Returns a scratch mask owned
-+ *  by @core (valid until the next dab), or NULL when there is no texture.
++ *  coordinates of the mask's top-left pixel, dx, dy those of the drawable).
++ *  The grain is sampled bilinearly (smooth when enlarged).
++ *
++ *  4.5.6: in constant mode, the grain caps the stroke's coverage instead
++ *  of only slowing it down: GIMP adds each dab to the canvas until the
++ *  opacity is reached, so with a multiplied mask the overlapping dabs
++ *  filled everything but the darkest pixels of the pattern (a threshold
++ *  of the grain: its darkest lines, repeated at each tile, looked like a
++ *  grid). The mask is scaled so that the canvas tends to
++ *  opacity × (1 - strength + strength × grain).
++ *
++ *  Returns a scratch mask owned by @core (valid until the next dab), or
++ *  NULL when there is no texture.
 + */
 +static const GimpTempBuf *
-+chopgimp_paper_mask (GimpBrushCore     *core,
-+                     const GimpTempBuf *mask,
-+                     gint               x0,
-+                     gint               y0)
++chopgimp_paper_mask (GimpBrushCore            *core,
++                     const GimpTempBuf        *mask,
++                     gint                      x0,
++                     gint                      y0,
++                     gint                      dx,
++                     gint                      dy,
++                     gdouble                   opacity,
++                     GimpPaintApplicationMode  mode)
 +{
 +  static const Babl *y_float = NULL;
++  GimpPaintCore     *paint_core = GIMP_PAINT_CORE (core);
 +  const gfloat      *src;
++  const gfloat      *canvas = NULL;
 +  gfloat            *dest;
 +  gint              *cols;
++  gfloat            *colt;
 +  gint               w, h, i, j;
 +  gdouble            k, s;
++  gfloat             target = 1.0f;
 +
 +  if (! y_float)
 +    y_float = babl_format ("Y float");
@@ -2788,40 +2984,93 @@ index c0baf62..a262f99 100644
 +  if (core->paper_cols_len < w)
 +    {
 +      g_free (core->paper_cols);
-+      core->paper_cols     = g_new (gint, w);
++      g_free (core->paper_colt);
++      core->paper_cols     = g_new (gint, 2 * w);
++      core->paper_colt     = g_new (gfloat, w);
 +      core->paper_cols_len = w;
++    }
++
++  /*  constant mode: the coverage already on the canvas under the dab  */
++  if (mode == GIMP_PAINT_CONSTANT && paint_core->canvas_buffer &&
++      ! g_getenv ("CHOPGIMP_NO_PAPER_CAP"))
++    {
++      if (core->paper_canvas_len < w * h)
++        {
++          g_free (core->paper_canvas);
++          core->paper_canvas     = g_new (gfloat, w * h);
++          core->paper_canvas_len = w * h;
++        }
++
++      gegl_buffer_get (paint_core->canvas_buffer,
++                       GEGL_RECTANGLE (x0 - dx, y0 - dy, w, h), 1.0,
++                       y_float, core->paper_canvas,
++                       GEGL_AUTO_ROWSTRIDE, GEGL_ABYSS_NONE);
++
++      canvas = core->paper_canvas;
++      target = GIMP_IS_AIRBRUSH (core) ? 1.0f : (gfloat) opacity;
 +    }
 +
 +  src  = (const gfloat *) gimp_temp_buf_get_data (mask);
 +  dest = (gfloat *) gimp_temp_buf_get_data (core->paper_scratch);
 +  cols = core->paper_cols;
++  colt = core->paper_colt;
 +
++  /*  bilinear sampling, pixel centers, wrapping around the tile  */
 +  for (i = 0; i < w; i++)
 +    {
-+      gint px = ((gint) floor ((x0 + i) * k)) % core->paper_w;
++      gdouble u  = (x0 + i + 0.5) * k - 0.5;
++      gdouble fu = floor (u);
++      gint    p  = ((gint) fu) % core->paper_w;
 +
-+      if (px < 0)
-+        px += core->paper_w;
++      if (p < 0)
++        p += core->paper_w;
 +
-+      cols[i] = px;
++      cols[2 * i]     = p;
++      cols[2 * i + 1] = (p + 1) % core->paper_w;
++      colt[i]         = (gfloat) (u - fu);
 +    }
 +
 +  for (j = 0; j < h; j++)
 +    {
-+      gint          py  = ((gint) floor ((y0 + j) * k)) % core->paper_h;
-+      const gfloat *row;
++      gdouble       v   = (y0 + j + 0.5) * k - 0.5;
++      gdouble       fv  = floor (v);
++      gfloat        tv  = (gfloat) (v - fv);
++      gint          py  = ((gint) fv) % core->paper_h;
++      const gfloat *row0;
++      const gfloat *row1;
 +      const gfloat *in;
 +      gfloat       *out;
 +
 +      if (py < 0)
 +        py += core->paper_h;
 +
-+      row = core->paper + py * core->paper_w;
-+      in  = src  + j * w;
-+      out = dest + j * w;
++      row0 = core->paper + py * core->paper_w;
++      row1 = core->paper + ((py + 1) % core->paper_h) * core->paper_w;
++      in   = src  + j * w;
++      out  = dest + j * w;
 +
 +      for (i = 0; i < w; i++)
-+        out[i] = in[i] * (gfloat) (1.0 - s + s * row[cols[i]]);
++        {
++          gfloat t  = colt[i];
++          gfloat a  = row0[cols[2 * i]] + t * (row0[cols[2 * i + 1]] - row0[cols[2 * i]]);
++          gfloat b  = row1[cols[2 * i]] + t * (row1[cols[2 * i + 1]] - row1[cols[2 * i]]);
++          gfloat g  = a + tv * (b - a);
++          gfloat f  = (gfloat) (1.0 - s + s * g);
++
++          if (canvas)
++            {
++              gfloat c   = canvas[j * w + i];
++              gfloat cap = target * f;
++
++              /*  GIMP adds (target - c) × mask × opacity: aim at cap  */
++              out[i] = (c < cap && target - c > 1e-6f) ?
++                       in[i] * (cap - c) / (target - c) : 0.0f;
++            }
++          else
++            {
++              out[i] = in[i] * f;
++            }
++        }
 +    }
 +
 +  return core->paper_scratch;
@@ -2830,7 +3079,7 @@ index c0baf62..a262f99 100644
  void
  gimp_brush_core_paste_canvas (GimpBrushCore            *core,
                                GimpDrawable             *drawable,
-@@ -994,13 +1102,24 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
+@@ -994,13 +1343,26 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
        off_x = (x < 0) ? -x : 0;
        off_y = (y < 0) ? -y : 0;
  
@@ -2849,7 +3098,9 @@ index c0baf62..a262f99 100644
 +        /*  grain anchored to the canvas, not to the layer  */
 +        gimp_item_get_offset (GIMP_ITEM (drawable), &item_x, &item_y);
 +        paper = chopgimp_paper_mask (core, brush_mask,
-+                                     x + item_x, y + item_y);
++                                     x + item_x, y + item_y,
++                                     item_x, item_y,
++                                     brush_opacity, mode);
 +
 +        gimp_paint_core_paste (paint_core, paper ? paper : brush_mask,
 +                               off_x, off_y,
