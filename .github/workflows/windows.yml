@@ -36,7 +36,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             sudo apt-get update -q && sudo apt-get install -y -q python3-gi python3-cairo \
-              gir1.2-pango-1.0 fonts-noto-core && break
+              python3-pil gir1.2-pango-1.0 fonts-noto-core && break
             echo "::warning::paquets de make_branding.py : tentative $i échouée"; sleep 30
           done
           python3 tools/make_branding.py
