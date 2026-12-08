@@ -598,3 +598,9 @@ po-plug-ins/fr.po	T22
 po-python/fr.po	T22
 po-script-fu/fr.po	T22
 po/fr.po	T22
+pdb/groups/context.pdb	T06
+app/pdb/context-cmds.c	T06
+app/pdb/internal-procs.c	T06
+libgimp/gimp.def	T06
+libgimp/gimpcontext_pdb.c	T06
+libgimp/gimpcontext_pdb.h	T06

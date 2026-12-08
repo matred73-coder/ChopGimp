@@ -2143,3 +2143,16 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
+
+## 4.6.4 — Correctifs de la 4.5.6 portés, version en français (essai, sans tag)
+
+- Ligne de version « ChopGimp x — basé sur GIMP y » en français aussi dans le tableau de bord et la fenêtre d'erreur (`gimp-version.c`, T01). Lanceur d'essai renommé « ChopGimp Animation (essai 4.6.4) ».
+- `tools/dev/fixup-themes.sh` : plus d'arrêt sur SIGPIPE (awk sans `exit` sous `pipefail`).
+- Correctifs repris de la 4.5.6 :
+
+- **Quadrillage de lignes claires** dans le trait avec « Texture de papier » (`gimpbrushcore.c`, T21). Causes : (1) en mode constant, GIMP ajoute chaque touche au canevas jusqu'à l'opacité ; le masque multiplié par le grain ne faisait que ralentir ce cumul : avec les touches superposées tout se remplissait sauf les pixels les plus sombres du motif, répétés à chaque tuile (seuil du grain → lignes/grille) ; (2) le grain était la luminance linéaire brute du motif (assombrie, peu de contraste sur les papiers) ; (3) les jointures des motifs (bords de planche de Pine, motifs décalés d'une demi-tuile). Correctifs : le grain plafonne la couverture du trait (le canevas tend vers opacité × (1 − grain% + grain% × grain), lu sous chaque touche ; `CHOPGIMP_NO_PAPER_CAP=1` revient à l'ancien cumul) ; luminance perçue, transparence = sommet du papier, contraste étiré entre les 2e et 98e centiles ; jointures repérées (rangée/colonne bien plus rugueuse que les autres, bord compris) et fondues en miroir ; échantillonnage bilinéaire (lissé quand l'échelle agrandit le grain).
+- Avec le motif par défaut (Pine, qui n'est pas un papier), le trait prend le papier « Paper » ; le motif du pot de peinture ne change pas. Grain par défaut 40 % (`gimppaintoptions.c`, T06).
+- Barre d'options du Pinceau : la vignette du motif manquait (propriété objet sans widget générique) ; elle revient entre « Texture de papier » et « Grain », suivie d'« Échelle » (`gimpoptionsbar.c`, T04).
+- PDB `gimp-context-set-paper-texture` (activé, grain, échelle) pour les greffons et les tests (`context.pdb`, T06).
+- CI : `branding/splash.png` est refait par `make_branding.py` avant la compilation (Flatpak ; tâche Linux « branding » reprise par la tâche Windows) et porte VERSION dans un bloc PNG `ChopGimp-Version` vérifié par un garde ; la 4.5.5 publiée affichait « Version 4.5.4 ». Les releases sont marquées « Latest » (`make_latest: true`).
+- Tests (`smoke_test.py`) : trait large horizontal et vertical avec 6 motifs (dont Pine) : pas de marche aux jointures, grain présent ; aller-retour dans le même trait sans noircissement ; grain ×3 lissé ; barre du Pinceau (motif, Grain 40 %, Échelle).

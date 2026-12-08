@@ -21,7 +21,7 @@ for f in "${files[@]}"; do
 done
 
 for t in $(printf '%s\n' "${!par_theme[@]}" | sort); do
-  cible=$(git log --format='%H %s' GIMP_3_2_8..HEAD | awk -v t="$t" '$3==t":"{print $1; exit}')
+  cible=$(git log --format='%H %s' GIMP_3_2_8..HEAD | awk -v t="$t" '$3==t":" && !f{print $1; f=1}')
   [ -n "$cible" ] || { echo "Commit du thème $t introuvable"; exit 1; }
   echo "$t: ${par_theme[$t]}"
   # shellcheck disable=SC2086

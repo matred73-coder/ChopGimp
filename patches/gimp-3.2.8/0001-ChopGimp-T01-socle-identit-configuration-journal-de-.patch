@@ -18,7 +18,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/dialogs/about-dialog.c               |  12 +-
  app/display/gimpdisplayshell-callbacks.c |  90 ++-
  app/errors.c                             |   9 +
- app/gimp-version.c                       |   7 +-
+ app/gimp-version.c                       |   8 +-
  app/gimpcoreapp.h                        |   2 +-
  app/gui/gimpdbusservice.h                |   2 +-
  app/menus/menus.c                        |  19 +
@@ -29,7 +29,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/widgets/gimpmenumodel.h              |   3 +
  app/widgets/gimpuimanager.c              |   8 +
  libgimpbase/gimpenv.c                    |  18 +-
- 19 files changed, 1062 insertions(+), 28 deletions(-)
+ 19 files changed, 1063 insertions(+), 28 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -1078,7 +1078,7 @@ index e057bb2..51aa70d 100644
                                               G_LOG_LEVEL_WARNING |
                                               G_LOG_LEVEL_MESSAGE |
 diff --git a/app/gimp-version.c b/app/gimp-version.c
-index 3e76f02..bfd385e 100644
+index 3e76f02..ca47769 100644
 --- a/app/gimp-version.c
 +++ b/app/gimp-version.c
 @@ -38,6 +38,7 @@
@@ -1089,15 +1089,16 @@ index 3e76f02..bfd385e 100644
  
  
  static gchar * gimp_library_version          (const gchar *package,
-@@ -69,8 +70,10 @@ gimp_version (gboolean be_verbose,
+@@ -69,8 +70,11 @@ gimp_version (gboolean be_verbose,
    gchar *version;
    gchar *temp;
  
 -  version = g_strdup_printf (localized ? _("%s version %s") : "%s version %s",
 -                             GIMP_NAME, GIMP_VERSION);;
-+  /*  ChopGimp 4.6.3: its own version first, then the one of GIMP  */
-+  version = g_strdup_printf ("ChopGimp %s — %s %s", chopgimp_version (),
-+                             localized ? "basé sur GIMP" : "based on GIMP",
++  /*  ChopGimp 4.6.3: its own version first, then the one of GIMP
++   *  (4.6.4: in French everywhere, dashboard and error dialog included)
++   */
++  version = g_strdup_printf ("ChopGimp %s — basé sur GIMP %s", chopgimp_version (),
 +                             GIMP_VERSION);
    temp = g_strconcat (version, "\n", NULL);
    g_free (version);

@@ -44,6 +44,19 @@ jobs:
             echo "::error::le tag $GITHUB_REF_NAME ne correspond pas à VERSION ($v)"; exit 1
           fi
 
+      # 4.5.6 : l'écran d'accueil porte le numéro de VERSION ; il est refait
+      # ici avant la compilation (le splash.png commité datait de la version
+      # précédente : la 4.5.5 affichait « Version 4.5.4 »).
+      - name: Identité visuelle (make_branding.py)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q python3-gi python3-gi-cairo python3-cairo \
+              python3-pil gir1.2-pango-1.0 fonts-noto-core && break
+            echo "::warning::paquets de make_branding.py : tentative $i échouée"; sleep 30
+          done
+          python3 tools/make_branding.py
+          python3 -c "import sys; d = open('branding/splash.png', 'rb').read(); v = open('VERSION').read().strip(); sys.exit(0 if b'tEXtChopGimp-Version\\0' + v.encode() in d else '::error::branding/splash.png ne porte pas la version ' + v)"
+
       - name: flatpak et flatpak-builder
         run: |
           # Ubuntu 24.04 : AppArmor interdit les espaces de noms utilisateur
@@ -128,3 +141,4 @@ jobs:
         with:
           files: out/*
           fail_on_unmatched_files: true
+          make_latest: true

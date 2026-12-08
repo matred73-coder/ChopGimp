@@ -16,7 +16,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/display/chopgimp-popup-palette.c | 224 +++++++++
  app/display/chopgimp-popup-palette.h |   6 +
  app/display/gimpmodifiersmanager.c   |   7 +
- app/paint/gimpbrushcore.h            |  10 +
+ app/paint/gimpbrushcore.h            |  13 +
  app/paint/gimpmybrushcore.c          | 696 +++++++++++++++++++++++++--
  app/paint/gimpmybrushcore.h          |  16 +
  app/paint/gimpmybrushoptions.c       | 478 +++++++++++++++++-
@@ -25,11 +25,13 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/paint/gimpmybrushsurface.h       |  10 +
  app/paint/gimppaintcore.c            |  59 ++-
  app/paint/gimppaintcore.h            |   6 +
- app/paint/gimppaintoptions.c         | 118 ++++-
+ app/paint/gimppaintoptions.c         | 119 ++++-
  app/paint/gimppaintoptions.h         |  16 +
  app/paint/gimpsmudge.c               |  39 +-
  app/paint/gimpsmudgeoptions.c        |  18 +-
  app/paint/gimpsmudgeoptions.h        |   3 +
+ app/pdb/context-cmds.c               |  73 +++
+ app/pdb/internal-procs.c             |   2 +-
  app/tools/chopgimp-spothealtool.c    | 498 +++++++++++++++++++
  app/tools/chopgimp-spothealtool.h    |  21 +
  app/tools/chopgimp-viewtools.c       | 253 ++++++++++
@@ -45,7 +47,11 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/tools/gimppainttool.c            | 288 ++++++++++-
  app/tools/gimppainttool.h            |   8 +
  app/tools/gimpsmudgetool.c           |   4 +
- 36 files changed, 3630 insertions(+), 82 deletions(-)
+ libgimp/gimp.def                     |   1 +
+ libgimp/gimpcontext_pdb.c            |  43 ++
+ libgimp/gimpcontext_pdb.h            |   3 +
+ pdb/groups/context.pdb               |  41 ++
+ 42 files changed, 3796 insertions(+), 83 deletions(-)
  create mode 100644 app/display/chopgimp-popup-palette.c
  create mode 100644 app/display/chopgimp-popup-palette.h
  create mode 100644 app/tools/chopgimp-spothealtool.c
@@ -393,10 +399,10 @@ index e048f7b..0338e10 100644
          retval = GIMP_MODIFIER_ACTION_MENU;
      }
 diff --git a/app/paint/gimpbrushcore.h b/app/paint/gimpbrushcore.h
-index 3b008a1..6e3dfde 100644
+index 3b008a1..fbfad8f 100644
 --- a/app/paint/gimpbrushcore.h
 +++ b/app/paint/gimpbrushcore.h
-@@ -71,6 +71,16 @@ struct _GimpBrushCore
+@@ -71,6 +71,19 @@ struct _GimpBrushCore
    gdouble            jitter_lut_y[BRUSH_CORE_JITTER_LUTSIZE];
  
    GRand             *rand;
@@ -408,8 +414,11 @@ index 3b008a1..6e3dfde 100644
 +  gdouble            paper_scale;
 +  gdouble            paper_strength;
 +  GimpTempBuf       *paper_scratch;    /*  reused output mask  */
-+  gint              *paper_cols;       /*  per-column grain index  */
++  gint              *paper_cols;       /*  per column: two grain indices  */
++  gfloat            *paper_colt;       /*  per column: bilinear weight  */
 +  gint               paper_cols_len;
++  gfloat            *paper_canvas;     /*  canvas coverage under a dab  */
++  gint               paper_canvas_len;
  };
  
  struct _GimpBrushCoreClass
@@ -2077,7 +2086,7 @@ index af90f91..30425bc 100644
    GimpPaintLockBlinkState
                    lock_blink_state;
 diff --git a/app/paint/gimppaintoptions.c b/app/paint/gimppaintoptions.c
-index e1737aa..f2e704b 100644
+index e1737aa..58674ef 100644
 --- a/app/paint/gimppaintoptions.c
 +++ b/app/paint/gimppaintoptions.c
 @@ -79,7 +79,7 @@
@@ -2104,7 +2113,7 @@ index e1737aa..f2e704b 100644
  
    PROP_EXPAND_USE,
    PROP_EXPAND_AMOUNT,
-@@ -481,6 +489,66 @@ gimp_paint_options_class_init (GimpPaintOptionsClass *klass)
+@@ -481,6 +489,67 @@ gimp_paint_options_class_init (GimpPaintOptionsClass *klass)
                              */
                             3.0, 1000.0, DEFAULT_SMOOTHING_FACTOR,
                             GIMP_PARAM_STATIC_STRINGS);
@@ -2132,19 +2141,20 @@ index e1737aa..f2e704b 100644
 +                            "paper-texture",
 +                            "Texture de papier",
 +                            "Le grain du motif actif (papier, toile…) module le trait, fixe sur "
-+                            "la feuille comme dans Corel Painter",
++                            "la feuille comme dans Corel Painter. Avec le motif par défaut (Pine), "
++                            "le papier « Paper » est utilisé",
 +                            FALSE,
 +                            GIMP_PARAM_STATIC_STRINGS);
 +  GIMP_CONFIG_PROP_DOUBLE (object_class, PROP_PAPER_STRENGTH,
 +                           "paper-strength",
 +                           "Grain",
 +                           "Intensité du grain du papier",
-+                           0.0, 1.0, 0.7,
++                           0.0, 1.0, 0.4,
 +                           GIMP_PARAM_STATIC_STRINGS);
 +  GIMP_CONFIG_PROP_DOUBLE (object_class, PROP_PAPER_SCALE,
 +                           "paper-scale",
-+                           "Échelle du papier",
-+                           "Taille du grain du papier",
++                           "Échelle",
++                           "Taille du grain du papier (lissé quand il est agrandi)",
 +                           0.1, 10.0, 1.0,
 +                           GIMP_PARAM_STATIC_STRINGS);
 +
@@ -2171,7 +2181,7 @@ index e1737aa..f2e704b 100644
  }
  
  static void
-@@ -677,6 +745,30 @@ gimp_paint_options_set_property (GObject      *object,
+@@ -677,6 +746,30 @@ gimp_paint_options_set_property (GObject      *object,
      case PROP_SMOOTHING_FACTOR:
        smoothing_options->smoothing_factor = g_value_get_double (value);
        break;
@@ -2202,7 +2212,7 @@ index e1737aa..f2e704b 100644
  
      case PROP_EXPAND_USE:
        options->expand_use = g_value_get_boolean (value);
-@@ -836,6 +928,30 @@ gimp_paint_options_get_property (GObject    *object,
+@@ -836,6 +929,30 @@ gimp_paint_options_get_property (GObject    *object,
      case PROP_SMOOTHING_FACTOR:
        g_value_set_double (value, smoothing_options->smoothing_factor);
        break;
@@ -2402,6 +2412,110 @@ index 1a7e5a2..33404e2 100644
  };
  
  struct _GimpSmudgeOptionsClass
+diff --git a/app/pdb/context-cmds.c b/app/pdb/context-cmds.c
+index 517ee2a..db70395 100644
+--- a/app/pdb/context-cmds.c
++++ b/app/pdb/context-cmds.c
+@@ -1332,6 +1332,44 @@ context_set_brush_force_invoker (GimpProcedure         *procedure,
+                                            error ? *error : NULL);
+ }
+ 
++static GimpValueArray *
++context_set_paper_texture_invoker (GimpProcedure         *procedure,
++                                   Gimp                  *gimp,
++                                   GimpContext           *context,
++                                   GimpProgress          *progress,
++                                   const GimpValueArray  *args,
++                                   GError               **error)
++{
++  gboolean success = TRUE;
++  gboolean enabled;
++  gdouble strength;
++  gdouble scale;
++
++  enabled = g_value_get_boolean (gimp_value_array_index (args, 0));
++  strength = g_value_get_double (gimp_value_array_index (args, 1));
++  scale = g_value_get_double (gimp_value_array_index (args, 2));
++
++  if (success)
++    {
++      GList *options;
++      GList *list;
++
++      options = gimp_pdb_context_get_brush_options (GIMP_PDB_CONTEXT (context));
++
++      for (list = options; list; list = g_list_next (list))
++        g_object_set (list->data,
++                      "paper-texture",  enabled,
++                      "paper-strength", (gdouble) strength,
++                      "paper-scale",    (gdouble) scale,
++                      NULL);
++
++      g_list_free (options);
++    }
++
++  return gimp_procedure_get_return_values (procedure, success,
++                                           error ? *error : NULL);
++}
++
+ static GimpValueArray *
+ context_get_dynamics_name_invoker (GimpProcedure         *procedure,
+                                    Gimp                  *gimp,
+@@ -4380,6 +4418,41 @@ register_context_procs (GimpPDB *pdb)
+   gimp_pdb_register_procedure (pdb, procedure);
+   g_object_unref (procedure);
+ 
++  /*
++   * gimp-context-set-paper-texture
++   */
++  procedure = gimp_procedure_new (context_set_paper_texture_invoker, FALSE);
++  gimp_object_set_static_name (GIMP_OBJECT (procedure),
++                               "gimp-context-set-paper-texture");
++  gimp_procedure_set_static_help (procedure,
++                                  "Set the paper texture of brush based paint tools.",
++                                  "Enable or disable the paper texture (the grain of the active pattern modulating the stroke, fixed on the canvas) and set its strength and scale, for brush based paint tools.",
++                                  NULL);
++  gimp_procedure_set_static_attribution (procedure,
++                                         "ChopGimp",
++                                         "ChopGimp",
++                                         "2026");
++  gimp_procedure_add_argument (procedure,
++                               g_param_spec_boolean ("enabled",
++                                                     "enabled",
++                                                     "Whether the paper texture is used",
++                                                     FALSE,
++                                                     GIMP_PARAM_READWRITE));
++  gimp_procedure_add_argument (procedure,
++                               g_param_spec_double ("strength",
++                                                    "strength",
++                                                    "Strength of the grain",
++                                                    0.0, 1.0, 0.0,
++                                                    GIMP_PARAM_READWRITE));
++  gimp_procedure_add_argument (procedure,
++                               g_param_spec_double ("scale",
++                                                    "scale",
++                                                    "Scale of the grain",
++                                                    0.1, 10.0, 0.1,
++                                                    GIMP_PARAM_READWRITE));
++  gimp_pdb_register_procedure (pdb, procedure);
++  g_object_unref (procedure);
++
+   /*
+    * gimp-context-get-dynamics-name
+    */
+diff --git a/app/pdb/internal-procs.c b/app/pdb/internal-procs.c
+index 5ae707b..fde7d4a 100644
+--- a/app/pdb/internal-procs.c
++++ b/app/pdb/internal-procs.c
+@@ -30,7 +30,7 @@
+ #include "internal-procs.h"
+ 
+ 
+-/* 786 procedures registered total */
++/* 787 procedures registered total */
+ 
+ void
+ internal_procs_init (GimpPDB *pdb)
 diff --git a/app/tools/chopgimp-spothealtool.c b/app/tools/chopgimp-spothealtool.c
 new file mode 100644
 index 0000000..53892bd
@@ -4877,3 +4991,142 @@ index 59b48a7..d125fc2 100644
    /*  the rate scale  */
    scale = gimp_prop_spin_scale_new (config, "rate",
                                      1.0, 10.0, 1);
+diff --git a/libgimp/gimp.def b/libgimp/gimp.def
+index f531932..b75aae2 100644
+--- a/libgimp/gimp.def
++++ b/libgimp/gimp.def
+@@ -169,6 +169,7 @@ EXPORTS
+ 	gimp_context_set_paint_method
+ 	gimp_context_set_paint_mode
+ 	gimp_context_set_palette
++	gimp_context_set_paper_texture
+ 	gimp_context_set_pattern
+ 	gimp_context_set_sample_criterion
+ 	gimp_context_set_sample_merged
+diff --git a/libgimp/gimpcontext_pdb.c b/libgimp/gimpcontext_pdb.c
+index b81e207..9925f36 100644
+--- a/libgimp/gimpcontext_pdb.c
++++ b/libgimp/gimpcontext_pdb.c
+@@ -1803,6 +1803,49 @@ gimp_context_set_brush_force (gdouble force)
+   return success;
+ }
+ 
++/**
++ * gimp_context_set_paper_texture:
++ * @enabled: Whether the paper texture is used.
++ * @strength: Strength of the grain.
++ * @scale: Scale of the grain.
++ *
++ * Set the paper texture of brush based paint tools.
++ *
++ * Enable or disable the paper texture (the grain of the active pattern
++ * modulating the stroke, fixed on the canvas) and set its strength and
++ * scale, for brush based paint tools.
++ *
++ * Returns: TRUE on success.
++ *
++ * Since: 3.2
++ **/
++gboolean
++gimp_context_set_paper_texture (gboolean enabled,
++                                gdouble  strength,
++                                gdouble  scale)
++{
++  GimpValueArray *args;
++  GimpValueArray *return_vals;
++  gboolean success = TRUE;
++
++  args = gimp_value_array_new_from_types (NULL,
++                                          G_TYPE_BOOLEAN, enabled,
++                                          G_TYPE_DOUBLE, strength,
++                                          G_TYPE_DOUBLE, scale,
++                                          G_TYPE_NONE);
++
++  return_vals = _gimp_pdb_run_procedure_array (gimp_get_pdb (),
++                                               "gimp-context-set-paper-texture",
++                                               args);
++  gimp_value_array_unref (args);
++
++  success = GIMP_VALUES_GET_ENUM (return_vals, 0) == GIMP_PDB_SUCCESS;
++
++  gimp_value_array_unref (return_vals);
++
++  return success;
++}
++
+ /**
+  * gimp_context_get_dynamics_name:
+  *
+diff --git a/libgimp/gimpcontext_pdb.h b/libgimp/gimpcontext_pdb.h
+index 2b70e44..2ec9409 100644
+--- a/libgimp/gimpcontext_pdb.h
++++ b/libgimp/gimpcontext_pdb.h
+@@ -83,6 +83,9 @@ gboolean                      gimp_context_set_brush_hardness             (gdoub
+ gboolean                      gimp_context_set_brush_default_hardness     (void);
+ gdouble                       gimp_context_get_brush_force                (void);
+ gboolean                      gimp_context_set_brush_force                (gdouble                        force);
++gboolean                      gimp_context_set_paper_texture              (gboolean                       enabled,
++                                                                           gdouble                        strength,
++                                                                           gdouble                        scale);
+ gchar*                        gimp_context_get_dynamics_name              (void);
+ gboolean                      gimp_context_set_dynamics_name              (const gchar                   *name);
+ gboolean                      gimp_context_are_dynamics_enabled           (void);
+diff --git a/pdb/groups/context.pdb b/pdb/groups/context.pdb
+index 5743e49..9bdf696 100644
+--- a/pdb/groups/context.pdb
++++ b/pdb/groups/context.pdb
+@@ -1438,6 +1438,46 @@ CODE
+     );
+ }
+ 
++sub context_set_paper_texture {
++    $blurb = 'Set the paper texture of brush based paint tools.';
++    $help = <<'HELP';
++Enable or disable the paper texture (the grain of the active pattern
++modulating the stroke, fixed on the canvas) and set its strength and
++scale, for brush based paint tools.
++HELP
++
++    &contrib_pdb_misc('ChopGimp', '', '2026', '3.2');
++
++    @inargs = (
++        { name => "enabled", type => "boolean",
++          desc => "Whether the paper texture is used" },
++        { name => "strength", type => "0.0 <= double <= 1.0",
++          desc => "Strength of the grain" },
++        { name => "scale", type => "0.1 <= double <= 10.0",
++          desc => "Scale of the grain" }
++    );
++
++    %invoke = (
++	code => <<'CODE'
++{
++  GList *options;
++  GList *list;
++
++  options = gimp_pdb_context_get_brush_options (GIMP_PDB_CONTEXT (context));
++
++  for (list = options; list; list = g_list_next (list))
++    g_object_set (list->data,
++                  "paper-texture",  enabled,
++                  "paper-strength", (gdouble) strength,
++                  "paper-scale",    (gdouble) scale,
++                  NULL);
++
++  g_list_free (options);
++}
++CODE
++    );
++}
++
+ sub context_get_dynamics_name {
+     $blurb = 'Get the currently active paint dynamics.';
+ 
+@@ -3668,6 +3708,7 @@ CODE
+             context_set_brush_hardness context_set_brush_default_hardness
+             context_get_brush_force
+             context_set_brush_force
++            context_set_paper_texture
+             context_get_dynamics_name context_set_dynamics_name
+             context_are_dynamics_enabled context_enable_dynamics
+             context_get_emulate_brush_dynamics context_set_emulate_brush_dynamics
