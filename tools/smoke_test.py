@@ -4612,6 +4612,55 @@ try:
     except Exception:
         report(False, "4.5.6 Barre du Pinceau (motif, échelle)", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # 4.5.9 : exports JPG répétés d'un XCF multi-calques sans image orpheline ;
+    # la copie de travail d'un export dont le greffon meurt est supprimée
+    try:
+        im = Gimp.Image.new(640, 480, Gimp.ImageBaseType.RGB)
+        for i in range(12):
+            l = Gimp.Layer.new(im, "c%d" % i, 640, 480, Gimp.ImageType.RGBA_IMAGE,
+                               100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, None, 0)
+            if i == 0:
+                l.fill(Gimp.FillType.WHITE)
+        xcf = os.path.join(TMP, "orphelin-multi.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(xcf), None)
+        im.delete()
+        im = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(xcf))
+
+        def ids():
+            return sorted(i.get_id() for i in Gimp.get_images())
+
+        avant = ids()
+        jpgs = []
+        for n in range(3):
+            jpg = os.path.join(TMP, "orphelin-%d.jpg" % n)
+            Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(jpg), None)
+            jpgs.append(os.path.isfile(jpg) and os.path.getsize(jpg) > 0)
+        apres = ids()
+        report(all(jpgs) and apres == avant,
+               "4.5.9 Trois exports JPG d'un XCF de 12 calques : aucune image orpheline",
+               "%s %d -> %d images" % (jpgs, len(avant), len(apres)))
+
+        if pdb.lookup_procedure("chopgimp-test-export-crash"):
+            try:
+                Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im,
+                               Gio.File.new_for_path(os.path.join(TMP, "x.cgcrash")), None)
+            except Exception:
+                pass
+            for _ in range(20):
+                if ids() == avant:
+                    break
+                time.sleep(0.25)
+            apres = ids()
+            report(apres == avant and len(im.get_layers()) == 12,
+                   "4.5.9 Greffon d'export mort : sa copie de travail est supprimée",
+                   "%d -> %d images" % (len(avant), len(apres)))
+        else:
+            report(False, "4.5.9 Greffon de test chopgimp-test-export-crash absent")
+        im.delete()
+    except Exception:
+        report(False, "4.5.9 Exports sans image orpheline", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

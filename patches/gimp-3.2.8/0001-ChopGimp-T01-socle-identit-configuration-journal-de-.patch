@@ -20,14 +20,18 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/gimpcoreapp.h                        |   2 +-
  app/gui/gimpdbusservice.h                |   2 +-
  app/menus/menus.c                        |  19 +
+ app/plug-in/gimpplugin-cleanup.c         |  41 ++
+ app/plug-in/gimpplugin-cleanup.h         |   3 +
+ app/plug-in/gimpplugin-message.c         |  39 ++
  app/plug-in/gimppluginmanager-call.c     |   5 +
  app/widgets/gimpcriticaldialog.c         |  68 ++-
  app/widgets/gimpcriticaldialog.h         |   2 +
  app/widgets/gimpmenumodel.c              |  34 +-
  app/widgets/gimpmenumodel.h              |   3 +
  app/widgets/gimpuimanager.c              |   8 +
+ app/widgets/gimpwidgets-utils.c          |  10 +-
  libgimpbase/gimpenv.c                    |  18 +-
- 17 files changed, 1033 insertions(+), 20 deletions(-)
+ 21 files changed, 1123 insertions(+), 23 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -1087,6 +1091,170 @@ index aa56b07..c31332b 100644
    if (gimp->be_verbose)
      g_print ("Parsing '%s'\n", gimp_file_get_utf8_name (file));
  
+diff --git a/app/plug-in/gimpplugin-cleanup.c b/app/plug-in/gimpplugin-cleanup.c
+index 8a31e79..5925c5d 100644
+--- a/app/plug-in/gimpplugin-cleanup.c
++++ b/app/plug-in/gimpplugin-cleanup.c
+@@ -51,6 +51,8 @@ struct _GimpPlugInCleanupImage
+   gint       layers_freeze_count;
+   gint       channels_freeze_count;
+   gint       paths_freeze_count;
++
++  gboolean   export_copy;  /*  ChopGimp 4.5.9  */
+ };
+ 
+ 
+@@ -346,6 +348,32 @@ gimp_plug_in_cleanup_remove_shadow (GimpPlugIn   *plug_in,
+   return FALSE;
+ }
+ 
++/*  ChopGimp 4.5.9: an image created by an export procedure (its working
++ *  copy, gimp_export_options_get_image()) is deleted when the procedure
++ *  ends if it still has no display. The plug-in normally deletes it itself;
++ *  when the plug-in dies first (GDK exits it after its parent window, the
++ *  image's display, was closed during the export), the copy stayed in the
++ *  image list until quitting ("a stray image… [Untitled]").
++ */
++void
++gimp_plug_in_cleanup_add_export_image (GimpPlugIn *plug_in,
++                                       GimpImage  *image)
++{
++  GimpPlugInProcFrame    *proc_frame;
++  GimpPlugInCleanupImage *cleanup;
++
++  g_return_if_fail (GIMP_IS_PLUG_IN (plug_in));
++  g_return_if_fail (GIMP_IS_IMAGE (image));
++
++  proc_frame = gimp_plug_in_get_proc_frame (plug_in);
++  cleanup    = gimp_plug_in_cleanup_image_get (proc_frame, image);
++
++  if (! cleanup)
++    cleanup = gimp_plug_in_cleanup_image_new (proc_frame, image);
++
++  cleanup->export_copy = TRUE;
++}
++
+ void
+ gimp_plug_in_cleanup (GimpPlugIn          *plug_in,
+                       GimpPlugInProcFrame *proc_frame)
+@@ -423,6 +451,9 @@ gimp_plug_in_cleanup_image_is_clean (GimpPlugInCleanupImage *cleanup)
+   if (cleanup->paths_freeze_count > 0)
+     return FALSE;
+ 
++  if (cleanup->export_copy)
++    return FALSE;
++
+   return TRUE;
+ }
+ 
+@@ -505,6 +536,16 @@ gimp_plug_in_cleanup_image (GimpPlugInProcFrame    *proc_frame,
+           gimp_container_thaw (container);
+         }
+     }
++
++  if (cleanup->export_copy && gimp_image_get_display_count (image) == 0)
++    {
++      g_printerr ("ChopGimp : copie d'export laissée par « %s » supprimée "
++                  "(image %d).\n",
++                  gimp_object_get_name (proc_frame->procedure),
++                  cleanup->image_id);
++
++      g_object_unref (image);
++    }
+ }
+ 
+ static GimpPlugInCleanupItem *
+diff --git a/app/plug-in/gimpplugin-cleanup.h b/app/plug-in/gimpplugin-cleanup.h
+index 78e8c41..c452a41 100644
+--- a/app/plug-in/gimpplugin-cleanup.h
++++ b/app/plug-in/gimpplugin-cleanup.h
+@@ -45,5 +45,8 @@ gboolean   gimp_plug_in_cleanup_add_shadow       (GimpPlugIn          *plug_in,
+ gboolean   gimp_plug_in_cleanup_remove_shadow    (GimpPlugIn          *plug_in,
+                                                   GimpDrawable        *drawable);
+ 
++void       gimp_plug_in_cleanup_add_export_image (GimpPlugIn          *plug_in,
++                                                  GimpImage           *image);
++
+ void       gimp_plug_in_cleanup                  (GimpPlugIn          *plug_in,
+                                                   GimpPlugInProcFrame *proc_frame);
+diff --git a/app/plug-in/gimpplugin-message.c b/app/plug-in/gimpplugin-message.c
+index 7f713ed..0bf932f 100644
+--- a/app/plug-in/gimpplugin-message.c
++++ b/app/plug-in/gimpplugin-message.c
+@@ -38,6 +38,8 @@
+ #include "core/gimp.h"
+ #include "core/gimpdrawable.h"
+ #include "core/gimpdrawable-shadow.h"
++#include "core/gimpcontainer.h"
++#include "core/gimpimage.h"
+ 
+ #include "pdb/gimp-pdb-compat.h"
+ #include "pdb/gimppdb.h"
+@@ -496,6 +498,14 @@ gimp_plug_in_handle_proc_error (GimpPlugIn          *plug_in,
+     }
+ }
+ 
++static void
++chopgimp_export_image_added (GimpContainer *container,
++                             GimpImage     *image,
++                             GList        **list)
++{
++  *list = g_list_prepend (*list, GINT_TO_POINTER (gimp_image_get_id (image)));
++}
++
+ static void
+ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+                               GPProcRun  *proc_run)
+@@ -508,6 +518,8 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+   GimpValueArray      *return_vals = NULL;
+   GimpRunMode          run_mode    = GIMP_RUN_INTERACTIVE;
+   GError              *error       = NULL;
++  GList               *export_images = NULL;
++  gulong               export_add_id = 0;
+ 
+   g_return_if_fail (proc_run != NULL);
+   g_return_if_fail (proc_run->name != NULL);
+@@ -590,6 +602,15 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+    *  returned NULL, gimp_pdb_execute_procedure_by_name_args() will
+    *  return appropriate error return_vals.
+    */
++  /*  ChopGimp 4.5.9: the images an export procedure creates are its
++   *  working copies, deleted when it ends (gimpplugin-cleanup.c)
++   */
++  if (proc_frame->procedure &&
++      g_slist_find (plug_in->manager->export_procs, proc_frame->procedure))
++    export_add_id = g_signal_connect (plug_in->manager->gimp->images, "add",
++                                      G_CALLBACK (chopgimp_export_image_added),
++                                      &export_images);
++
+   gimp_plug_in_manager_plug_in_push (plug_in->manager, plug_in);
+   return_vals = gimp_pdb_execute_procedure_by_name_args (plug_in->manager->gimp->pdb,
+                                                          proc_frame->context_stack ?
+@@ -601,6 +622,24 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+                                                          args);
+   gimp_plug_in_manager_plug_in_pop (plug_in->manager);
+ 
++  if (export_add_id)
++    {
++      GList *list;
++
++      g_signal_handler_disconnect (plug_in->manager->gimp->images,
++                                   export_add_id);
++
++      for (list = export_images; list; list = g_list_next (list))
++        if (gimp_image_get_by_id (plug_in->manager->gimp,
++                                  GPOINTER_TO_INT (list->data)))
++          gimp_plug_in_cleanup_add_export_image (
++            plug_in,
++            gimp_image_get_by_id (plug_in->manager->gimp,
++                                  GPOINTER_TO_INT (list->data)));
++
++      g_list_free (export_images);
++    }
++
+   gimp_value_array_unref (args);
+ 
+   if (error)
 diff --git a/app/plug-in/gimppluginmanager-call.c b/app/plug-in/gimppluginmanager-call.c
 index 3a2ea0e..5227db7 100644
 --- a/app/plug-in/gimppluginmanager-call.c
@@ -1338,6 +1506,27 @@ index 03b9bd1..adb7c9c 100644
    submodel = gimp_menu_model_get_submodel (model, submenus);
  
    g_object_unref (model);
+diff --git a/app/widgets/gimpwidgets-utils.c b/app/widgets/gimpwidgets-utils.c
+index 33c12f0..7622933 100644
+--- a/app/widgets/gimpwidgets-utils.c
++++ b/app/widgets/gimpwidgets-utils.c
+@@ -949,9 +949,13 @@ void
+ gimp_window_set_transient_for (GtkWindow    *window,
+                                GimpProgress *parent)
+ {
+-  g_signal_connect_after (window, "map-event",
+-                          G_CALLBACK (gimp_window_transient_on_mapped),
+-                          parent);
++  /*  ChopGimp 4.5.9: the parent (a display) can be finalized before the
++   *  window maps (display closed while a plug-in ran on it): the handler
++   *  goes with it (was Gimp-Core-CRITICAL gimp_progress_get_window_id)
++   */
++  g_signal_connect_object (window, "map-event",
++                           G_CALLBACK (gimp_window_transient_on_mapped),
++                           parent, G_CONNECT_AFTER);
+ 
+   if (gtk_widget_get_mapped (GTK_WIDGET (window)))
+     gimp_window_transient_on_mapped (GTK_WIDGET (window), NULL, parent);
 diff --git a/libgimpbase/gimpenv.c b/libgimpbase/gimpenv.c
 index c8ea273..3eeb53d 100644
 --- a/libgimpbase/gimpenv.c

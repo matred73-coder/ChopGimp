@@ -554,3 +554,7 @@ app/pdb/internal-procs.c	T06
 libgimp/gimp.def	T06
 libgimp/gimpcontext_pdb.c	T06
 libgimp/gimpcontext_pdb.h	T06
+app/plug-in/gimpplugin-cleanup.c	T01
+app/plug-in/gimpplugin-cleanup.h	T01
+app/plug-in/gimpplugin-message.c	T01
+app/widgets/gimpwidgets-utils.c	T01

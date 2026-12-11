@@ -23,7 +23,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/core/gimpimage.c                         |    7 +
  app/dialogs/chopgimp-recolor-dialog.c        |  829 ++
  app/dialogs/chopgimp-recolor-dialog.h        |   18 +
- app/display/chopgimp-outline-view.c          |  441 +
+ app/display/chopgimp-outline-view.c          |  485 +
  app/display/chopgimp-outline-view.h          |   22 +
  app/display/chopgimp-vobjectbar.c            | 1162 +++
  app/display/chopgimp-vobjectbar.h            |   34 +
@@ -69,7 +69,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/meson.build                      |   14 +
  plug-ins/common/file-svg-vobjects.h          | 2222 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41027 insertions(+), 42 deletions(-)
+ 59 files changed, 41071 insertions(+), 42 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -3439,10 +3439,10 @@ index 0000000..951ea5a
 +                                     GtkWidget   *parent);
 diff --git a/app/display/chopgimp-outline-view.c b/app/display/chopgimp-outline-view.c
 new file mode 100644
-index 0000000..64318fd
+index 0000000..744c348
 --- /dev/null
 +++ b/app/display/chopgimp-outline-view.c
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,485 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-outline-view.c — ChopGimp 4.5.0 (lot 3, F2): « Vue tracés ».
 + * See chopgimp-outline-view.h.
@@ -3725,29 +3725,73 @@ index 0000000..64318fd
 +      gimp_display_shell_expose_full (gimp_display_get_shell (l->data));
 +}
 +
++/*  ChopGimp 4.5.9: the emission hooks are global, they outlive the tool
++ *  manager. Removed when GIMP exits (after gui_exit_callback() has run
++ *  gimp_tools_exit()), before the images still alive at that point (strays
++ *  of plug-ins) are disposed: their "selected-layers-changed" would reach
++ *  overlay_hook() without a tool manager (crash on quit, 4.5.8).
++ */
++static gulong overlay_hook_ids[3] = { 0, };
++static gboolean overlay_installed  = FALSE;
++
++static gboolean
++overlay_uninstall (Gimp     *gimp,
++                   gboolean  force,
++                   gpointer  data)
++{
++  static const gchar * const names[] =
++  {
++    "object-selection-changed", "objects-changed", "selected-layers-changed"
++  };
++  gint i;
++
++  for (i = 0; i < G_N_ELEMENTS (overlay_hook_ids); i++)
++    if (overlay_hook_ids[i])
++      {
++        GType type = i < 2 ? GIMP_TYPE_VECTOR_LAYER : GIMP_TYPE_IMAGE;
++
++        g_signal_remove_emission_hook (g_signal_lookup (names[i], type),
++                                       overlay_hook_ids[i]);
++        overlay_hook_ids[i] = 0;
++      }
++
++  if (gimp_get_user_context (gimp))
++    g_signal_handlers_disconnect_by_func (gimp_get_user_context (gimp),
++                                          overlay_tool_changed, gimp);
++
++  g_signal_handlers_disconnect_by_func (gimp, overlay_uninstall, NULL);
++
++  overlay_installed = FALSE;
++
++  return FALSE;  /*  continue exiting  */
++}
++
 +static void
 +overlay_install (Gimp *gimp)
 +{
-+  static gboolean installed = FALSE;
-+
-+  if (installed)
++  if (overlay_installed)
 +    return;
 +
-+  installed = TRUE;
++  overlay_installed = TRUE;
 +
 +  g_type_class_ref (GIMP_TYPE_VECTOR_LAYER);
 +
-+  g_signal_add_emission_hook (g_signal_lookup ("object-selection-changed",
-+                                               GIMP_TYPE_VECTOR_LAYER),
-+                              0, overlay_hook, GINT_TO_POINTER (0), NULL);
-+  g_signal_add_emission_hook (g_signal_lookup ("objects-changed",
-+                                               GIMP_TYPE_VECTOR_LAYER),
-+                              0, overlay_hook, GINT_TO_POINTER (1), NULL);
-+  g_signal_add_emission_hook (g_signal_lookup ("selected-layers-changed",
-+                                               GIMP_TYPE_IMAGE),
-+                              0, overlay_hook, GINT_TO_POINTER (0), NULL);
++  overlay_hook_ids[0] =
++    g_signal_add_emission_hook (g_signal_lookup ("object-selection-changed",
++                                                 GIMP_TYPE_VECTOR_LAYER),
++                                0, overlay_hook, GINT_TO_POINTER (0), NULL);
++  overlay_hook_ids[1] =
++    g_signal_add_emission_hook (g_signal_lookup ("objects-changed",
++                                                 GIMP_TYPE_VECTOR_LAYER),
++                                0, overlay_hook, GINT_TO_POINTER (1), NULL);
++  overlay_hook_ids[2] =
++    g_signal_add_emission_hook (g_signal_lookup ("selected-layers-changed",
++                                                 GIMP_TYPE_IMAGE),
++                                0, overlay_hook, GINT_TO_POINTER (0), NULL);
 +  g_signal_connect (gimp_get_user_context (gimp), "tool-changed",
 +                    G_CALLBACK (overlay_tool_changed), gimp);
++  g_signal_connect (gimp, "exit",
++                    G_CALLBACK (overlay_uninstall), NULL);
 +}
 +
 +static void

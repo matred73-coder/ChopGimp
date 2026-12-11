@@ -13,7 +13,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/core/chopgimp-layer-grow.c       | 140 ++++++
  app/core/chopgimp-layer-grow.h       |  28 ++
  app/dialogs/quit-dialog.c            | 133 ++++--
- app/dialogs/welcome-dialog.c         | 546 ++++++++++++++---------
+ app/dialogs/welcome-dialog.c         | 568 ++++++++++++++++--------
  app/display/gimpdisplayshell-close.c |   5 +-
  app/file/file-save.c                 |  60 +++
  app/gui/chopgimp-autosave.c          | 629 +++++++++++++++++++++++++++
@@ -25,12 +25,12 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/plug-in/gimpplugin.c             |   7 +
  app/tools/gimpbucketfilltool.c       |  56 +++
  app/tools/gimptransformgridtool.h    |   6 +
- app/tools/tool_manager.c             |   7 +-
+ app/tools/tool_manager.c             |  10 +-
  app/widgets/gimpaction-history.c     |  72 +++
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2323 insertions(+), 239 deletions(-)
+ 25 files changed, 2351 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -867,7 +867,7 @@ index 7ca54b9..be2ea01 100644
  
  static gboolean
 diff --git a/app/dialogs/welcome-dialog.c b/app/dialogs/welcome-dialog.c
-index 98ad1ef..8d7a6d5 100644
+index 98ad1ef..e7e8dde 100644
 --- a/app/dialogs/welcome-dialog.c
 +++ b/app/dialogs/welcome-dialog.c
 @@ -41,6 +41,11 @@
@@ -1687,24 +1687,30 @@ index 98ad1ef..8d7a6d5 100644
        gtk_widget_set_visible (widget, TRUE);
        gtk_box_pack_start (GTK_BOX (hbox), widget, FALSE, FALSE, 0);
        g_free (release_link);
-@@ -1265,50 +1454,17 @@ welcome_dialog_open_dialog_close (GtkWidget *dialog,
+@@ -1264,51 +1453,49 @@ welcome_dialog_open_dialog_close (GtkWidget *dialog,
+     gtk_widget_set_visible (welcome_dialog, TRUE);
  }
  
++/*  ChopGimp 4.5.9: loading a big XCF runs the main loop; a second click
++ *  on the tile (or the accelerator) re-entered here, opened the file twice
++ *  and destroyed the dialog twice (Gtk-CRITICAL gtk_widget_destroy). The
++ *  dialog is hidden while the file opens and kept alive by a reference.
++ */
  static void
 -welcome_open_activated_callback (GtkListBox    *listbox,
 -                                 GtkListBoxRow *row,
 -                                 GtkWidget     *welcome_dialog)
-+chopgimp_welcome_recent_activated (GtkFlowBox      *flow,
-+                                   GtkFlowBoxChild *child,
-+                                   GtkWidget       *dialog)
- {
+-{
 -  welcome_open_images_callback (NULL, listbox);
 -}
 -
 -static void
 -welcome_open_images_callback (GtkWidget  *button,
 -                              GtkListBox *listbox)
--{
++chopgimp_welcome_open_recent (GimpUIManager *manager,
++                              GtkWidget     *dialog,
++                              const gchar   *action)
+ {
 -  GList         *rows   = NULL;
 -  Gimp          *gimp   = NULL;
 -  gboolean       opened = FALSE;
@@ -1712,27 +1718,47 @@ index 98ad1ef..8d7a6d5 100644
 -  GimpUIManager *manager;
 -
 -  if (! welcome_dialog)
--    return;
--
++  if (! GTK_IS_WIDGET (dialog) ||
++      g_object_get_data (G_OBJECT (dialog), "chopgimp-opening"))
+     return;
+ 
 -  gimp = g_object_get_data (G_OBJECT (welcome_dialog), "gimp");
 -  manager = menus_get_image_manager_singleton (gimp);
--
++  g_object_ref (dialog);
++  g_object_set_data (G_OBJECT (dialog), "chopgimp-opening", GINT_TO_POINTER (1));
++  gtk_widget_set_visible (dialog, FALSE);
+ 
 -  rows = gtk_list_box_get_selected_rows (listbox);
 -  if (rows)
--    {
++  if (gimp_ui_manager_activate_action (manager, "file", action))
+     {
 -      gtk_widget_set_sensitive (welcome_dialog, FALSE);
 -
 -      for (GList *iter = rows; iter; iter = iter->next)
 -        {
 -          action_name = (gchar *) g_object_get_data (G_OBJECT (iter->data),
 -                                                     "action_name");
--
++      gtk_widget_destroy (dialog);
++    }
++  else
++    {
++      g_object_set_data (G_OBJECT (dialog), "chopgimp-opening", NULL);
++      gtk_widget_set_visible (dialog, TRUE);
++    }
+ 
 -          if (gimp_ui_manager_activate_action (manager, "file", action_name))
 -            opened = TRUE;
 -        }
--
++  g_object_unref (dialog);
++}
+ 
 -      g_list_free (rows);
 -    }
++static void
++chopgimp_welcome_recent_activated (GtkFlowBox      *flow,
++                                   GtkFlowBoxChild *child,
++                                   GtkWidget       *dialog)
++{
 +  Gimp          *gimp    = g_object_get_data (G_OBJECT (dialog), "gimp");
 +  GimpUIManager *manager = menus_get_image_manager_singleton (gimp);
 +  GtkWidget     *tile    = gtk_bin_get_child (GTK_BIN (child));
@@ -1742,11 +1768,19 @@ index 98ad1ef..8d7a6d5 100644
 -  gtk_widget_set_sensitive (welcome_dialog, TRUE);
 -  if (opened)
 -    gtk_widget_destroy (welcome_dialog);
-+  if (action && gimp_ui_manager_activate_action (manager, "file", action))
-+    gtk_widget_destroy (dialog);
++  if (action)
++    chopgimp_welcome_open_recent (manager, dialog, action);
  }
  
  static void
+@@ -1577,6 +1764,5 @@ welcome_dialog_open_image_accelerator (GtkAccelGroup  *accel_group,
+ 
+   g_snprintf (action_name, sizeof (action_name), "file-open-recent-%02u", index + 1);
+ 
+-  if (gimp_ui_manager_activate_action (manager, "file", action_name))
+-    gtk_widget_destroy (welcome_dialog);
++  chopgimp_welcome_open_recent (manager, welcome_dialog, action_name);
+ }
 diff --git a/app/display/gimpdisplayshell-close.c b/app/display/gimpdisplayshell-close.c
 index 8dffaaf..d2f8d9f 100644
 --- a/app/display/gimpdisplayshell-close.c
@@ -3272,10 +3306,20 @@ index 7682225..847705a 100644
  
  struct _GimpTransformGridToolClass
 diff --git a/app/tools/tool_manager.c b/app/tools/tool_manager.c
-index 1628e72..9157fa5 100644
+index 1628e72..dfbeb52 100644
 --- a/app/tools/tool_manager.c
 +++ b/app/tools/tool_manager.c
-@@ -513,7 +513,12 @@ tool_manager_active_modifier_state_active (Gimp            *gimp,
+@@ -230,7 +230,8 @@ tool_manager_get_active (Gimp *gimp)
+ 
+   tool_manager = tool_manager_get (gimp);
+ 
+-  return tool_manager->active_tool;
++  /*  ChopGimp 4.5.9: NULL after tool_manager_exit() (GIMP quitting)  */
++  return tool_manager ? tool_manager->active_tool : NULL;
+ }
+ 
+ void
+@@ -513,7 +514,12 @@ tool_manager_active_modifier_state_active (Gimp            *gimp,
  
    tool_manager = tool_manager_get (gimp);
  
