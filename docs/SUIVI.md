@@ -2144,6 +2144,22 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
 
+## 4.6.6 — Correctifs de la 4.5.9 (essai, sans tag)
+
+- Portage de la 4.5.9 (ci-dessous) : mêmes correctifs (T01, T13, T21, T22) et mêmes tests (smoke, `tools/dev/quit-test.sh`).
+
+## 4.5.9 — Plantage en quittant, image orpheline
+
+Rapport de l'utilisateur (4.5.8) : session avec ouvertures de fichiers récents, exports JPG, puis Quitter → « a stray image seems to have been left around by a plug-in: "[Sans titre]" » et erreur de segmentation.
+
+- **Plantage en quittant** (pile symbolisée avec l'extension Debug de la 4.5.8 : `gimp_exit_idle_cleanup_stray_images` → `gimp_image_dispose` → `gimp_item_tree_dispose` → « selected-layers-changed » → `overlay_hook` (`chopgimp-outline-view.c`) → `tool_manager_get_active` sur un gestionnaire d'outils déjà détruit par `gimp_tools_exit`). Les hooks d'émission du cadre de sélection vectoriel sont globaux et n'étaient jamais retirés. Ils sont maintenant retirés au signal « exit » de Gimp (après `gui_exit_callback`, avant la libération des images orphelines), avec le gestionnaire « tool-changed » (T13) ; `tool_manager_get_active` rend NULL sans gestionnaire (T21).
+- **Image « [Sans titre] » orpheline** : la copie de travail de `file-jpeg-export` (`gimp_export_options_get_image`, aplatie en 1 calque). Au 1er export, la fenêtre de face1.xcf a été fermée pendant que le greffon ouvrait sa fenêtre ; GDK (Wayland) a tué le greffon (« Error flushing display: Argument invalide » → `_exit`), qui n'a pas pu supprimer sa copie : elle restait sans affichage jusqu'à Quitter. Le cœur note maintenant les images créées par un greffon pendant une procédure d'export (`gimpplugin-message.c`) et supprime à la fin de la procédure celles qui n'ont pas d'affichage (`gimpplugin-cleanup.c`, T01 ; message « copie d'export laissée par … supprimée » dans le journal).
+- **Gimp-Display-CRITIQUE `chopgimp_statusbar_info_set_image`** (à chaque fermeture d'image) : le pointeur vers l'info « Doc : … » survivait au widget détruit avec la barre d'état ; remis à NULL à sa destruction (`gimpstatusbar.c`, T22).
+- **Gtk-CRITICAL `gtk_widget_destroy`** à l'ouverture d'un récent : un 2e clic sur la vignette de l'accueil pendant le chargement d'un gros XCF rouvrait le fichier (deux face1.xcf) et détruisait deux fois la fenêtre d'accueil. La fenêtre est masquée pendant l'ouverture et gardée par une référence, une seule ouverture (`welcome-dialog.c`, T21).
+- **Gimp-Core-CRITIQUE `gimp_progress_get_window_id`** (fin du greffon tué) : `gimp_window_set_transient_for` gardait un pointeur nu vers la fenêtre parente ; le gestionnaire est maintenant lié à sa vie (`g_signal_connect_object`, `gimpwidgets-utils.c`, T01).
+- Tests : `smoke_test.py` (3 exports JPG d'un XCF de 12 calques sans image en plus ; greffon de test `tools/fixtures/chopgimp_test_export_crash` qui duplique puis meurt : sa copie est supprimée) ; `tools/dev/quit-test.sh` (banc graphique sans écran : XCF ouvert puis rouvert deux fois par « récent », image orpheline laissée par un greffon, Fichier > Quitter : code 0, aucun rapport de plantage, aucun CRITICAL de la barre d'état ; échoue sur la 4.5.8). `smoke.sh` lance le smoke du dépôt qui le contient (worktree compris) et accepte `CHOPGIMP_REF`.
+- Limite : le greffon tué par GDK quand la fenêtre de son image est fermée pendant l'export n'est pas évité (bibliothèque GTK du greffon) ; l'export en cours est perdu, mais plus rien ne reste derrière.
+
 ## 4.6.5 — « Préparer des PDF » de la 4.5.8 (essai, sans tag)
 
 - Portage de la 4.5.8 (ci-dessous) : Fichier > Préparer des PDF… ; mêmes tests smoke.

@@ -11,7 +11,7 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  app/display/chopgimp-statusbar-info.h      |   27 +
  app/display/chopgimp-statusbar-memory.c    |  471 +++++
  app/display/chopgimp-statusbar-memory.h    |   24 +
- app/display/gimpstatusbar.c                |  143 ++
+ app/display/gimpstatusbar.c                |  149 ++
  app/display/gimpstatusbar.h                |    5 +
  app/menus/filters-menu.c                   |    8 +-
  app/operations/gimpoperationinnereffects.c |  562 +++++
@@ -23,7 +23,7 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  po-python/fr.po                            |   17 +
  po-script-fu/fr.po                         |   32 +
  po/fr.po                                   | 2222 +++++++++++++++++++-
- 17 files changed, 4500 insertions(+), 33 deletions(-)
+ 17 files changed, 4506 insertions(+), 33 deletions(-)
  create mode 100644 app/display/chopgimp-statusbar-info.c
  create mode 100644 app/display/chopgimp-statusbar-info.h
  create mode 100644 app/display/chopgimp-statusbar-memory.c
@@ -1224,7 +1224,7 @@ index 0000000..3c831f8
 +
 +GtkWidget * chopgimp_statusbar_memory_new (GimpDisplayShell *shell);
 diff --git a/app/display/gimpstatusbar.c b/app/display/gimpstatusbar.c
-index 359f85e..de36f2a 100644
+index 359f85e..22e0bb4 100644
 --- a/app/display/gimpstatusbar.c
 +++ b/app/display/gimpstatusbar.c
 @@ -43,10 +43,13 @@
@@ -1383,7 +1383,7 @@ index 359f85e..de36f2a 100644
    g_signal_connect_object (statusbar->shell, "scaled",
                             G_CALLBACK (gimp_statusbar_shell_scaled),
                             statusbar, 0);
-@@ -1300,6 +1403,34 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
+@@ -1300,6 +1403,40 @@ gimp_statusbar_set_shell (GimpStatusbar    *statusbar,
                        statusbar);
  
    statusbar->gimp = gimp_display_get_gimp (statusbar->shell->display);
@@ -1395,6 +1395,12 @@ index 359f85e..de36f2a 100644
 +      GtkWidget *hbox = gtk_widget_get_parent (statusbar->scale_combo);
 +
 +      statusbar->chopgimp_info = chopgimp_statusbar_info_new (statusbar->gimp);
++      /*  ChopGimp 4.5.9: destroyed with the statusbar's children while the
++       *  display closes, before the last shell_set_image()
++       */
++      g_signal_connect (statusbar->chopgimp_info, "destroy",
++                        G_CALLBACK (gtk_widget_destroyed),
++                        &statusbar->chopgimp_info);
 +      gtk_box_pack_start (GTK_BOX (hbox), statusbar->chopgimp_info,
 +                          FALSE, FALSE, 0);
 +      gtk_box_reorder_child (GTK_BOX (hbox), statusbar->chopgimp_info, 1);
@@ -1418,7 +1424,7 @@ index 359f85e..de36f2a 100644
    if (statusbar->gimp)
      {
        GimpContext *context;
-@@ -2072,6 +2203,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
+@@ -2072,6 +2209,18 @@ gimp_statusbar_shell_set_image (GimpStatusbar *statusbar,
  
    g_set_weak_pointer (&statusbar->image, image);
  
