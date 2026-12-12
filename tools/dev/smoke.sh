@@ -20,6 +20,8 @@ if [ -f "$D/tmp/orphelin-multi.xcf" ]; then
 else
   echo "ÉCHEC  4.5.9 Test d'arrêt  XCF du smoke absent" >> $D/out.txt
 fi
+# 4.5.10 : gros XCF (~300 Mo, 47 calques) ouvert / enregistré sans geler l'interface (banc sans écran)
+STALL_LOG=$D/stall.log STALL_PROBE_OUT=$D/stall-probe.txt bash "$ROOT/tools/dev/load-stall-test.sh" "" "$REF" >> $D/out.txt
 # 3.31.0 (lot 4b) : le PSD exporté relu par un lecteur indépendant (psd-tools)
 V=$DEV/venv-psd-tools
 if [ ! -x "$V/bin/python" ] || ! "$V/bin/python" -c "import psd_tools" 2>/dev/null; then

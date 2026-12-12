@@ -5,7 +5,9 @@ Gestes, raccourcis, menus, barre d'options, styles de calque, objets vectoriels,
 vectorisation, CMJN, import et export PSD, PDF, AI et SVG : tout en français, sous
 Linux et Windows.
 
-> **Version actuelle : 4.6.6** (essai) — Correctifs de la 4.5.9 (plus de plantage en quittant,
+> **Version actuelle : 4.6.7** (essai) — Correctif de la 4.5.10 : un gros XCF s'ouvre et
+> s'enregistre sans « ChopGimp ne répond pas » (barre de progression, clics ignorés pendant le
+> chargement). Sur la 4.6.6 : correctifs de la 4.5.9 (plus de plantage en quittant,
 > plus d'image « [Sans titre] » orpheline après un export, double ouverture depuis l'accueil et
 > avertissements de la barre d'état corrigés). Sur la 4.6.5 : Fichier > « Préparer des PDF… » de la 4.5.8
 > (formats, fond perdu, traits de coupe, gris / CMJN avec profil ICC, PNG/JPG, PDF regroupé,
@@ -395,6 +397,7 @@ sont sans effet). Le cache des effets reste réglable dans `chopgimprc`
 | `CHOPGIMP_PDF_PAGES` | Import PDF non interactif : pages à importer (ex. `1-3`) |
 | `CHOPGIMP_PSD_PLAIN` | Import PSD de GIMP, sans reprise des styles, formes et textes |
 | `CHOPGIMP_IA_ALLOW_DOWNLOAD` | Autorise un script à télécharger un modèle d'IA absent |
+| `CHOPGIMP_NO_RESPONSIVE_FILE` | Ouverture / enregistrement XCF comme GIMP : pas de progression sans fenêtre vide ni dans la fenêtre Ouvrir, clics non filtrés (4.5.10 / 4.6.7) |
 
 **Système et diagnostic**
 
@@ -425,7 +428,7 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.6 | 4.6.6 : correctifs de la 4.5.9 (plantage en quittant, copie d'export orpheline, double ouverture depuis l'accueil, avertissements de la barre d'état). 4.6.5 : Fichier > Préparer des PDF… (de la 4.5.8). 4.6.4 : correctifs de la 4.5.6 (texture de papier du Pinceau sans quadrillage, grain lissé, motif et échelle dans la barre, écran d'accueil à la bonne version), « basé sur GIMP » partout. 4.6.3 : Fusionner les calques sélectionnés (Ctrl+E à plusieurs, image par image pour les calques animés), Ctrl+G range les calques sélectionnés, Supprimer les calques masqués. 4.6.0 : animation complète (ligne de temps façon montage, clés par propriété, vectoriel animé, pantin avancé, cycles, physique, synchronisation labiale, export en arrière-plan) ; effets et gros fichiers plus fluides ; mémoire |
+| 4.6 | 4.6.7 : correctif de la 4.5.10 (gros XCF ouverts / enregistrés sans « ne répond pas », clics ignorés pendant le chargement, avertissement du pantin à la réouverture). 4.6.6 : correctifs de la 4.5.9 (plantage en quittant, copie d'export orpheline, double ouverture depuis l'accueil, avertissements de la barre d'état). 4.6.5 : Fichier > Préparer des PDF… (de la 4.5.8). 4.6.4 : correctifs de la 4.5.6 (texture de papier du Pinceau sans quadrillage, grain lissé, motif et échelle dans la barre, écran d'accueil à la bonne version), « basé sur GIMP » partout. 4.6.3 : Fusionner les calques sélectionnés (Ctrl+E à plusieurs, image par image pour les calques animés), Ctrl+G range les calques sélectionnés, Supprimer les calques masqués. 4.6.0 : animation complète (ligne de temps façon montage, clés par propriété, vectoriel animé, pantin avancé, cycles, physique, synchronisation labiale, export en arrière-plan) ; effets et gros fichiers plus fluides ; mémoire |
 | 4.5 | 4.5.2 : plantage « Effets de calque » corrigé, effets numérotés. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans

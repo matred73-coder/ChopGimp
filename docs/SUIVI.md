@@ -2144,6 +2144,13 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
 
+## 4.6.7 — Correctif de la 4.5.10 (essai, sans tag)
+
+- Portage de la 4.5.10 (branche master, voir son SUIVI) : un gros XCF s'ouvre et s'enregistre sans « ChopGimp ne répond pas ». Sans progression (« récent », Documents… avec une image affichée), la barre d'état de la fenêtre courante sert de progression et fait tourner la boucle principale ; la fenêtre Ouvrir / Enregistrer sous la fait tourner aussi (au plus toutes les 50 ms) ; pendant qu'un fichier est ouvert ou enregistré par le cœur (`Gimp::chopgimp_file_busy`), les entrées de l'utilisateur sont écartées (`gui.c`, T13), la sauvegarde automatique attend, les ouvertures D-Bus sont différées (`file-open.c`, `file-save.c`, `chopgimp-autosave.c`, T21 ; `gimp.h`, `gimpdbusservice.c`, T01 ; `gimpfiledialog.c`, T19). Interrupteur `CHOPGIMP_NO_RESPONSIVE_FILE=1`.
+- Propre à la 4.6 : l'enregistrement sûr (4.6.0) relit le XCF écrit pour le vérifier, sans progression : 1 757 ms de blocage à l'enregistrement du XCF de test (59 ms sur la 4.5.10). La relecture a maintenant sa progression « Vérification de « … » » (`chopgimp_xcf_verify`, `xcf.c`, T11).
+- CRITICAL « instance with invalid (NULL) class pointer » du pantin quand une image s'affiche dans une fenêtre dont l'image a été fermée : référence faible (`chopgimp-canvasrig.c`, T23).
+- Tests : `tools/dev/load-stall-test.sh` (+ `make_big_xcf.py`, `stall_probe.py`), lancé par `smoke.sh` : ouverture avec une image affichée 344 ms, enregistrement 252 ms (1 757 avant la vérification avec progression), ouverture dans la fenêtre vide 403 ms, aucun CRITICAL ; smoke complet (CHOPGIMP_REF=…//beta) : 594 OK, 0 ÉCHEC. Lanceur d'essai renommé « ChopGimp Animation (essai 4.6.7) ».
+
 ## 4.6.6 — Correctifs de la 4.5.9 (essai, sans tag)
 
 - Portage de la 4.5.9 (ci-dessous) : mêmes correctifs (T01, T13, T21, T22) et mêmes tests (smoke, `tools/dev/quit-test.sh`).

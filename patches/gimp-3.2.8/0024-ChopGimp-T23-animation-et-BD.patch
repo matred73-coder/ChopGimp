@@ -29,7 +29,7 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/display/chopgimp-anim-infobar.h         |   75 +
  app/display/chopgimp-canvasonion.c          |  541 +
  app/display/chopgimp-canvasonion.h          |   23 +
- app/display/chopgimp-canvasrig.c            | 1696 ++++
+ app/display/chopgimp-canvasrig.c            | 1722 ++++
  app/display/chopgimp-canvasrig.h            |   24 +
  app/display/gimpcanvaslayerboundary.c       |   43 +-
  app/operations/chopgimp-operationbones.c    |  568 ++
@@ -51,7 +51,7 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
  app/widgets/chopgimp-timeline-extras.h      |   67 +
  app/widgets/chopgimp-timeline.c             | 9825 +++++++++++++++++++
  app/widgets/chopgimp-timeline.h             |   26 +
- 43 files changed, 38094 insertions(+), 16 deletions(-)
+ 43 files changed, 38120 insertions(+), 16 deletions(-)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-auto.c
@@ -17950,10 +17950,10 @@ index 0000000..e2aa24b
 +void   chopgimp_canvas_onion_add (GimpDisplayShell *shell);
 diff --git a/app/display/chopgimp-canvasrig.c b/app/display/chopgimp-canvasrig.c
 new file mode 100644
-index 0000000..a3a26ba
+index 0000000..9682b30
 --- /dev/null
 +++ b/app/display/chopgimp-canvasrig.c
-@@ -0,0 +1,1696 @@
+@@ -0,0 +1,1722 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -19344,20 +19344,46 @@ index 0000000..a3a26ba
 +  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, TRUE);
 +}
 +
-+/*  follows the « dirty » signal of the displayed image  */
++static void
++rig_weak_ref_free (gpointer data)
++{
++  g_weak_ref_clear (data);
++  g_free (data);
++}
++
++/*  follows the « dirty » signal of the displayed image.  4.6.7: a weak
++ *  reference: once the image is closed (Fermer tout, then another image in
++ *  the same window) its handlers were disconnected from freed memory
++ *  (GLib-GObject-CRITICAL « instance with invalid (NULL) class pointer »)
++ */
 +static void
 +rig_track_image (ChopGimpCanvasRig *rig,
 +                 GimpImage         *image)
 +{
-+  GimpImage *old = g_object_get_data (G_OBJECT (rig), "chopgimp-image");
++  GWeakRef  *ref = g_object_get_data (G_OBJECT (rig), "chopgimp-image");
++  GimpImage *old = ref ? g_weak_ref_get (ref) : NULL;
 +
 +  if (old == image)
-+    return;
++    {
++      g_clear_object (&old);
++      return;
++    }
 +  if (old)
-+    g_signal_handlers_disconnect_by_data (old, rig);
++    {
++      g_signal_handlers_disconnect_by_data (old, rig);
++      g_object_unref (old);
++    }
 +  if (image)
-+    g_signal_connect_object (image, "dirty", G_CALLBACK (rig_image_dirty), rig, 0);
-+  g_object_set_data (G_OBJECT (rig), "chopgimp-image", image);
++    {
++      g_signal_connect_object (image, "dirty", G_CALLBACK (rig_image_dirty), rig, 0);
++      ref = g_new0 (GWeakRef, 1);
++      g_weak_ref_init (ref, image);
++      g_object_set_data_full (G_OBJECT (rig), "chopgimp-image", ref, rig_weak_ref_free);
++    }
++  else
++    {
++      g_object_set_data (G_OBJECT (rig), "chopgimp-image", NULL);
++    }
 +
 +  /*  4.6.1: an image just shown: its frames are rendered in advance  */
 +  warm_schedule (gimp_canvas_item_get_shell (GIMP_CANVAS_ITEM (rig)), image, FALSE);

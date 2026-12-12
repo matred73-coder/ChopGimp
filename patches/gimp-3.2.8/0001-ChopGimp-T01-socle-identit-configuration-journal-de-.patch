@@ -14,12 +14,14 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/chopgimp-crash.c                     | 738 +++++++++++++++++++++++
  app/chopgimp-crash.h                     |  38 ++
  app/core/gimp-user-install.c             |  10 +-
+ app/core/gimp.h                          |   6 +
  app/core/gimptooloptions.c               |  18 +
  app/dialogs/about-dialog.c               |  12 +-
  app/display/gimpdisplayshell-callbacks.c |  90 ++-
  app/errors.c                             |   9 +
  app/gimp-version.c                       |   8 +-
  app/gimpcoreapp.h                        |   2 +-
+ app/gui/gimpdbusservice.c                |  20 +
  app/gui/gimpdbusservice.h                |   2 +-
  app/menus/menus.c                        |  19 +
  app/plug-in/gimpplugin-cleanup.c         |  41 ++
@@ -33,7 +35,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/widgets/gimpuimanager.c              |   8 +
  app/widgets/gimpwidgets-utils.c          |  10 +-
  libgimpbase/gimpenv.c                    |  18 +-
- 23 files changed, 1153 insertions(+), 31 deletions(-)
+ 25 files changed, 1179 insertions(+), 31 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -870,6 +872,23 @@ index 67f7250..2da39a0 100644
    version = strstr (dir, GIMP_APP_VERSION);
  
    if (version)
+diff --git a/app/core/gimp.h b/app/core/gimp.h
+index b0d7584..68abda2 100644
+--- a/app/core/gimp.h
++++ b/app/core/gimp.h
+@@ -66,6 +66,12 @@ struct _Gimp
+   gint                    busy;
+   guint                   busy_idle_id;
+ 
++  /*  ChopGimp 4.5.10: > 0 while a file is opened or saved inside the core
++   *  (XCF, post-processing of an import, display creation): the GUI drops
++   *  the user's input while progress updates run the main loop
++   */
++  gint                    chopgimp_file_busy;
++
+   GList                  *user_units;
+ 
+   GimpParasiteList       *parasites;
 diff --git a/app/core/gimptooloptions.c b/app/core/gimptooloptions.c
 index db2dafb..91a80cd 100644
 --- a/app/core/gimptooloptions.c
@@ -1120,6 +1139,37 @@ index f120289..bf78a81 100644
  
  enum
  {
+diff --git a/app/gui/gimpdbusservice.c b/app/gui/gimpdbusservice.c
+index 1a63a55..a70ccbb 100644
+--- a/app/gui/gimpdbusservice.c
++++ b/app/gui/gimpdbusservice.c
+@@ -359,6 +359,26 @@ gimp_dbus_service_process_idle (GimpDBusService *service)
+         }
+     }
+ 
++  /*  ChopGimp 4.5.10: not in the middle of a load or a save (its progress
++   *  runs the main loop): checked again in 200 ms.  A timeout, an idle
++   *  source would keep gimp_widget_flush_expose () busy forever.
++   */
++  if (service->gimp->chopgimp_file_busy > 0)
++    {
++      service->source         = g_timeout_source_new (200);
++      service->timeout_source = TRUE;
++
++      g_source_set_priority (service->source, G_PRIORITY_LOW);
++      g_source_set_callback (service->source,
++                             (GSourceFunc) gimp_dbus_service_process_idle,
++                             service,
++                             NULL);
++      g_source_attach (service->source, NULL);
++      g_source_unref (service->source);
++
++      return G_SOURCE_REMOVE;
++    }
++
+   /* Process data as a FIFO. */
+   data = g_queue_pop_head (service->queue);
+ 
 diff --git a/app/gui/gimpdbusservice.h b/app/gui/gimpdbusservice.h
 index a289133..4fcf3d0 100644
 --- a/app/gui/gimpdbusservice.h

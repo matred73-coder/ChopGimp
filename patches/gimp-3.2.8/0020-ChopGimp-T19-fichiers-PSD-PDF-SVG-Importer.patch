@@ -5,7 +5,7 @@ Subject: [PATCH 20/24] ChopGimp T19: fichiers : PSD, PDF, SVG, Importer
 
 Anciens patchs : 0079, 0080, 0081, 0163, 0172.
 ---
- app/widgets/gimpfiledialog.c        |  453 +++-
+ app/widgets/gimpfiledialog.c        |  488 +++-
  app/widgets/gimpfiledialog.h        |    8 +
  app/widgets/gimpfileprocview.c      |  201 ++
  app/widgets/gimpfileprocview.h      |    6 +
@@ -17,13 +17,13 @@ Anciens patchs : 0079, 0080, 0081, 0163, 0172.
  plug-ins/file-psd/psd-chopgimp.h    |   38 +
  plug-ins/file-psd/psd-export.c      |   53 +-
  plug-ins/file-psd/psd.c             |   89 +-
- 12 files changed, 6380 insertions(+), 30 deletions(-)
+ 12 files changed, 6413 insertions(+), 32 deletions(-)
  create mode 100644 plug-ins/common/file-pdf-chopgimp.h
  create mode 100644 plug-ins/file-psd/psd-chopgimp.c
  create mode 100644 plug-ins/file-psd/psd-chopgimp.h
 
 diff --git a/app/widgets/gimpfiledialog.c b/app/widgets/gimpfiledialog.c
-index 92864f2..c95ff0f 100644
+index 92864f2..c096462 100644
 --- a/app/widgets/gimpfiledialog.c
 +++ b/app/widgets/gimpfiledialog.c
 @@ -124,6 +124,9 @@ static void     gimp_file_dialog_update_preview          (GtkFileChooser      *c
@@ -504,7 +504,63 @@ index 92864f2..c95ff0f 100644
    g_clear_pointer (&dialog->ok_button_label,   g_free);
    g_clear_pointer (&dialog->automatic_help_id, g_free);
    g_clear_pointer (&dialog->automatic_label,   g_free);
-@@ -824,7 +1260,10 @@ gimp_file_dialog_proc_changed (GimpFileProcView *view,
+@@ -570,6 +1006,31 @@ gimp_file_dialog_progress_set_text (GimpProgress *progress,
+     gimp_progress_set_text_literal (GIMP_PROGRESS (dialog->progress), message);
+ }
+ 
++/*  ChopGimp 4.5.10: the progress box of the dialog never ran the main
++ *  loop: opening a big XCF from File > Open froze the whole interface
++ *  (« ChopGimp ne répond pas »).  While the core itself loads or saves
++ *  (the user's input is dropped then, app/gui/gui.c), the bar is drawn
++ *  and the main loop runs, at most every 50 ms.
++ */
++static void
++chopgimp_file_dialog_flush (GimpFileDialog *dialog)
++{
++  static gint64 last = 0;
++  gint64        now;
++
++  if (! dialog->gimp || dialog->gimp->chopgimp_file_busy <= 0 ||
++      ! gtk_widget_get_visible (GTK_WIDGET (dialog)) ||
++      g_getenv ("CHOPGIMP_NO_RESPONSIVE_FILE"))
++    return;
++
++  now = g_get_monotonic_time ();
++  if (now - last < 50000)
++    return;
++
++  last = now;
++  gimp_widget_flush_expose ();
++}
++
+ static void
+ gimp_file_dialog_progress_set_value (GimpProgress *progress,
+                                      gdouble       percentage)
+@@ -577,7 +1038,10 @@ gimp_file_dialog_progress_set_value (GimpProgress *progress,
+   GimpFileDialog *dialog = GIMP_FILE_DIALOG (progress);
+ 
+   if (dialog->progress)
+-    gimp_progress_set_value (GIMP_PROGRESS (dialog->progress), percentage);
++    {
++      gimp_progress_set_value (GIMP_PROGRESS (dialog->progress), percentage);
++      chopgimp_file_dialog_flush (dialog);
++    }
+ }
+ 
+ static gdouble
+@@ -597,7 +1061,10 @@ gimp_file_dialog_progress_pulse (GimpProgress *progress)
+   GimpFileDialog *dialog = GIMP_FILE_DIALOG (progress);
+ 
+   if (dialog->progress)
+-    gimp_progress_pulse (GIMP_PROGRESS (dialog->progress));
++    {
++      gimp_progress_pulse (GIMP_PROGRESS (dialog->progress));
++      chopgimp_file_dialog_flush (dialog);
++    }
+ }
+ 
+ static GBytes *
+@@ -824,7 +1291,10 @@ gimp_file_dialog_proc_changed (GimpFileProcView *view,
    else
      label = g_strdup (_("Select File _Type"));
  

@@ -32,7 +32,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/display/gimpdisplayshell-appearance.h    |   11 +-
  app/display/gimptoolpath.c                   |  290 +-
  app/display/gimptoolpath.h                   |    4 +
- app/gui/gui.c                                |  308 +
+ app/gui/gui.c                                |  365 +
  app/path/chopgimp-vcolors.c                  |  654 ++
  app/path/chopgimp-vcolors.h                  |  101 +
  app/path/chopgimp-vfx.c                      | 2210 +++++
@@ -69,7 +69,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/meson.build                      |   17 +
  plug-ins/common/file-svg-vobjects.h          | 2222 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41366 insertions(+), 42 deletions(-)
+ 59 files changed, 41423 insertions(+), 42 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -5746,7 +5746,7 @@ index 7c44e23..2f3001a 100644
  void             gimp_tool_path_shift_start     (GimpToolPath     *tool_path);
  void             gimp_tool_path_insert_anchor   (GimpToolPath     *tool_path);
 diff --git a/app/gui/gui.c b/app/gui/gui.c
-index 74a7ced..896d9f5 100644
+index 74a7ced..8828a23 100644
 --- a/app/gui/gui.c
 +++ b/app/gui/gui.c
 @@ -18,6 +18,9 @@
@@ -5790,10 +5790,61 @@ index 74a7ced..896d9f5 100644
  
  
  /*  local function prototypes  */
-@@ -173,6 +185,42 @@ static GimpUIConfigurer *ui_configurer    = NULL;
+@@ -173,6 +185,93 @@ static GimpUIConfigurer *ui_configurer    = NULL;
  static GdkMonitor       *initial_monitor  = NULL;
  
  
++/*  ChopGimp 4.5.10: while the core opens or saves a file (XCF…), the
++ *  progress updates run the main loop (the compositor's pings get their
++ *  answer: no more « ChopGimp ne répond pas »), but the user's input is
++ *  dropped: no menu, shortcut, click, drop or window closing in the middle
++ *  of the load (Gimp::chopgimp_file_busy, app/file/file-open.c).  Releases
++ *  and crossings pass, so that no button or key stays « pressed ».
++ *  CHOPGIMP_NO_RESPONSIVE_FILE=1: as GIMP.
++ */
++static gboolean
++chopgimp_gui_drop_input (GdkEvent *event)
++{
++  if (! the_gui_gimp || the_gui_gimp->chopgimp_file_busy <= 0)
++    return FALSE;
++
++  switch (event->type)
++    {
++    case GDK_MOTION_NOTIFY:
++    case GDK_BUTTON_PRESS:
++    case GDK_2BUTTON_PRESS:
++    case GDK_3BUTTON_PRESS:
++    case GDK_KEY_PRESS:
++    case GDK_SCROLL:
++    case GDK_DELETE:
++    case GDK_DRAG_ENTER:
++    case GDK_DRAG_MOTION:
++    case GDK_DROP_START:
++    case GDK_TOUCH_BEGIN:
++    case GDK_TOUCH_UPDATE:
++    case GDK_TOUCHPAD_SWIPE:
++    case GDK_TOUCHPAD_PINCH:
++    case GDK_PAD_BUTTON_PRESS:
++    case GDK_PAD_RING:
++    case GDK_PAD_STRIP:
++      return TRUE;
++
++    default:
++      return FALSE;
++    }
++}
++
++#ifndef GDK_WINDOWING_QUARTZ
++static void
++chopgimp_gui_event_handler (GdkEvent *event,
++                            gpointer  data)
++{
++  if (! chopgimp_gui_drop_input (event))
++    gtk_main_do_event (event);
++}
++#endif
++
++
 +/*  ChopGimp: the interface fonts (Inter, Source Sans 3) shipped in
 + *  share/fonts/chopgimp.  On Linux (Flatpak) fontconfig finds them by
 + *  itself; on Windows the GTK interface draws with DirectWrite, which only
@@ -5833,7 +5884,14 @@ index 74a7ced..896d9f5 100644
  /*  public functions  */
  
  void
-@@ -298,6 +346,7 @@ gui_init (Gimp         *gimp,
+@@ -294,10 +393,14 @@ gui_init (Gimp         *gimp,
+ 
+   /* standard macOS shortcuts (handled by the OS) */
+   gdk_event_handler_set (gui_macos_event_handler, NULL, NULL);
++#else
++  if (! g_getenv ("CHOPGIMP_NO_RESPONSIVE_FILE"))
++    gdk_event_handler_set (chopgimp_gui_event_handler, NULL, NULL);
+ #endif /* GDK_WINDOWING_QUARTZ */
  
    gimp_dnd_init (gimp);
  
@@ -5841,7 +5899,17 @@ index 74a7ced..896d9f5 100644
    themes_init (gimp);
    gimp_canvas_styles_init ();
  
-@@ -622,6 +671,217 @@ gui_restore_callback (Gimp               *gimp,
+@@ -476,6 +579,9 @@ static void
+ gui_macos_event_handler (GdkEvent *event,
+                          gpointer  data)
+ {
++  if (chopgimp_gui_drop_input (event))   /*  ChopGimp 4.5.10  */
++    return;
++
+   if (event->type == GDK_KEY_PRESS &&
+       gui_macos_shortcut ((const GdkEventKey *) event))
+     return;
+@@ -622,6 +728,217 @@ gui_restore_callback (Gimp               *gimp,
    gimp_tools_restore (gimp);
  }
  
@@ -6059,7 +6127,7 @@ index 74a7ced..896d9f5 100644
  static void
  gui_restore_after_callback (Gimp               *gimp,
                              GimpInitStatusFunc  status_callback)
-@@ -716,6 +976,37 @@ gui_restore_after_callback (Gimp               *gimp,
+@@ -716,6 +1033,37 @@ gui_restore_after_callback (Gimp               *gimp,
    /*  indicate that the application has finished loading  */
    gdk_notify_startup_complete ();
  
@@ -6097,7 +6165,7 @@ index 74a7ced..896d9f5 100644
    /*  clear startup monitor variables  */
    initial_monitor = NULL;
  }
-@@ -752,6 +1043,20 @@ gui_exit_callback (Gimp     *gimp,
+@@ -752,6 +1100,20 @@ gui_exit_callback (Gimp     *gimp,
  
    gimp->message_handler = GIMP_CONSOLE;
  
@@ -6118,7 +6186,7 @@ index 74a7ced..896d9f5 100644
    gui_unique_exit ();
  
    /* If any modifier is set when quitting (typically when exiting with
-@@ -763,6 +1068,9 @@ gui_exit_callback (Gimp     *gimp,
+@@ -763,6 +1125,9 @@ gui_exit_callback (Gimp     *gimp,
    if  (active_tool && active_tool->focus_display)
      gimp_tool_set_modifier_state  (active_tool, 0, active_tool->focus_display);
  

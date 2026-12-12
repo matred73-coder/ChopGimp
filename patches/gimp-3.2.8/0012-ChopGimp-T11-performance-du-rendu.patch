@@ -77,8 +77,8 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/xcf/xcf-load.c                            |  111 +-
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   65 +
- app/xcf/xcf.c                                 |  411 ++-
- 73 files changed, 18038 insertions(+), 292 deletions(-)
+ app/xcf/xcf.c                                 |  423 ++-
+ 73 files changed, 18050 insertions(+), 292 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -20582,7 +20582,7 @@ index 73d6acb..7214d66 100644
        size = 0;
  
 diff --git a/app/xcf/xcf.c b/app/xcf/xcf.c
-index c712e5b..dfbcfe4 100644
+index c712e5b..68cc492 100644
 --- a/app/xcf/xcf.c
 +++ b/app/xcf/xcf.c
 @@ -19,6 +19,9 @@
@@ -20622,7 +20622,7 @@ index c712e5b..dfbcfe4 100644
  }
  
  void
-@@ -419,6 +428,395 @@ xcf_load_invoker (GimpProcedure         *procedure,
+@@ -419,6 +428,407 @@ xcf_load_invoker (GimpProcedure         *procedure,
    return return_vals;
  }
  
@@ -20673,23 +20673,35 @@ index c712e5b..dfbcfe4 100644
 +}
 +
 +static gboolean
-+chopgimp_xcf_verify (Gimp       *gimp,
-+                     GimpImage  *image,
-+                     GFile      *tmp,
-+                     GFile      *file,
-+                     GError    **error)
++chopgimp_xcf_verify (Gimp          *gimp,
++                     GimpImage     *image,
++                     GFile         *tmp,
++                     GFile         *file,
++                     GimpProgress  *progress,
++                     GError       **error)
 +{
 +  GInputStream *input;
 +  GimpImage    *copy     = NULL;
 +  gboolean      ok       = FALSE;
 +  GError       *my_error = NULL;
 +
++  /*  4.6.7: the read-back of a big XCF took seconds without running the
++   *  main loop (« ChopGimp ne répond pas »): its progress pulses do,
++   *  under our message (xcf_load_stream ends it)
++   */
++  if (progress)
++    gimp_progress_start (progress, FALSE, _("Vérification de « %s »"),
++                         gimp_file_get_utf8_name (file));
++
 +  input = G_INPUT_STREAM (g_file_read (tmp, NULL, &my_error));
 +  if (input)
 +    {
-+      copy = xcf_load_stream (gimp, input, file, NULL, &my_error);
++      copy = xcf_load_stream (gimp, input, file, progress, &my_error);
 +      g_object_unref (input);
 +    }
++
++  if (progress && gimp_progress_is_active (progress))
++    gimp_progress_end (progress);
 +
 +  if (copy)
 +    {
@@ -20794,7 +20806,7 @@ index c712e5b..dfbcfe4 100644
 +  g_object_unref (output);
 +
 +  if (*success && ! g_getenv ("CHOPGIMP_NO_SAVE_VERIFY"))
-+    *success = chopgimp_xcf_verify (gimp, image, tmp, file, error);
++    *success = chopgimp_xcf_verify (gimp, image, tmp, file, progress, error);
 +
 +  /*  keep the permissions of the replaced file  */
 +  if (*success && info &&
@@ -21018,7 +21030,7 @@ index c712e5b..dfbcfe4 100644
  static GimpValueArray *
  xcf_save_invoker (GimpProcedure         *procedure,
                    Gimp                  *gimp,
-@@ -439,11 +837,14 @@ xcf_save_invoker (GimpProcedure         *procedure,
+@@ -439,11 +849,14 @@ xcf_save_invoker (GimpProcedure         *procedure,
    image = g_value_get_object (gimp_value_array_index (args, 1));
    file  = g_value_get_object (gimp_value_array_index (args, 2));
  
