@@ -15,8 +15,9 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/dialogs/quit-dialog.c            | 133 ++++--
  app/dialogs/welcome-dialog.c         | 568 ++++++++++++++++--------
  app/display/gimpdisplayshell-close.c |   5 +-
- app/file/file-save.c                 |  60 +++
- app/gui/chopgimp-autosave.c          | 629 +++++++++++++++++++++++++++
+ app/file/file-open.c                 |  37 ++
+ app/file/file-save.c                 |  71 +++
+ app/gui/chopgimp-autosave.c          | 633 +++++++++++++++++++++++++++
  app/gui/chopgimp-autosave.h          |   8 +
  app/gui/chopgimp-timelapse.c         | 135 ++++++
  app/gui/chopgimp-timelapse.h         |   6 +
@@ -30,7 +31,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 25 files changed, 2351 insertions(+), 236 deletions(-)
+ 26 files changed, 2403 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -1801,8 +1802,105 @@ index 8dffaaf..d2f8d9f 100644
    gimp_dialog_set_alternative_button_order (GTK_DIALOG (dialog),
                                             RESPONSE_SAVE,
                                             GTK_RESPONSE_CLOSE,
+diff --git a/app/file/file-open.c b/app/file/file-open.c
+index 2657bfe..a319fca 100644
+--- a/app/file/file-open.c
++++ b/app/file/file-open.c
+@@ -118,6 +118,7 @@ file_open_image (Gimp                *gimp,
+   GFile          *orig_file;
+   GimpImage      *image       = NULL;
+   GFile          *local_file  = NULL;
++  gboolean        core_side;
+ 
+   g_return_val_if_fail (GIMP_IS_GIMP (gimp), NULL);
+   g_return_val_if_fail (GIMP_IS_CONTEXT (context), NULL);
+@@ -143,6 +144,14 @@ file_open_image (Gimp                *gimp,
+   if (progress)
+     g_object_add_weak_pointer (G_OBJECT (progress), (gpointer) &progress);
+ 
++  /*  ChopGimp 4.5.10: a load run by the core itself (XCF) blocks the main
++   *  loop, only the progress updates run it: no user input meanwhile.  A
++   *  plug-in runs in its own process, the main loop stays free.
++   */
++  core_side = GIMP_PROCEDURE (file_proc)->proc_type == GIMP_PDB_PROC_TYPE_INTERNAL;
++  if (core_side)
++    gimp->chopgimp_file_busy++;
++
+   if (file_proc->handles_vector)
+     {
+       return_vals =
+@@ -168,6 +177,9 @@ file_open_image (Gimp                *gimp,
+                                             G_TYPE_NONE);
+     }
+ 
++  if (core_side)
++    gimp->chopgimp_file_busy--;
++
+   if (progress)
+     g_object_remove_weak_pointer (G_OBJECT (progress), (gpointer) &progress);
+ 
+@@ -232,6 +244,8 @@ file_open_image (Gimp                *gimp,
+ 
+   if (image)
+     {
++      gimp->chopgimp_file_busy++;
++
+       gimp_image_undo_disable (image);
+ 
+       if (! gimp_plug_in_procedure_is_xcf_load (file_proc))
+@@ -243,6 +257,8 @@ file_open_image (Gimp                *gimp,
+ 
+       /* Enables undo again */
+       file_open_sanitize_image (image, as_new);
++
++      gimp->chopgimp_file_busy--;
+     }
+ 
+   return image;
+@@ -467,6 +483,23 @@ file_open_with_proc_and_display (Gimp                *gimp,
+   if (gimp->no_interface)
+     run_mode = GIMP_RUN_NONINTERACTIVE;
+ 
++  /*  ChopGimp 4.5.10: without a progress (« récent » or Documents with an
++   *  image already shown, drop on a canvas…) nothing ran the main loop
++   *  during an XCF load: « ChopGimp ne répond pas ».  The bar of the
++   *  current window shows the progress and keeps the main loop running
++   *  (gimp_statusbar_progress_*, as file_open_from_command_line).
++   */
++  if (! progress && ! gimp->no_interface && ! g_getenv ("CHOPGIMP_NO_RESPONSIVE_FILE"))
++    {
++      GimpDisplay *display = gimp_context_get_display (gimp_get_user_context (gimp));
++
++      if (! display)
++        display = gimp_get_empty_display (gimp);
++
++      if (display && GIMP_IS_PROGRESS (display))
++        progress = GIMP_PROGRESS (display);
++    }
++
+   if (as_link)
+     image = file_open_link_image (gimp, context, NULL, progress,
+                                   file, 0, 0, TRUE,
+@@ -490,6 +523,8 @@ file_open_with_proc_and_display (Gimp                *gimp,
+ 
+   if (image)
+     {
++      gimp->chopgimp_file_busy++;
++
+       /* If the file was imported we want to set the layer name to the
+        * file name. For now, assume that multi-layered imported images
+        * have named the layers already, so only rename the layer of
+@@ -555,6 +590,8 @@ file_open_with_proc_and_display (Gimp                *gimp,
+ 
+       /*  announce that we opened this image  */
+       gimp_image_opened (image->gimp, file);
++
++      gimp->chopgimp_file_busy--;
+     }
+ 
+   return image;
 diff --git a/app/file/file-save.c b/app/file/file-save.c
-index 239fc91..647b507 100644
+index 239fc91..f685449 100644
 --- a/app/file/file-save.c
 +++ b/app/file/file-save.c
 @@ -20,6 +20,8 @@
@@ -1823,15 +1921,18 @@ index 239fc91..647b507 100644
  #include "core/gimpparamspecs.h"
  #include "core/gimpprogress.h"
  
-@@ -68,6 +72,7 @@ file_save (Gimp                *gimp,
+@@ -68,8 +72,10 @@ file_save (Gimp                *gimp,
    GimpPDBStatusType  status     = GIMP_PDB_EXECUTION_ERROR;
    GFile             *local_file = NULL;
    gboolean           mounted    = TRUE;
 +  GList             *hidden_sketches = NULL;   /*  ChopGimp  */
    GError            *my_error   = NULL;
    GimpExportOptions *options    = NULL;
++  gboolean           core_side;
  
-@@ -181,6 +186,24 @@ file_save (Gimp                *gimp,
+   g_return_val_if_fail (GIMP_IS_GIMP (gimp), GIMP_PDB_CALLING_ERROR);
+   g_return_val_if_fail (GIMP_IS_IMAGE (image), GIMP_PDB_CALLING_ERROR);
+@@ -181,6 +187,31 @@ file_save (Gimp                *gimp,
        g_free (my_path);
      }
  
@@ -1853,13 +1954,23 @@ index 239fc91..647b507 100644
 +        gimp_projectable_invalidate_preview (GIMP_PROJECTABLE (image));
 +    }
 +
++  /*  ChopGimp 4.5.10: no user input while the core saves (XCF), see
++   *  file_open_image ()
++   */
++  core_side = GIMP_PROCEDURE (file_proc)->proc_type == GIMP_PDB_PROC_TYPE_INTERNAL;
++  if (core_side)
++    gimp->chopgimp_file_busy++;
++
    return_vals =
      gimp_pdb_execute_procedure_by_name (image->gimp->pdb,
                                          gimp_get_user_context (gimp),
-@@ -193,6 +216,16 @@ file_save (Gimp                *gimp,
+@@ -193,6 +224,19 @@ file_save (Gimp                *gimp,
                                          G_TYPE_NONE);
    status = g_value_get_enum (gimp_value_array_index (return_vals, 0));
  
++  if (core_side)
++    gimp->chopgimp_file_busy--;
++
 +  /*  ChopGimp: sketch layers back  */
 +  if (hidden_sketches)
 +    {
@@ -1873,7 +1984,7 @@ index 239fc91..647b507 100644
    gimp_value_array_unref (return_vals);
  
    if (local_file)
-@@ -278,6 +311,33 @@ file_save (Gimp                *gimp,
+@@ -278,6 +322,33 @@ file_save (Gimp                *gimp,
                                         g_slist_nth_data (file_proc->mime_types_list, 0),
                                         image,
                                         NULL);
@@ -1909,10 +2020,10 @@ index 239fc91..647b507 100644
      {
 diff --git a/app/gui/chopgimp-autosave.c b/app/gui/chopgimp-autosave.c
 new file mode 100644
-index 0000000..4b600a9
+index 0000000..9082789
 --- /dev/null
 +++ b/app/gui/chopgimp-autosave.c
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,633 @@
 +/* ChopGimp — enregistrement automatique et récupération
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -2176,6 +2287,10 @@ index 0000000..4b600a9
 +
 +  /*  never in the middle of a stroke or a transform  */
 +  if (tool && tool->control && gimp_tool_control_is_active (tool->control))
++    return TRUE;
++
++  /*  4.5.10: nor of a load / save, whose progress runs the main loop  */
++  if (gimp->chopgimp_file_busy > 0)
 +    return TRUE;
 +
 +  if (g_get_monotonic_time () - last_input < AUTOSAVE_QUIET_TIME)

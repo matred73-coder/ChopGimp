@@ -251,6 +251,20 @@ WebP pour le web, planche de sprites pour un jeu, format 9:16 pour les réseaux.
 queue se tire à la Sélection directe, A), Onomatopée…, Ordre de lecture des bulles…,
 Chemin de fer… pour réordonner les planches, Exporter les planches… (PDF, CBZ, webtoon).
 
+### Fusionner, grouper, faire le ménage (4.5.10)
+- **Ctrl+E** avec plusieurs calques sélectionnés : ils deviennent un seul calque, à la
+  place du plus haut (Calque > **Fusionner les calques sélectionnés**). Les calques
+  masqués de la sélection ne sont pas touchés. Un seul Ctrl+Z.
+- Avec des calques animés (ou une de leurs cellules) dans la sélection, la fusion se
+  fait **image par image** : le résultat est un calque animé dont chaque image montre
+  ce que montraient les calques fusionnés à cette image. Le mouvement est figé à
+  chaque début d'image. Un calque en mouvement seul, ou une pièce de pantin séparée
+  de son parent, n'est pas fusionné : un message l'explique.
+- **Ctrl+G** range les calques sélectionnés dans un nouveau groupe (une cellule :
+  tout son calque animé).
+- Calque > Supprimer > **Calques masqués** : retire les calques masqués, sauf les
+  cellules et tout ce que l'animation montre et cache.
+
 ## 6. Raccourcis clés
 
 | Raccourci | Action |

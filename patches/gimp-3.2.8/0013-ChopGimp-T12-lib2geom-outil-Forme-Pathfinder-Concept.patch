@@ -12,14 +12,14 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
  app/path/chopgimp-geom.h                 |  220 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
- app/pdb/chopgimp-cmds.c                  | 3430 ++++++++++++++++++
+ app/pdb/chopgimp-cmds.c                  | 3458 ++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
  app/tools/chopgimp-shapebuildertool.c    |  939 +++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
  app/tools/chopgimp-shapetool.c           | 1296 +++++++
  app/tools/chopgimp-shapetool.h           |   85 +
  app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11441 insertions(+)
+ 13 files changed, 11469 insertions(+)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -5748,10 +5748,10 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..c62f5bd
+index 0000000..608e9e3
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
-@@ -0,0 +1,3430 @@
+@@ -0,0 +1,3458 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5795,6 +5795,7 @@ index 0000000..c62f5bd
 +#include "core/gimpcontext.h"
 +#include "core/gimpgrouplayer.h"
 +#include "core/gimpimage.h"
++#include "core/gimpimage-merge.h"
 +#include "core/gimpimage-undo.h"
 +#include "core/gimpimage-undo-push.h"
 +#include "core/gimpparamspecs.h"
@@ -8426,6 +8427,33 @@ index 0000000..c62f5bd
 +
 +      out  = g ? g_strdup_printf ("%d", gimp_item_get_id (GIMP_ITEM (g))) : NULL;
 +      done = g != NULL;
++    }
++  /*  4.6.3: « merge-selected », « group-selected » (the selected layers:
++   *  the id of the result, or « 0:message »), « delete-hidden » (count)
++   */
++  else if (n >= 1 && (! strcmp (v[0], "merge-selected") || ! strcmp (v[0], "group-selected")))
++    {
++      GError    *err    = NULL;
++      GList     *sel    = gimp_image_get_selected_layers (image);
++      GimpLayer *result = ! strcmp (v[0], "merge-selected") ?
++                          gimp_image_merge_selected_layers (image, sel, context, &err) :
++                          gimp_image_group_selected_layers (image, sel, &err);
++
++      out  = result ? g_strdup_printf ("%d", gimp_item_get_id (GIMP_ITEM (result))) :
++                      g_strdup_printf ("0:%s", err ? err->message : "");
++      g_clear_error (&err);
++      done = TRUE;
++    }
++  else if (n >= 1 && ! strcmp (v[0], "delete-hidden"))
++    {
++      out  = g_strdup_printf ("%d", gimp_image_delete_hidden_layers (image));
++      done = TRUE;
++    }
++  /*  4.5.10: « undo » (tests: one Ctrl+Z)  */
++  else if (n >= 1 && ! strcmp (v[0], "undo"))
++    {
++      out  = g_strdup (gimp_image_undo (image) ? "1" : "0");
++      done = TRUE;
 +    }
 +  else if (n >= 2 && ! strcmp (v[0], "key") && GIMP_IS_LAYER (item) &&
 +           chopgimp_anim_is_animated (GIMP_LAYER (item)))

@@ -4661,6 +4661,170 @@ try:
     except Exception:
         report(False, "4.5.9 Exports sans image orpheline", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # 4.5.10 (portage de la 4.6.3) — « Fusionner les calques sélectionnés » (Ctrl+E sur plusieurs
+    # calques), Ctrl+G qui range les calques, « Supprimer les calques
+    # masqués », fusion de calques animés image par image
+    try:
+        def acmd15(im, c, item=None):
+            r = run("chopgimp-animation-command", image=im, item=item, command=c)
+            return r.index(2) if r is not None and r.index(0) == Gimp.PDBStatusType.SUCCESS and \
+                r.index(1) else None
+
+        def px15(layer, x, y):
+            ox, oy = layer.get_offsets()[1:]
+            if x < ox or y < oy or x >= ox + layer.get_width() or y >= oy + layer.get_height():
+                return (0, 0, 0, 0)
+            return tuple(bytes(layer.get_buffer().get(Gegl.Rectangle.new(x - ox, y - oy, 1, 1), 1.0,
+                                                      "R'G'B'A u8", Gegl.AbyssPolicy.NONE))[:4])
+
+        def lay15(im, name, parent=None, rect=None, rgb=None, opacity=100):
+            l = Gimp.Layer.new(im, name, im.get_width(), im.get_height(), Gimp.ImageType.RGBA_IMAGE,
+                               opacity, Gimp.LayerMode.NORMAL)
+            im.insert_layer(l, parent, 0)
+            l.fill(Gimp.FillType.TRANSPARENT)
+            if rect:
+                Gimp.context_set_foreground(color(*rgb))
+                im.select_rectangle(Gimp.ChannelOps.REPLACE, *rect)
+                l.edit_fill(Gimp.FillType.FOREGROUND)
+                Gimp.Selection.none(im)
+            return l
+
+        def track15(im, name, cells, durations):
+            g = Gimp.GroupLayer.new(im, name)
+            im.insert_layer(g, None, 0)
+            for n, rect, rgb in cells:                  # du bas vers le haut
+                lay15(im, n, g, rect, rgb)
+            acmd15(im, "from-layers:" + durations, g)
+            return g
+
+        def start15(it):
+            p = it.get_parasite("chopgimp-anim-start")
+            return int(bytes(b & 0xFF for b in p.get_data()).decode().rstrip("\0")) if p else None
+
+        def byid15(r):
+            return Gimp.Item.get_by_id(int(r)) if r and r.isdigit() and r != "0" else None
+
+        repo15 = os.environ.get("SMOKE_REPO", os.path.expanduser("~/DOCKER/photogimp-pro"))
+        lc15 = open(os.path.join(repo15, "build", "gimp-src", "app", "actions", "layers-commands.c"),
+                    encoding="utf-8").read()
+        Gimp.context_push()
+
+        # 1. deux calques visibles fusionnés à la place du plus haut, opacité
+        #    gardée, le calque masqué de la sélection reste intact, une annulation
+        im = Gimp.Image.new(100, 80, Gimp.ImageBaseType.RGB)
+        lay15(im, "Fond", rect=(0, 0, 100, 80), rgb=(1, 1, 1))
+        a = lay15(im, "A", rect=(10, 10, 20, 20), rgb=(1, 0, 0))
+        c = lay15(im, "C", rect=(40, 10, 20, 20), rgb=(0, 1, 0))
+        c.set_visible(False)
+        b = lay15(im, "B", rect=(60, 40, 20, 20), rgb=(0, 0, 1), opacity=50)
+        im.set_selected_layers([a, c, b])
+        r1 = acmd15(im, "merge-selected")
+        m1 = byid15(r1)
+        n1 = [l.get_name() for l in im.get_layers()]
+        p1 = (px15(m1, 20, 20), px15(m1, 70, 50)) if m1 else None
+        ok1 = (m1 is not None and n1 == ["B", "C", "Fond"] and Gimp.Item.id_is_valid(c.get_id()) and
+               not c.get_visible() and px15(c, 50, 20) == (0, 255, 0, 255) and
+               p1[0] == (255, 0, 0, 255) and p1[1][:3] == (0, 0, 255) and 120 <= p1[1][3] <= 135)
+        u1 = acmd15(im, "undo")
+        n1u = [l.get_name() for l in im.get_layers()]
+        # mouvement sans calque image par image : refusé, rien ne bouge
+        acmd15(im, "tween:0:0:0:0:1:1:0", a)
+        acmd15(im, "tween:9:30:0:0:1:1:0", a)
+        im.set_selected_layers([a, b])
+        r1b = acmd15(im, "merge-selected") or ""
+        n1b = [l.get_name() for l in im.get_layers()]
+        im.delete()
+        report(ok1 and u1 == "1" and n1u == ["B", "C", "A", "Fond"] and
+               r1b.startswith("0:") and n1b == n1u and
+               "layers_merge_selected_cmd_callback (action, value, data)" in lc15 and
+               "CHOPGIMP_NO_MERGE_SELECTED" in lc15,
+               "4.5.10 Fusionner les calques sélectionnés : 2 calques en un, le masqué gardé, Ctrl+E, une annulation",
+               "res=%s noms=%s px=%s annulé=%s mouvement=%r" % (r1, n1, p1, n1u, r1b[:60]))
+
+        # 2. Ctrl+G : un groupe à la place du plus haut, les calques rangés
+        #    dans leur ordre ; une cellule range son calque animé entier
+        im = Gimp.Image.new(60, 40, Gimp.ImageBaseType.RGB)
+        lay15(im, "Fond")
+        x = lay15(im, "X")
+        lay15(im, "Y")
+        z = lay15(im, "Z")
+        im.set_selected_layers([x, z])
+        g2 = byid15(acmd15(im, "group-selected"))
+        n2 = [l.get_name() for l in im.get_layers()]
+        k2 = [l.get_name() for l in g2.get_children()] if g2 else None
+        ok2 = g2 is not None and im.get_layers()[0].get_id() == g2.get_id() and \
+            n2[1:] == ["Y", "Fond"] and k2 == ["Z", "X"]
+        u2 = acmd15(im, "undo")
+        n2u = [l.get_name() for l in im.get_layers()]
+        t2 = track15(im, "Anim", [("i1", None, None), ("i2", None, None)], "1,1")
+        im.set_selected_layers([t2.get_children()[0]])
+        g2b = byid15(acmd15(im, "group-selected"))
+        ok2b = (g2b is not None and [l.get_id() for l in g2b.get_children()] == [t2.get_id()] and
+                t2.get_parasite("chopgimp-anim") is not None and len(t2.get_children()) == 2)
+        im.delete()
+        report(ok2 and u2 == "1" and n2u == ["Z", "Y", "X", "Fond"] and ok2b and
+               "CHOPGIMP_NO_GROUP_SELECTED" in lc15,
+               "4.5.10 Ctrl+G : les calques sélectionnés rangés dans un groupe (cellule : son calque animé)",
+               "noms=%s enfants=%s annulé=%s cellule=%s" % (n2, k2, n2u, ok2b))
+
+        # 3. supprimer les calques masqués : récursif, une annulation ; les
+        #    cellules, un calque animé masqué et un calque en mouvement restent
+        im = Gimp.Image.new(60, 40, Gimp.ImageBaseType.RGB)
+        lay15(im, "Fond")
+        h1 = lay15(im, "H1")
+        h1.set_visible(False)
+        g3 = Gimp.GroupLayer.new(im, "G")
+        im.insert_layer(g3, None, 0)
+        h2 = lay15(im, "H2", g3)
+        h2.set_visible(False)
+        lay15(im, "V", g3)
+        t3 = track15(im, "Anim", [("c1", None, None), ("c2", None, None)], "1,1")
+        t3b = track15(im, "Anim masqué", [("d1", None, None)], "1")
+        t3b.set_visible(False)
+        p3 = lay15(im, "Pièce")
+        acmd15(im, "tween:0:0:0:0:1:1:0", p3)
+        p3.set_visible(False)
+        acmd15(im, "frame:0")
+        hidden_cell = [k for k in t3.get_children() if not k.get_visible()]
+        d3 = acmd15(im, "delete-hidden")
+        ok3 = (d3 == "2" and not Gimp.Item.id_is_valid(h1.get_id()) and
+               not Gimp.Item.id_is_valid(h2.get_id()) and len(t3.get_children()) == 2 and
+               len(hidden_cell) == 1 and Gimp.Item.id_is_valid(t3b.get_id()) and
+               Gimp.Item.id_is_valid(p3.get_id()) and len(g3.get_children()) == 1)
+        u3 = acmd15(im, "undo")
+        ok3u = u3 == "1" and Gimp.Item.id_is_valid(h1.get_id()) and len(g3.get_children()) == 2
+        im.delete()
+        report(ok3 and ok3u,
+               "4.5.10 Supprimer les calques masqués : récursif, épargne cellules, calque animé, mouvement",
+               "supprimés=%s cellule masquée=%d annulé=%s" % (d3, len(hidden_cell), ok3u))
+
+        # 4. deux calques animés fusionnés image par image : une cellule à
+        #    chaque début de clé (0, 2, 3), composite des deux à cette image
+        im = Gimp.Image.new(60, 40, Gimp.ImageBaseType.RGB)
+        lay15(im, "Fond", rect=(0, 0, 60, 40), rgb=(1, 1, 1))
+        ta = track15(im, "Balle", [("r", (0, 0, 10, 10), (1, 0, 0)),
+                                   ("v", (0, 0, 10, 10), (0, 1, 0))], "2,2")
+        tb = track15(im, "Cube", [("b", (30, 0, 10, 10), (0, 0, 1)),
+                                  ("j", (30, 0, 10, 10), (1, 1, 0))], "3,3")
+        im.set_selected_layers([ta.get_children()[0], tb])
+        m4 = byid15(acmd15(im, "merge-selected"))
+        cells = sorted(m4.get_children(), key=start15) if m4 else []
+        st4 = [start15(k) for k in cells]
+        cols4 = [(px15(k, 5, 5)[:3], px15(k, 35, 5)[:3]) for k in cells]
+        ok4 = (m4 is not None and m4.get_parasite("chopgimp-anim") is not None and st4 == [0, 2, 3] and
+               cols4 == [((255, 0, 0), (0, 0, 255)), ((0, 255, 0), (0, 0, 255)),
+                         ((0, 255, 0), (255, 255, 0))] and
+               [l.get_name() for l in im.get_layers()] == ["Cube", "Fond"])
+        u4 = acmd15(im, "undo")
+        n4u = [l.get_name() for l in im.get_layers()]
+        im.delete()
+        Gimp.context_pop()
+        report(ok4 and u4 == "1" and n4u == ["Cube", "Balle", "Fond"],
+               "4.5.10 Fusion de 2 calques animés image par image (cellules 0, 2, 3), une annulation",
+               "débuts=%s couleurs=%s annulé=%s" % (st4, cols4, n4u))
+    except Exception:
+        report(False, "4.5.10 Fusion / groupe / masqués", traceback.format_exc().replace("\n", " | ")[:400])
+
     # 4. Réglages d'usine présents (thème, icônes, menus, raccourcis)
     data = Gimp.data_directory()
     sysconf = Gimp.sysconf_directory()

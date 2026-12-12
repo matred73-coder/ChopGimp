@@ -5,11 +5,15 @@ Gestes, raccourcis, menus, barre d'options, styles de calque, objets vectoriels,
 vectorisation, CMJN, import et export PSD, PDF, AI et SVG : tout en français, sous
 Linux et Windows.
 
-> **Version actuelle : 4.5.9** — Corrections : plus de plantage en quittant après des
-> exports, plus d'image « [Sans titre] » orpheline quand la fenêtre d'une image est fermée
-> pendant son export, ouverture d'un fichier récent depuis l'accueil sans double
-> ouverture, plus d'avertissements de la barre d'état. La 4.5.8 a apporté Fichier >
-> « Préparer des PDF… » (formats, fond perdu, traits de coupe, gris / CMJN, préréglages).
+> **Version actuelle : 4.5.10** — Un gros fichier XCF (centaines de Mo, dizaines de
+> calques) s'ouvre et s'enregistre sans que GNOME affiche « ChopGimp ne répond pas » :
+> barre de progression, interface figée proprement (clics ignorés) mais toujours
+> vivante. Nouvelles commandes : Calque > **Fusionner les calques sélectionnés**
+> (Ctrl+E sur plusieurs calques), **Ctrl+G** range les calques sélectionnés dans un
+> groupe, Calque > Supprimer > **Calques masqués**.
+>
+> La 4.5.9 a corrigé le plantage en quittant après des exports et l'image
+> « [Sans titre] » orpheline ; la 4.5.8 a apporté Fichier > « Préparer des PDF… ».
 >
 > Sur la 4.5.6 / 4.5.7 : Pinceau, « Texture de papier » : plus de quadrillage de
 > lignes claires dans le trait ; grain lissé quand il est agrandi ; vignette du motif et
@@ -387,6 +391,8 @@ sont sans effet). Le cache des effets reste réglable dans `chopgimprc`
 | `CHOPGIMP_PDF_PAGES` | Import PDF non interactif : pages à importer (ex. `1-3`) |
 | `CHOPGIMP_PSD_PLAIN` | Import PSD de GIMP, sans reprise des styles, formes et textes |
 | `CHOPGIMP_IA_ALLOW_DOWNLOAD` | Autorise un script à télécharger un modèle d'IA absent |
+| `CHOPGIMP_NO_RESPONSIVE_FILE` | Ouverture / enregistrement XCF comme GIMP : pas de progression sans fenêtre vide ni dans la fenêtre Ouvrir, clics non filtrés (4.5.10) |
+| `CHOPGIMP_NO_MERGE_SELECTED`, `CHOPGIMP_NO_GROUP_SELECTED` | Ctrl+E fusionne vers le bas, Ctrl+G crée un groupe au-dessus de chaque calque, comme GIMP (4.5.10) |
 
 **Système et diagnostic**
 
@@ -417,7 +423,7 @@ Les options de compilation (`make build LTO=… PGO=… GIMP_O=…`) passent par
 | 4.2 | CMJN et export pour l'imprimeur ; SVG collé en objets ; mode Toile, Harmonies, sélecteur de polices, mise à jour intégrée ; Pinceau mélangeur et « Classique \| Mélange » ; barre d'options sur deux lignes |
 | 4.3 | Menus allégés, clic droit selon le contexte |
 | 4.4 | Animation et mode BD (menus masqués depuis la 4.5) |
-| 4.5 | 4.5.9 : plantage en quittant corrigé, copie d'export orpheline supprimée, double ouverture depuis l'accueil et avertissements de la barre d'état corrigés. 4.5.8 : Fichier > Préparer des PDF… (formats, fond perdu, traits de coupe, gris / CMJN avec profil ICC, PNG/JPG, PDF regroupé, planche contact, préréglages). 4.5.7 : publication de la 4.5.6 (CI de l'écran d'accueil réparée). 4.5.6 : texture de papier du Pinceau corrigée (plus de quadrillage, grain lissé), motif et échelle dans la barre, écran d'accueil à la bonne version. 4.5.5 : aplatissement des affiches PDF (Fichier), espaces Animation et BD retirés du menu, correctif du panneau des filtres, release Windows réparée. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
+| 4.5 | 4.5.10 : gros XCF ouverts / enregistrés sans « ne répond pas » (progression, clics ignorés pendant le chargement), Fusionner les calques sélectionnés (Ctrl+E), Ctrl+G qui groupe, Supprimer les calques masqués (repris de la 4.6.3), avertissement du pantin à la réouverture corrigé. 4.5.9 : plantage en quittant corrigé, copie d'export orpheline supprimée, double ouverture depuis l'accueil et avertissements de la barre d'état corrigés. 4.5.8 : Fichier > Préparer des PDF… (formats, fond perdu, traits de coupe, gris / CMJN avec profil ICC, PNG/JPG, PDF regroupé, planche contact, préréglages). 4.5.7 : publication de la 4.5.6 (CI de l'écran d'accueil réparée). 4.5.6 : texture de papier du Pinceau corrigée (plus de quadrillage, grain lissé), motif et échelle dans la barre, écran d'accueil à la bonne version. 4.5.5 : aplatissement des affiches PDF (Fichier), espaces Animation et BD retirés du menu, correctif du panneau des filtres, release Windows réparée. 4.5.1 : brosses MyPaint qui retiennent leurs réglages, échelle de « Peinture » à l'écran, liste « Brosse » classique par catégories. 4.5.0 : vectoriel façon Illustrator : objets d'un calque à l'autre, sélection sur plusieurs calques, isolation, effets vivants et effets d'image par objet, Aspect et Styles graphiques, dessiner derrière / à l'intérieur, modification globale, glisser entre documents ; nouveau calque vectoriel vide ; interrupteur général du magnétisme ; barre d'options stable ; 57 brosses libres |
 
 Le détail de chaque version (fait, vérifié, reste à faire) est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).

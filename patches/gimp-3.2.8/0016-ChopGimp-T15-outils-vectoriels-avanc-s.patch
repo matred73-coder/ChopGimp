@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 
 Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
 ---
- app/actions/layers-actions.c                 | 1489 ++++++-
+ app/actions/layers-actions.c                 | 1507 ++++++-
  app/actions/select-actions.c                 |   10 +-
  app/core/gimpimage-undo.c                    |  103 +
  app/core/gimpimage-undo.h                    |   11 +
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19192 insertions(+), 11 deletions(-)
+ 48 files changed, 19209 insertions(+), 12 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -92,7 +92,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  create mode 100644 app/widgets/chopgimp-width-profile-box.h
 
 diff --git a/app/actions/layers-actions.c b/app/actions/layers-actions.c
-index 4b03def..c2ea526 100644
+index 4b03def..83d72b8 100644
 --- a/app/actions/layers-actions.c
 +++ b/app/actions/layers-actions.c
 @@ -26,6 +26,7 @@
@@ -132,7 +132,27 @@ index 4b03def..c2ea526 100644
  
  #include "gimp-intl.h"
  
-@@ -270,11 +285,715 @@ static const GimpActionEntry layers_actions[] =
+@@ -149,6 +164,19 @@ static const GimpActionEntry layers_actions[] =
+     layers_merge_down_cmd_callback,
+     GIMP_HELP_LAYER_MERGE_DOWN },
+ 
++  /*  ChopGimp 4.6.3  */
++  { "layers-merge-selected", GIMP_ICON_LAYER_MERGE_DOWN,
++    NC_("layers-action", "Merge Selected Layers"), NULL, { NULL },
++    NC_("layers-action", "Merge the selected layers into one layer (hidden ones are kept)"),
++    layers_merge_selected_cmd_callback,
++    GIMP_HELP_LAYER_MERGE_DOWN },
++
++  { "layers-delete-hidden", GIMP_ICON_EDIT_DELETE,
++    NC_("layers-action", "Delete Hidden Layers"), NULL, { NULL },
++    NC_("layers-action", "Delete every hidden layer of the image (animation cells excepted)"),
++    layers_delete_hidden_cmd_callback,
++    GIMP_HELP_LAYER_DELETE },
++
+   /* this is the same as layers-merge-down, except it's sensitive even if
+    * the layer can't be merged down
+    */
+@@ -270,11 +298,715 @@ static const GimpActionEntry layers_actions[] =
      NC_("layers-action", "_Remove Alpha Channel"), NULL, { NULL },
      NC_("layers-action", "Remove transparency information from the layer"),
      layers_alpha_remove_cmd_callback,
@@ -849,7 +869,7 @@ index 4b03def..c2ea526 100644
    { "layers-mask-edit", GIMP_ICON_EDIT,
      NC_("layers-action", "_Edit Layer Mask"), NULL, { NULL },
      NC_("layers-action", "Work on the layer mask"),
-@@ -409,6 +1128,347 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
+@@ -409,6 +1141,347 @@ static const GimpRadioActionEntry layers_composite_mode_actions[] =
      NULL }
  };
  
@@ -1197,7 +1217,7 @@ index 4b03def..c2ea526 100644
  static const GimpEnumActionEntry layers_color_tag_actions[] =
  {
    { "layers-color-tag-none", GIMP_ICON_EDIT_CLEAR,
-@@ -466,6 +1526,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
+@@ -466,6 +1539,100 @@ static const GimpEnumActionEntry layers_color_tag_actions[] =
      GIMP_HELP_LAYER_COLOR_TAG }
  };
  
@@ -1298,7 +1318,7 @@ index 4b03def..c2ea526 100644
  static const GimpEnumActionEntry layers_mask_apply_actions[] =
  {
    { "layers-mask-apply", NULL,
-@@ -710,11 +1864,63 @@ layers_actions_setup (GimpActionGroup *group)
+@@ -710,11 +1877,63 @@ layers_actions_setup (GimpActionGroup *group)
                                         NULL, 0,
                                         layers_composite_mode_cmd_callback);
  
@@ -1362,7 +1382,7 @@ index 4b03def..c2ea526 100644
    gimp_action_group_add_enum_actions (group, "layers-action",
                                        layers_mask_apply_actions,
                                        G_N_ELEMENTS (layers_mask_apply_actions),
-@@ -1037,9 +2243,277 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1037,9 +2256,277 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-new-last-values",  image);
    SET_SENSITIVE ("layers-new-from-visible", image);
    SET_SENSITIVE ("layers-new-group",        image && !indexed && !fs);
@@ -1640,7 +1660,19 @@ index 4b03def..c2ea526 100644
    SET_SENSITIVE ("layers-mode-first",       n_selected_layers > 0 && !ac && first_mode);
    SET_SENSITIVE ("layers-mode-last",        n_selected_layers > 0 && !ac && last_mode);
    SET_SENSITIVE ("layers-mode-previous",    n_selected_layers > 0 && !ac && prev_mode);
-@@ -1126,6 +2600,19 @@ layers_actions_update (GimpActionGroup *group,
+@@ -1057,7 +2544,10 @@ layers_actions_update (GimpActionGroup *group,
+ 
+   SET_VISIBLE   ("layers-anchor",            fs && !ac);
+   SET_VISIBLE   ("layers-merge-down",        !fs);
+-  SET_SENSITIVE ("layers-merge-down",        n_selected_layers > 0 && !fs && !ac && all_visible && all_next_visible);
++  SET_SENSITIVE ("layers-merge-down",        n_selected_layers > 0 && !fs && !ac &&
++                                             (n_selected_layers > 1 || (all_visible && all_next_visible)));
++  SET_SENSITIVE ("layers-merge-selected",    n_selected_layers > 1 && !fs && !ac);
++  SET_SENSITIVE ("layers-delete-hidden",     image && !fs && !ac);
+   SET_VISIBLE   ("layers-merge-down-button", !fs);
+   SET_SENSITIVE ("layers-merge-down-button", n_selected_layers > 0 && !fs && !ac);
+   SET_VISIBLE   ("layers-merge-group",       have_groups);
+@@ -1126,6 +2616,19 @@ layers_actions_update (GimpActionGroup *group,
    SET_SENSITIVE ("layers-alpha-selection-intersect", n_selected_layers > 0 && !fs && !ac);
  
  #undef SET_VISIBLE

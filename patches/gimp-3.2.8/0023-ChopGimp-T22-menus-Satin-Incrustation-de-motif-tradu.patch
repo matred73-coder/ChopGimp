@@ -20,8 +20,8 @@ Anciens patchs : 0012, 0027, 0139, 0145, 0164.
  po-plug-ins/fr.po                          |  250 +++
  po-python/fr.po                            |   17 +
  po-script-fu/fr.po                         |   32 +
- po/fr.po                                   | 2201 +++++++++++++++++++-
- 15 files changed, 3975 insertions(+), 33 deletions(-)
+ po/fr.po                                   | 2222 +++++++++++++++++++-
+ 15 files changed, 3996 insertions(+), 33 deletions(-)
  create mode 100644 app/display/chopgimp-statusbar-info.c
  create mode 100644 app/display/chopgimp-statusbar-info.h
  create mode 100644 app/operations/gimpoperationinnereffects.c
@@ -2096,7 +2096,7 @@ index b3bef87..954d325 100644
  #~ msgstr "_Console"
  
 diff --git a/po/fr.po b/po/fr.po
-index 879afcb..d09aced 100644
+index 879afcb..505dc94 100644
 --- a/po/fr.po
 +++ b/po/fr.po
 @@ -9412,10 +9412,9 @@ msgid "Vertical, left to right (upright orientation)"
@@ -2350,7 +2350,7 @@ index 879afcb..d09aced 100644
  
  #: ../app/widgets/gimpcriticaldialog.c:362
  msgid "The operating system is out of memory or resources."
-@@ -29790,6 +29793,2140 @@ msgstr "arrondi"
+@@ -29790,6 +29793,2161 @@ msgstr "arrondi"
  msgid "fuzzy"
  msgstr "flou"
  
@@ -4487,6 +4487,27 @@ index 879afcb..d09aced 100644
 +msgctxt "file-action"
 +msgid "_Placer (lié)..."
 +msgstr "_Placer (lié)…"
++
++
++#: app/actions/layers-actions.c
++msgctxt "layers-action"
++msgid "Merge Selected Layers"
++msgstr "Fusionner les calques sélectionnés"
++
++#: app/actions/layers-actions.c
++msgctxt "layers-action"
++msgid "Merge the selected layers into one layer (hidden ones are kept)"
++msgstr "Fusionner les calques sélectionnés en un seul calque (les calques masqués sont gardés)"
++
++#: app/actions/layers-actions.c
++msgctxt "layers-action"
++msgid "Delete Hidden Layers"
++msgstr "Supprimer les calques masqués"
++
++#: app/actions/layers-actions.c
++msgctxt "layers-action"
++msgid "Delete every hidden layer of the image (animation cells excepted)"
++msgstr "Supprimer tous les calques masqués de l’image (sauf les cellules d’animation)"
 +
  #~ msgid "Extra files for GIMP"
  #~ msgstr "Fichiers en supplément pour GIMP."
