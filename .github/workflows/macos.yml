@@ -284,6 +284,11 @@ jobs:
         run: |
           set -e
           APP="$ROOT/gimp/gimp-arm64.app"
+          # 2_bundle-gimp-uni_base.py écrit un .gitignore à la racine de l'app
+          # (retiré plus tard par 3_dist) : codesign refuse « unsealed contents
+          # present in the bundle root »
+          rm -f "$APP/.gitignore"
+          ls -A "$APP"
           find "$APP/Contents" -type f ! -path '*.dSYM/*' -print0 | xargs -0 file | grep ' Mach-O ' \
             | cut -d: -f1 | while read -r bin; do codesign --force --sign - "$bin"; done
           codesign --force --sign - "$APP"
