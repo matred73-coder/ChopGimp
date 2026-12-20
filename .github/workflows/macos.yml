@@ -124,6 +124,10 @@ jobs:
           extra="ninja ccache cmake boost gsl double-conversion potrace hunspell liblqr gstreamer gnu-sed coreutils"
           for i in 1 2 3; do brew install --quiet $deps $extra && break; echo "::warning::brew : tentative $i échouée"; sleep 30; done
           # qoi refusé par Homebrew : en-tête seul (comme 1_build-deps-macports.sh)
+          # Homebrew installe en lecture seule (.pc, .dylib…) ; le script de bundle
+          # les copie en gardant les droits puis les modifie (préfixe des .pc,
+          # install_name_tool) : PermissionError sinon (MacPorts n'a pas ce cas)
+          chmod -R u+w "$OPT_PREFIX/Cellar" "$OPT_PREFIX/Frameworks" 2>/dev/null || true
           [ -f "$OPT_PREFIX/include/qoi.h" ] || curl -fLo "$OPT_PREFIX/include/qoi.h" https://raw.githubusercontent.com/phoboslab/qoi/master/qoi.h
           # environnement de .gitlab-ci.yml (macos_environ)
           {
