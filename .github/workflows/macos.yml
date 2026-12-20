@@ -164,7 +164,8 @@ jobs:
                 -D2GEOM_BUILD_SHARED=ON -D2GEOM_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
                 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_LIBDIR=lib \
                 -DCMAKE_INSTALL_PREFIX="$GIMP_PREFIX" -DCMAKE_INSTALL_NAME_DIR="$GIMP_PREFIX/lib" \
-                -DCMAKE_PREFIX_PATH="$OPT_PREFIX"
+                -DCMAKE_PREFIX_PATH="$OPT_PREFIX" \
+                -DCMAKE_SHARED_LINKER_FLAGS="-L$OPT_PREFIX/lib" -DCMAKE_EXE_LINKER_FLAGS="-L$OPT_PREFIX/lib"
           ninja -C lib2geom/_build install
 
       # ── Comme 2_build-gimp-macports.sh en CI (dmg) + options ChopGimp
