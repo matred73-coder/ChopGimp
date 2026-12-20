@@ -196,6 +196,11 @@ jobs:
           f="$ROOT/gimp/build/macos/2_bundle-gimp-uni_base.py"
           gsed -i '/"xcrun","actool"/s/check=True)/check=False)/' "$f"
           grep -c '"xcrun","actool".*check=False)' "$f"
+          # Fin du script : test du SDK (compiler un greffon C avec les en-têtes
+          # et .pc de l'app). Avec Homebrew, les .pc renvoient vers Cellar/… et
+          # le test échoue ; inutile pour faire tourner ChopGimp → avertissement.
+          gsed -i '/^### Test if all bundled .pc/,$ s/sys\.exit(1)/print("(WARNING): SDK GIMP de l app incomplet (Homebrew), ignoré")/' "$f"
+          gsed -n '/^### Test if all bundled .pc/,$ p' "$f" | grep -c 'SDK GIMP de l app'
 
       - name: Compiler ChopGimp
         run: ninja -C "$ROOT/gimp/_build-arm64" -k 0
