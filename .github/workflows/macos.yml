@@ -6,7 +6,8 @@
 #   dépendances Homebrew (build/macos/all-deps-uni.txt) → babl 0.1.128 et
 #   GEGL 0.4.72 (patchs ChopGimp) → lib2geom 1.4 → GIMP 3.2.8 +
 #   patches/gimp-3.2.8 (-Ddmg=true : l'installation fabrique gimp-arm64.app)
-#   → Resynthesizer → données ChopGimp → signature ad hoc → .dmg.
+#   → Resynthesizer → données ChopGimp → nom et icône ChopGimp →
+#   signature ad hoc → ChopGimp.app dans un .dmg.
 # Lancé à la main seulement (Actions > macOS > Run workflow) : artefact,
 # pas de Release tant que l'app n'a pas été testée sur un vrai Mac.
 # L'app n'est pas signée par Apple : au premier lancement, macOS la bloque
@@ -216,6 +217,46 @@ jobs:
           export PATH="$OPT_PREFIX/opt/gnu-sed/libexec/gnubin:$OPT_PREFIX/opt/coreutils/libexec/gnubin:$PATH"
           sh tools/install_data.sh "$ROOT/gimp/gimp-arm64.app/Contents"
 
+      # Nom, icône et identifiant ChopGimp (distincts de GIMP : les deux
+      # peuvent cohabiter dans /Applications), image de fond du .dmg
+      - name: Identité ChopGimp de l'app
+        run: |
+          set -e
+          APP="$ROOT/gimp/gimp-arm64.app/Contents"
+          B="$ROOT/gimp/_build-arm64"
+          T="$RUNNER_TEMP/chopgimp.iconset"; mkdir -p "$T"
+          for s in 16 32 128 256 512; do
+            rsvg-convert -w $s -h $s branding/chopgimp.svg -o "$T/icon_${s}x${s}.png"
+            rsvg-convert -w $((s*2)) -h $((s*2)) branding/chopgimp.svg -o "$T/icon_${s}x${s}@2x.png"
+          done
+          iconutil -c icns "$T" -o "$RUNNER_TEMP/ChopGimp.icns"
+          # icône : .icns seul (l'Assets.car compilé par GIMP contient Wilber)
+          cp "$RUNNER_TEMP/ChopGimp.icns" "$APP/Resources/AppIcon.icns"
+          rm -f "$APP/Resources/Assets.car"
+          plutil -remove CFBundleIconName "$APP/Info.plist" || true
+          cp "$RUNNER_TEMP/ChopGimp.icns" "$B/build/macos/.VolumeIcon.icns"
+          # fond du .dmg (640×512) : logo ChopGimp, flèche vers Applications
+          cat > "$RUNNER_TEMP/dmg.svg" <<SVG
+          <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="512">
+            <rect width="640" height="512" fill="#1e1f22"/>
+            <image x="272" y="40" width="96" height="96" xlink:href="file://$GITHUB_WORKSPACE/branding/chopgimp.svg"/>
+            <text x="320" y="176" font-family="Helvetica" font-size="30" font-weight="bold" fill="#ffffff" text-anchor="middle">ChopGimp ${{ steps.ver.outputs.version }}</text>
+            <text x="320" y="206" font-family="Helvetica" font-size="15" fill="#b8bcc4" text-anchor="middle">Glissez ChopGimp dans Applications</text>
+            <path d="M268 282 H372 M352 266 L372 282 L352 298" stroke="#4a90d9" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          SVG
+          rsvg-convert "$RUNNER_TEMP/dmg.svg" -o "$B/gimp-data/images/logo/gimp-dmg.png"
+          # 3_dist-gimp-apple.sh : nom, identifiant et version ChopGimp
+          v='${{ steps.ver.outputs.version }}'
+          D="$ROOT/gimp/build/macos/dmg/3_dist-gimp-apple.sh"
+          gsed -i "s|^printf \"(INFO): .app namespace:|BUNDLE_IDENTIFIER=org.cen-na.chopgimp; BUNDLE_NAME=ChopGimp; export CUSTOM_GIMP_VERSION=$v\n&|" "$D"
+          gsed -i 's|APPVER="GIMP |APPVER="ChopGimp |' "$D"
+          # le script modifie Info.plist et gimp-release dans l'image : signature
+          # ad hoc de l'app refaite juste avant de fermer l'image
+          gsed -i 's|^hdiutil detach "\$DMG_MOUNT"$|codesign --force --sign - "$DMG_MOUNT/$BUNDLE_NAME.app"\n&|' "$D"
+          grep -n 'BUNDLE_NAME=ChopGimp\|APPVER=\|codesign --force --sign -' "$D"
+          test "$(grep -c 'BUNDLE_NAME=ChopGimp\|codesign --force --sign -' "$D")" = 2
+
       # install_name_tool et nos ajouts invalident les signatures : sur Apple
       # Silicon, un binaire non signé est tué au lancement. Signature ad hoc.
       - name: Signature ad hoc
@@ -233,7 +274,7 @@ jobs:
           cd "$ROOT/gimp"
           sh build/macos/dmg/3_dist-gimp-apple.sh "" "$ROOT/gimp/_build-arm64"
           mkdir -p "$ROOT/out"
-          dmg=$(ls gimp-*-arm64.dmg | head -1)
+          dmg=$(ls gimp-*-arm64.dmg | head -1)   # nom fixé par le script de GIMP
           mv "$dmg" "$ROOT/out/chopgimp-${{ steps.ver.outputs.version }}-macos-arm64.dmg"
           cd "$ROOT/out" && shasum -a 256 *.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l
 
