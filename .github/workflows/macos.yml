@@ -1,0 +1,262 @@
+# ═══════════════════════════════════════════════════════════════
+# ChopGimp — app macOS (Apple Silicon) automatique, EXPÉRIMENTAL
+#
+# Même chaîne que windows.yml, sur un runner GitHub macOS 15 arm64 avec
+# Homebrew (prévu par les scripts macOS de GIMP : build/macos/) :
+#   dépendances Homebrew (build/macos/all-deps-uni.txt) → babl 0.1.128 et
+#   GEGL 0.4.72 (patchs ChopGimp) → lib2geom 1.4 → GIMP 3.2.8 +
+#   patches/gimp-3.2.8 (-Ddmg=true : l'installation fabrique gimp-arm64.app)
+#   → Resynthesizer → données ChopGimp → signature ad hoc → .dmg.
+# Lancé à la main seulement (Actions > macOS > Run workflow) : artefact,
+# pas de Release tant que l'app n'a pas été testée sur un vrai Mac.
+# L'app n'est pas signée par Apple : au premier lancement, macOS la bloque
+# (Réglages Système > Confidentialité et sécurité > « Ouvrir quand même »,
+# ou : xattr -cr /Applications/ChopGimp.app).
+# ═══════════════════════════════════════════════════════════════
+name: macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # identité visuelle refaite avec le numéro de VERSION (comme windows.yml)
+  branding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Identité visuelle (make_branding.py)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -q && sudo apt-get install -y -q python3-gi python3-gi-cairo python3-cairo \
+              python3-pil gir1.2-pango-1.0 fonts-noto-core && break
+            echo "::warning::paquets de make_branding.py : tentative $i échouée"; sleep 30
+          done
+          python3 tools/make_branding.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: branding-macos
+          path: branding/
+          retention-days: 3
+
+  dmg:
+    needs: branding
+    runs-on: macos-15            # arm64 ; bouteilles Homebrew « sequoia » → app pour macOS 15 et plus
+    timeout-minutes: 340         # limite GitHub : 6 h par tâche
+    env:
+      ROOT: /Users/runner/cg
+      OPT_PREFIX: /opt/homebrew
+      GIMP_PREFIX: /Users/runner/cg/_install
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+      CCACHE_DIR: /Users/runner/cg/ccache
+      CCACHE_BASEDIR: /Users/runner/cg
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: '1'
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Git — identité pour « git am »
+        run: |
+          git config --global user.name  "ChopGimp CI"
+          git config --global user.email "ci@chopgimp.invalid"
+          git config --global advice.detachedHead false
+
+      - uses: actions/checkout@v5
+
+      - name: Identité visuelle refaite (tâche branding)
+        uses: actions/download-artifact@v8
+        with:
+          name: branding-macos
+          path: branding
+
+      - name: Version
+        id: ver
+        run: |
+          v=$(head -n1 VERSION | tr -d '[:space:]')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "ChopGimp $v — $(sw_vers -productVersion) $(uname -m)"
+
+      # build/macos/2_bundle-gimp-uni_base.py compile l'icône (AppIcon.icon)
+      # avec actool : il faut Xcode 26 ; on prend le plus récent installé
+      - name: Xcode le plus récent
+        run: |
+          x=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$x"
+          xcodebuild -version
+
+      # ── Sources figées, identiques au Flatpak et à Windows
+      - name: Sources babl, GEGL, GIMP 3.2.8 + patchs ChopGimp
+        run: |
+          set -e
+          mkdir -p "$ROOT" "$CCACHE_DIR" && cd "$ROOT"
+          apply_dir() { for p in $(ls "$GITHUB_WORKSPACE/patches/$2/"*.patch 2>/dev/null | sort); do git -C "$1" apply -v "$p"; done; }
+          git clone --depth 1 --branch BABL_0_1_128 https://gitlab.gnome.org/GNOME/babl.git
+          apply_dir babl babl-0.1.128
+          git clone --depth 1 --branch GEGL_0_4_72 https://gitlab.gnome.org/GNOME/gegl.git
+          apply_dir gegl gegl-0.4.72
+          git clone --depth 1 --branch GIMP_3_2_8 --recurse-submodules https://gitlab.gnome.org/GNOME/gimp.git
+          ls "$GITHUB_WORKSPACE/patches/gimp-3.2.8/"*.patch | sort > "$RUNNER_TEMP/patches.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/patches.txt") patchs ChopGimp"
+          git -C gimp am --exclude='gimp-data/*' $(cat "$RUNNER_TEMP/patches.txt")
+          # patch de GIMP pour Homebrew (appliqué par 1_build-deps-macports.sh)
+          git -C gimp apply -v build/macos/patches/0001-build-macos-Do-not-require-gexiv2-0.14-on-homebrew.patch
+
+      # Liste de GIMP (partie « homebrew: ») + compléments ChopGimp :
+      # lib2geom (boost, gsl, double-conversion), Vectoriser (potrace),
+      # greffons (hunspell, liblqr, GStreamer), outils GNU pour install_data.sh
+      - name: Dépendances Homebrew
+        run: |
+          set -e
+          cd "$ROOT/gimp"
+          deps=$(tr '\\' '\n' < build/macos/all-deps-uni.txt | sed 's/#.*//' | sed -n 's/.*|homebrew://p' | awk '{print $1}' | xargs)
+          extra="ninja ccache cmake boost gsl double-conversion potrace hunspell liblqr gstreamer gnu-sed coreutils"
+          for i in 1 2 3; do brew install --quiet $deps $extra && break; echo "::warning::brew : tentative $i échouée"; sleep 30; done
+          # qoi refusé par Homebrew : en-tête seul (comme 1_build-deps-macports.sh)
+          [ -f "$OPT_PREFIX/include/qoi.h" ] || curl -fLo "$OPT_PREFIX/include/qoi.h" https://raw.githubusercontent.com/phoboslab/qoi/master/qoi.h
+          # environnement de .gitlab-ci.yml (macos_environ)
+          {
+            echo "PKG_CONFIG_PATH=$GIMP_PREFIX/lib/pkgconfig:$OPT_PREFIX/lib/pkgconfig:$OPT_PREFIX/opt/libarchive/lib/pkgconfig"
+            echo "XDG_DATA_DIRS=$GIMP_PREFIX/share:$OPT_PREFIX/share"
+            echo "GI_TYPELIB_PATH=$GIMP_PREFIX/lib/girepository-1.0:$OPT_PREFIX/lib/girepository-1.0"
+          } >> "$GITHUB_ENV"
+          echo "$GIMP_PREFIX/bin" >> "$GITHUB_PATH"
+          python3 --version
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: /Users/runner/cg/ccache
+          key: ccache-macos-${{ github.run_id }}
+          restore-keys: ccache-macos-
+
+      # ── Comme self_build() de 1_build-deps-macports.sh (sans son « git pull »)
+      - name: babl et GEGL
+        run: |
+          set -e
+          cd "$ROOT"
+          for dep in babl gegl; do
+            meson setup $dep/_build-arm64 $dep -Dprefix="$GIMP_PREFIX" -Dpkgconfig.relocatable=true \
+              -Dbuildtype=debugoptimized \
+              -Dc_args="-I$OPT_PREFIX/include" -Dcpp_args="-I$OPT_PREFIX/include" \
+              -Dc_link_args="-L$OPT_PREFIX/lib" -Dcpp_link_args="-L$OPT_PREFIX/lib"
+            ninja -C $dep/_build-arm64 install
+          done
+
+      - name: lib2geom 1.4
+        run: |
+          set -e
+          cd "$ROOT"
+          git clone --depth 1 --branch 1.4 https://gitlab.com/inkscape/lib2geom.git
+          test "$(git -C lib2geom rev-parse HEAD)" = 23316118755def8156c268f767894c145130e07d
+          cmake -S lib2geom -B lib2geom/_build -G Ninja \
+                -D2GEOM_BUILD_SHARED=ON -D2GEOM_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_LIBDIR=lib \
+                -DCMAKE_INSTALL_PREFIX="$GIMP_PREFIX" -DCMAKE_INSTALL_NAME_DIR="$GIMP_PREFIX/lib" \
+                -DCMAKE_PREFIX_PATH="$OPT_PREFIX"
+          ninja -C lib2geom/_build install
+
+      # ── Comme 2_build-gimp-macports.sh en CI (dmg) + options ChopGimp
+      - name: Configurer ChopGimp
+        run: |
+          set -e
+          cd "$ROOT/gimp"
+          meson setup _build-arm64 -Dprefix="$GIMP_PREFIX" \
+                -Drelocatable-bundle=yes -Dpkgconfig.relocatable=true -Ddmg=true \
+                -Denable-default-bin=enabled -Dbuild-id=org.gimp.GIMP_official -Dgimpdir=ChopGimp \
+                -Dc_args="-I$OPT_PREFIX/include" -Dcpp_args="-I$OPT_PREFIX/include" \
+                -Dc_link_args="-L$OPT_PREFIX/lib" -Dcpp_link_args="-L$OPT_PREFIX/lib"
+          # Vectoriser sans potrace = moteur principal absent : on refuse
+          grep -q 'Library potrace found: YES' _build-arm64/meson-logs/meson-log.txt \
+            || { echo '::error::libpotrace introuvable (Calque > Vectoriser)'; exit 1; }
+
+      - name: Compiler ChopGimp
+        run: ninja -C "$ROOT/gimp/_build-arm64" -k 0
+
+      # « ninja install » lance 2_bundle-gimp-uni_base.py : fabrique gimp-arm64.app
+      - name: Installer (première app, nécessaire à Resynthesizer)
+        run: |
+          set -e
+          cd "$ROOT/gimp/_build-arm64"
+          ninja install > ninja_install.log 2>&1 || { tail -n 200 ninja_install.log; exit 1; }
+
+      - name: Resynthesizer 3.0.1
+        run: |
+          set -e
+          cd "$ROOT"
+          git clone --depth 1 --branch v3.0.1 https://github.com/bootchk/resynthesizer.git
+          test "$(git -C resynthesizer rev-parse HEAD)" = bddb1dfb6bddc2363bf74d79a95a60691bc46279
+          meson setup resynthesizer/_build resynthesizer --prefix="$GIMP_PREFIX"
+          ninja -C resynthesizer/_build install
+
+      # le script de bundle ne sait pas compléter une app existante : on la refait
+      - name: Refaire l'app (avec Resynthesizer)
+        run: |
+          set -e
+          cd "$ROOT/gimp"
+          rm -rf gimp-arm64.app
+          cd _build-arm64
+          ninja install > ninja_install.log 2>&1 || { tail -n 200 ninja_install.log; exit 1; }
+          ls "$ROOT/gimp/gimp-arm64.app/Contents"
+
+      # outils GNU (sed -i, sed « \n », install -D) devant ceux de macOS
+      - name: Données ChopGimp (install_data.sh)
+        run: |
+          set -e
+          export PATH="$OPT_PREFIX/opt/gnu-sed/libexec/gnubin:$OPT_PREFIX/opt/coreutils/libexec/gnubin:$PATH"
+          sh tools/install_data.sh "$ROOT/gimp/gimp-arm64.app/Contents"
+
+      # install_name_tool et nos ajouts invalident les signatures : sur Apple
+      # Silicon, un binaire non signé est tué au lancement. Signature ad hoc.
+      - name: Signature ad hoc
+        run: |
+          set -e
+          APP="$ROOT/gimp/gimp-arm64.app"
+          find "$APP/Contents" -type f ! -path '*.dSYM/*' -print0 | xargs -0 file | grep ' Mach-O ' \
+            | cut -d: -f1 | while read -r bin; do codesign --force --sign - "$bin"; done
+          codesign --force --sign - "$APP"
+          codesign --verify --verbose "$APP" || true
+
+      - name: Image disque (3_dist-gimp-apple.sh)
+        run: |
+          set -e
+          cd "$ROOT/gimp"
+          sh build/macos/dmg/3_dist-gimp-apple.sh "" "$ROOT/gimp/_build-arm64"
+          mkdir -p "$ROOT/out"
+          dmg=$(ls gimp-*-arm64.dmg | head -1)
+          mv "$dmg" "$ROOT/out/chopgimp-${{ steps.ver.outputs.version }}-macos-arm64.dmg"
+          cd "$ROOT/out" && shasum -a 256 *.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l
+
+      - name: Journaux de l'échec
+        if: failure()
+        run: |
+          for f in "$ROOT"/gimp/_build-arm64/meson-logs/meson-log.txt "$ROOT"/gimp/_build-arm64/ninja_install.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f (fin)"; tail -n 300 "$f"; echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: logs-macos
+          path: |
+            /Users/runner/cg/gimp/_build-arm64/meson-logs/
+            /Users/runner/cg/gimp/_build-arm64/ninja_install.log
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: chopgimp-${{ steps.ver.outputs.version }}-macos-arm64
+          path: /Users/runner/cg/out/*
+          retention-days: 14
+          compression-level: 0

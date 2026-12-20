@@ -129,7 +129,10 @@ done
 
 # 8. Lanceur : nom et description ; commande « chopgimp » (flatpak/chopgimp-launch.sh :
 #    environnement de performance, mimalloc) au lieu de gimp-3.2
-install -m 755 "$SRC/flatpak/chopgimp-launch.sh" "$DEST/bin/chopgimp"
+#    (pas de bin/ dans l'app macOS : les exécutables sont dans Contents/MacOS)
+if [ -d "$DEST/bin" ]; then
+    install -m 755 "$SRC/flatpak/chopgimp-launch.sh" "$DEST/bin/chopgimp"
+fi
 DESK="$DEST/share/applications/gimp.desktop"
 if [ -f "$DESK" ]; then
     sed -i -e 's/^Name=.*/Name=ChopGimp/' -e '/^Name\[/d' \
@@ -147,7 +150,10 @@ for SZ in 16 22 24 32 36 48 64 72 96 128 192 256 512; do
         install -m 644 "$SRC/branding/png/chopgimp-$SZ.png" "$DEST/share/icons/hicolor/${SZ}x${SZ}/apps/gimp.png"
     fi
 done
-install -m 644 "$SRC/branding/chopgimp.svg" "$DEST/share/icons/hicolor/scalable/apps/gimp.svg"
+#    (l'app macOS n'a pas d'icônes hicolor : son icône est un .icns)
+if [ -d "$DEST/share/icons/hicolor/scalable/apps" ]; then
+    install -m 644 "$SRC/branding/chopgimp.svg" "$DEST/share/icons/hicolor/scalable/apps/gimp.svg"
+fi
 install -m 644 "$SRC/branding/splash.png" "$DATA/images/gimp-splash.png"
 install -m 644 "$SRC/branding/logo-128.png" "$DATA/images/gimp-logo.png"
 # 4.2.8 : logo de la fenêtre d'image vide (gimpdisplayshell-callbacks.c)
