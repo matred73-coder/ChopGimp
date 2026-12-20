@@ -182,6 +182,17 @@ jobs:
           grep -q 'Library potrace found: YES' _build-arm64/meson-logs/meson-log.txt \
             || { echo '::error::libpotrace introuvable (Calque > Vectoriser)'; exit 1; }
 
+      # 2_bundle-gimp-uni_base.py compile l'icône de GIMP avec « xcrun actool »,
+      # qui plante sur les runners GitHub (IBPlatformToolFailureException,
+      # AssetCatalogAgent). Cette icône est de toute façon remplacée par celle
+      # de ChopGimp (étape « Identité ChopGimp ») : échec toléré.
+      - name: Icône GIMP (actool) facultative
+        run: |
+          set -e
+          f="$ROOT/gimp/build/macos/2_bundle-gimp-uni_base.py"
+          gsed -i '/"xcrun","actool"/s/check=True)/check=False)/' "$f"
+          grep -c '"xcrun","actool".*check=False)' "$f"
+
       - name: Compiler ChopGimp
         run: ninja -C "$ROOT/gimp/_build-arm64" -k 0
 
