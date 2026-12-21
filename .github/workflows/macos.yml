@@ -361,7 +361,8 @@ jobs:
             otool -l "$f" | awk '$1=="cmd" && $2=="LC_RPATH" {getline; getline; print $2}' \
               | grep -E '^/(opt|Users|usr/local)/' | sed "s|^|rpath  $f -> |" >> "$bad" || true
           done < <(find "$APP/Contents" -type f ! -path '*.dSYM/*' -print0)
-          find "$APP" -iname '*sdl*' | sed 's|^|SDL    |' >> "$bad"
+          # bibliothèques SDL et modules GEGL *-display (pas « asdl » de Python)
+          find "$APP" \( -iname 'libSDL*' -o -iname 'sdl*-display*' \) | sed 's|^|SDL    |' >> "$bad"
           echo "$n fichiers Mach-O contrôlés"
           if [ -s "$bad" ]; then
             cat "$bad"; echo "::error::$(wc -l < "$bad" | tr -d ' ') dépendance(s) hors de l'app"; exit 1
