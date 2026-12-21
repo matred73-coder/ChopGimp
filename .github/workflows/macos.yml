@@ -7,7 +7,9 @@
 #   GEGL 0.4.72 (patchs ChopGimp) → lib2geom 1.4 → GIMP 3.2.8 +
 #   patches/gimp-3.2.8 (-Ddmg=true : l'installation fabrique gimp-arm64.app)
 #   → Resynthesizer → données ChopGimp → nom et icône ChopGimp →
-#   signature ad hoc → ChopGimp.app dans un .dmg.
+#   signature ad hoc → ChopGimp.app dans un .dmg → contrôles de l'app livrée
+#   (Homebrew caché : aucun lien hors de l'app, démarrage réel sans gel,
+#   bibliothèques chargées à l'exécution par ChopGimp).
 # Lancé à la main seulement (Actions > macOS > Run workflow) : artefact,
 # pas de Release tant que l'app n'a pas été testée sur un vrai Mac.
 # L'app n'est pas signée par Apple : au premier lancement, macOS la bloque
@@ -150,13 +152,22 @@ jobs:
         run: |
           set -e
           cd "$ROOT"
+          # GEGL sans ses modules d'affichage SDL (inutiles dans GIMP) : la SDL2
+          # de Homebrew n'est qu'un relais qui charge SDL3 par son nom au
+          # lancement ; hors de Homebrew elle affiche une erreur avant que
+          # l'app soit prête et ChopGimp se fige au démarrage (1er test Mac)
           for dep in babl gegl; do
+            opts=""
+            [ $dep = gegl ] && opts="-Dsdl1=disabled -Dsdl2=disabled -Dsdl3=disabled"
             meson setup $dep/_build-arm64 $dep -Dprefix="$GIMP_PREFIX" -Dpkgconfig.relocatable=true \
-              -Dbuildtype=debugoptimized \
+              -Dbuildtype=debugoptimized $opts \
               -Dc_args="-I$OPT_PREFIX/include" -Dcpp_args="-I$OPT_PREFIX/include" \
               -Dc_link_args="-L$OPT_PREFIX/lib" -Dcpp_link_args="-L$OPT_PREFIX/lib"
             ninja -C $dep/_build-arm64 install
           done
+          if ls "$GIMP_PREFIX"/lib/gegl-0.4/ | grep -i sdl; then
+            echo '::error::module SDL de GEGL encore compilé'; exit 1
+          fi
 
       - name: lib2geom 1.4
         run: |
@@ -304,6 +315,160 @@ jobs:
           mv "$dmg" "$ROOT/out/chopgimp-${{ steps.ver.outputs.version }}-macos-arm64.dmg"
           cd "$ROOT/out" && shasum -a 256 *.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l
 
+      # artefact déposé AVANT les contrôles : si un contrôle échoue, le .dmg
+      # reste téléchargeable pour l'examiner (mais la tâche est rouge : on ne
+      # le publie pas)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: chopgimp-${{ steps.ver.outputs.version }}-macos-arm64
+          path: /Users/runner/cg/out/*
+          retention-days: 14
+          compression-level: 0
+
+      # ── Contrôles de l'app livrée : on teste celle du .dmg, copiée comme
+      # le ferait un utilisateur, sur une machine où Homebrew et le préfixe de
+      # compilation sont cachés (= un Mac qui n'a que ChopGimp)
+      - name: Cacher Homebrew et le préfixe de compilation
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/Applications"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$ROOT"/out/*.dmg
+          ditto "$RUNNER_TEMP/dmg/ChopGimp.app" "$RUNNER_TEMP/Applications/ChopGimp.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          sudo mv "$OPT_PREFIX" "$OPT_PREFIX.off"
+          mv "$GIMP_PREFIX" "$GIMP_PREFIX.off"
+
+      # 1. Aucun fichier de l'app ne doit dépendre d'un chemin de la machine de
+      #    compilation (seuls @rpath, @executable_path, @loader_path et le
+      #    système sont permis), et aucune SDL ne doit être embarquée.
+      - name: Contrôle des liens de l'app
+        run: |
+          set -e
+          APP="$RUNNER_TEMP/Applications/ChopGimp.app"
+          bad="$RUNNER_TEMP/liens.txt"; : > "$bad"
+          n=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q 'Mach-O' || continue
+            n=$((n+1))
+            id=$(otool -D "$f" 2>/dev/null | sed -n 2p)
+            otool -L "$f" | tail -n +2 | awk '{print $1}' | while read -r dep; do
+              [ "$dep" = "$id" ] && continue
+              case "$dep" in
+                @rpath/*|@executable_path/*|@loader_path/*|/usr/lib/*|/System/*) ;;
+                *) echo "lien   $f -> $dep" >> "$bad" ;;
+              esac
+            done
+            otool -l "$f" | awk '$1=="cmd" && $2=="LC_RPATH" {getline; getline; print $2}' \
+              | grep -E '^/(opt|Users|usr/local)/' | sed "s|^|rpath  $f -> |" >> "$bad" || true
+          done < <(find "$APP/Contents" -type f ! -path '*.dSYM/*' -print0)
+          find "$APP" -iname '*sdl*' | sed 's|^|SDL    |' >> "$bad"
+          echo "$n fichiers Mach-O contrôlés"
+          if [ -s "$bad" ]; then
+            cat "$bad"; echo "::error::$(wc -l < "$bad" | tr -d ' ') dépendance(s) hors de l'app"; exit 1
+          fi
+          echo "aucune dépendance hors de l'app"
+
+      # 2. Démarrage réel, sans interface, avec une configuration neuve :
+      #    - « gegl --list-all » charge tous les modules GEGL (le blocage SDL) ;
+      #    - gimp-console démarre ChopGimp, interroge tous les greffons, puis
+      #      lance un script Python dans le même environnement que les
+      #      greffons, qui charge tout ce que ChopGimp charge à l'exécution.
+      #    Limite de temps : un gel fait échouer le contrôle.
+      - name: Test de démarrage
+        run: |
+          set -e
+          APP="$RUNNER_TEMP/Applications/ChopGimp.app"
+          M="$APP/Contents/MacOS"
+          LOG="$RUNNER_TEMP/demarrage.log"; RES="$RUNNER_TEMP/smoke.txt"
+          export GIMP3_DIRECTORY="$RUNNER_TEMP/config-neuve"
+          limite() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          echo "== GEGL : modules"
+          limite 300 "$M/gegl" --list-all > "$RUNNER_TEMP/gegl.txt" 2>&1 \
+            || { tail -n 50 "$RUNNER_TEMP/gegl.txt"; echo '::error::gegl --list-all a échoué ou s est figé'; exit 1; }
+          echo "$(wc -l < "$RUNNER_TEMP/gegl.txt" | tr -d ' ') opérations GEGL"
+          cat > "$RUNNER_TEMP/smoke.py" <<'PY'
+          import ctypes, glob, os, sys, traceback
+          res = os.environ["CHOPGIMP_SMOKE"]
+          contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
+          lib = os.path.join(contents, "lib")
+          errors, notes = [], []
+          def check(what, fn, required=True):
+              try:
+                  out = fn()
+                  notes.append("ok      %s%s" % (what, " : %s" % out if out else ""))
+              except Exception as e:
+                  (errors if required else notes).append(
+                      ("ERREUR  " if required else "absent  ") + "%s : %s" % (what, e))
+          def one(pattern):
+              hits = sorted(glob.glob(os.path.join(lib, pattern)))
+              if not hits:
+                  raise OSError("aucun fichier lib/" + pattern)
+              ctypes.CDLL(hits[0])
+              return os.path.basename(hits[0])
+          check("python", lambda: sys.executable)
+          # chopgimp_base.py, chopgimp_pdf.py, chopgimp_aplatir.py (ctypes)
+          check("liblqr", lambda: one("liblqr-1*.dylib"))
+          check("libglib", lambda: one("libglib-2.0.0.dylib"))
+          check("libgs", lambda: one("libgs*.dylib"))
+          # app/widgets/chopgimp-spell.c : nom et dictionnaire exacts du code C
+          def hunspell():
+              h = ctypes.CDLL(os.path.join(lib, "libhunspell-1.7.0.dylib"))
+              h.Hunspell_create.restype = ctypes.c_void_p
+              h.Hunspell_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+              h.Hunspell_spell.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+              d = os.path.join(contents, "share", "hunspell")
+              hd = h.Hunspell_create(os.path.join(d, "fr.aff").encode(), os.path.join(d, "fr.dic").encode())
+              if not hd or not h.Hunspell_spell(hd, b"bonjour") or h.Hunspell_spell(hd, b"bonjjour"):
+                  raise RuntimeError("le dictionnaire français ne répond pas")
+              return "bonjour reconnu, bonjjour refusé"
+          check("hunspell", hunspell)
+          # liaisons gi des greffons
+          import gi
+          for ns, v in (("Gimp", "3.0"), ("Poppler", "0.18"), ("Rsvg", "2.0"), ("Gst", "1.0")):
+              def load(ns=ns, v=v):
+                  gi.require_version(ns, v)
+                  __import__("gi.repository." + ns)
+              check("gi " + ns, load)
+          # timelapse (chopgimp_atelier) : même liste que la version Windows
+          def gst():
+              from gi.repository import Gst
+              Gst.init(None)
+              missing = [e for e in ("multifilesrc", "pngdec", "videoconvert", "videoscale",
+                                     "capsfilter", "vp8enc", "webmmux", "filesink")
+                         if Gst.ElementFactory.make(e, None) is None]
+              if missing:
+                  raise RuntimeError("éléments absents : " + ", ".join(missing))
+          check("GStreamer (timelapse)", gst, required=False)
+          with open(res, "w") as f:
+              f.write("\n".join(notes + errors) + "\n")
+              f.write("CHOPGIMP-SMOKE: %s\n" % ("ERREUR" if errors else "OK"))
+          PY
+          export CHOPGIMP_SMOKE="$RES"
+          con=$(ls "$M" | grep -E '^gimp-console' | head -1)
+          echo "== ChopGimp : démarrage ($con)"
+          rc=0
+          limite 900 "$M/$con" -i -n --batch-interpreter=python-fu-eval \
+            -b "exec(open('$RUNNER_TEMP/smoke.py').read(), {'__name__': 'smoke'})" --quit > "$LOG" 2>&1 || rc=$?
+          echo "::group::sortie de ChopGimp"; cat "$LOG"; echo "::endgroup::"
+          [ $rc = 142 ] && { echo '::error::ChopGimp s est figé au démarrage (15 min)'; exit 1; }
+          [ -f "$RES" ] || { echo "::error::le script de contrôle n'a pas tourné (code $rc)"; exit 1; }
+          cat "$RES"
+          fail=0
+          grep -q '^CHOPGIMP-SMOKE: OK' "$RES" || fail=1
+          # bibliothèque ou greffon introuvable, chemin de la machine de compilation
+          if grep -nE 'Library not loaded|image not found|dlopen\(|Failed to load|Traceback|/opt/homebrew|/Users/runner/cg/_install' "$LOG"; then
+            echo '::error::erreur de chargement dans la sortie de ChopGimp (lignes ci-dessus)'; fail=1
+          fi
+          [ $fail = 0 ] || exit 1
+          echo "ChopGimp démarre sans Homebrew et charge tout ce qu'il lui faut"
+
+      - name: Remettre Homebrew
+        if: always()
+        run: |
+          [ -d "$OPT_PREFIX.off" ] && sudo mv "$OPT_PREFIX.off" "$OPT_PREFIX"
+          [ -d "$GIMP_PREFIX.off" ] && mv "$GIMP_PREFIX.off" "$GIMP_PREFIX"
+          true
+
       - name: Journaux de l'échec
         if: failure()
         run: |
@@ -319,11 +484,8 @@ jobs:
           path: |
             /Users/runner/cg/gimp/_build-arm64/meson-logs/
             /Users/runner/cg/gimp/_build-arm64/ninja_install.log
+            ${{ runner.temp }}/liens.txt
+            ${{ runner.temp }}/gegl.txt
+            ${{ runner.temp }}/demarrage.log
+            ${{ runner.temp }}/smoke.txt
           retention-days: 7
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: chopgimp-${{ steps.ver.outputs.version }}-macos-arm64
-          path: /Users/runner/cg/out/*
-          retention-days: 14
-          compression-level: 0

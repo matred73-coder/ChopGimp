@@ -779,14 +779,24 @@ def parse_pages(spec, n):
 
 # ─── EPS / PostScript / ancien Illustrator : Ghostscript (libgs) → PDF ───
 
+def _app_libs(pattern):
+    """macOS : bibliothèques copiées dans ChopGimp.app/Contents/lib (python3
+    est dans Contents/MacOS ; dyld ne cherche pas seul dans l'app)."""
+    if sys.platform != "darwin":
+        return []
+    import glob
+    contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
+    return sorted(glob.glob(os.path.join(contents, "lib", pattern)))
+
+
 def ps_to_pdf(src, dst):
     """Convertit en PDF vectoriel avec la bibliothèque Ghostscript du paquet
     (pas de commande « gs »). → message d'erreur ou None."""
     import ctypes
     import ctypes.util
     lib = None
-    # noms Linux puis Windows (libgs-10.dll de MSYS2, à côté de python.exe)
-    for name in ("libgs.so.10", "libgs.so", "libgs-10.dll",
+    # noms Linux, Windows (libgs-10.dll de MSYS2, à côté de python.exe), macOS
+    for name in ("libgs.so.10", "libgs.so", "libgs-10.dll", *_app_libs("libgs*.dylib"),
                  ctypes.util.find_library("gs") or ""):
         if not name:
             continue

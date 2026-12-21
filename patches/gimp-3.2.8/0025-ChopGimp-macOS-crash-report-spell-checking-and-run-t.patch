@@ -1,0 +1,256 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ChopGimp <mathieu.redon@proton.me>
+Date: Mon, 21 Dec 2026 19:45:00 +0100
+Subject: [PATCH] ChopGimp macOS: crash report, spell checking and run-time
+ libraries of the app
+
+Only active on macOS (PLATFORM_OSX, build/macos), nothing changes elsewhere.
+
+- crash report: SYS_gettid is not the thread id on macOS (another system
+  call), pthread_threadid_np() instead; executable path with
+  _NSGetExecutablePath() and resident memory with task_info() (no /proc).
+- spell checking: libhunspell is loaded from ChopGimp.app/Contents/lib and
+  the dictionaries from <installation>/share/hunspell, as on Windows.
+- bundle script: copies what ChopGimp loads at run time and the dependency
+  walk cannot see (liblqr, libhunspell, Poppler / Rsvg / Gst typelibs,
+  GStreamer plug-ins of the timelapse), and tells GStreamer to look for its
+  plug-ins in the app. A typelib bundled from OPT_PREFIX is now made
+  relocatable too.
+---
+ app/chopgimp-crash.c                  | 62 ++++++++++++++++++++++++---
+ app/widgets/chopgimp-spell.c          | 20 +++++++--
+ build/macos/2_bundle-gimp-uni_base.py | 36 +++++++++++++++-
+ 3 files changed, 108 insertions(+), 10 deletions(-)
+
+diff --git a/app/chopgimp-crash.c b/app/chopgimp-crash.c
+index d8f76ce..2c29a2f 100644
+--- a/app/chopgimp-crash.c
++++ b/app/chopgimp-crash.c
+@@ -44,8 +44,14 @@
+ #include <fcntl.h>
+ #include <signal.h>
+ #include <sys/stat.h>
+-#include <sys/syscall.h>
+ #include <unistd.h>
++#ifdef PLATFORM_OSX
++#include <mach/mach.h>
++#include <mach-o/dyld.h>
++#include <pthread.h>
++#else
++#include <sys/syscall.h>
++#endif
+ #endif
+ 
+ #include "libgimpbase/gimpbase.h"
+@@ -70,7 +76,7 @@ static gchar   exe_path[512] = "";
+ static gint    log_fd    = -1;
+ static gint    orig_err  = -1;
+ static GMutex  log_mutex;      /*  one line at a time in the session log  */
+-static pid_t   main_tid  = 0;
++static guint64 main_tid  = 0;
+ 
+ static gchar   ctx_plugin[256];
+ static gchar   ctx_images[2048];
+@@ -196,15 +202,34 @@ w_file (gint fd, const gchar *path, off_t from_end, const gchar **prefixes)
+   close (in);
+ }
+ 
++/*  numéro du fil courant ; sous macOS, SYS_gettid n'est pas le numéro
++ *  du fil (c'est un autre appel système) : pthread_threadid_np()
++ */
++static guint64
++current_tid (void)
++{
++#ifdef PLATFORM_OSX
++  guint64 tid = 0;
++
++  pthread_threadid_np (NULL, &tid);
++
++  return tid;
++#else
++  return (guint64) syscall (SYS_gettid);
++#endif
++}
++
+ static void
+ write_report (gint sig, siginfo_t *info)
+ {
++#ifndef PLATFORM_OSX
+   static const gchar *mem[] = { "VmPeak", "VmHWM", "VmRSS", "VmSwap", "Threads", NULL };
++#endif
+   gchar   path[1024];
+   void   *frames[64];
+   gint    n_frames, i, fd;
+   time_t  t = time (NULL);
+-  pid_t   tid = syscall (SYS_gettid);
++  guint64 tid = current_tid ();
+ 
+   if (! crash_dir)
+     return;
+@@ -241,7 +266,7 @@ write_report (gint sig, siginfo_t *info)
+       w_hex (fd, (guint64) (guintptr) info->si_addr);
+     }
+   w_str (fd, "\nFil : ");
+-  w_num (fd, (guint64) tid, 10, 1);
++  w_num (fd, tid, 10, 1);
+   w_str (fd, tid == main_tid ? " (fil principal)\n" : " (fil de calcul)\n");
+ 
+   w_str (fd, "\n== Plug-in(s) en cours ==\n  ");
+@@ -264,7 +289,25 @@ write_report (gint sig, siginfo_t *info)
+   w_str (fd, ctx_images[0] ? ctx_images : "  (inconnu)\n");
+ 
+   w_str (fd, "\n== Mémoire ==\n");
++#ifdef PLATFORM_OSX
++  /*  pas de /proc sous macOS : mémoire résidente du processus (Mach)  */
++  {
++    mach_task_basic_info_data_t ti;
++    mach_msg_type_number_t      n = MACH_TASK_BASIC_INFO_COUNT;
++
++    if (task_info (mach_task_self (), MACH_TASK_BASIC_INFO,
++                   (task_info_t) &ti, &n) == KERN_SUCCESS)
++      {
++        w_str (fd, "  RSS :     ");
++        w_num (fd, ti.resident_size / 1024, 10, 1);
++        w_str (fd, " kB\n  RSS max : ");
++        w_num (fd, ti.resident_size_max / 1024, 10, 1);
++        w_str (fd, " kB\n");
++      }
++  }
++#else
+   w_file (fd, "/proc/self/status", 0, mem);
++#endif
+ 
+   w_str (fd, "\n== Pile d'appels (module +décalage [symbole]) ==\n");
+   n_frames = backtrace (frames, G_N_ELEMENTS (frames));
+@@ -463,12 +506,21 @@ chopgimp_crash_init (void)
+   }
+ 
+ #ifndef G_OS_WIN32
+-  main_tid = syscall (SYS_gettid);
++  main_tid = current_tid ();
++#ifdef PLATFORM_OSX
++  {
++    uint32_t size = sizeof (exe_path);
++
++    if (_NSGetExecutablePath (exe_path, &size) != 0)
++      exe_path[0] = '\0';
++  }
++#else
+   {
+     gssize n = readlink ("/proc/self/exe", exe_path, sizeof (exe_path) - 1);
+ 
+     exe_path[n > 0 ? n : 0] = '\0';
+   }
++#endif
+ 
+   if (! g_getenv ("CHOPGIMP_NO_SESSION_LOG"))
+     {
+diff --git a/app/widgets/chopgimp-spell.c b/app/widgets/chopgimp-spell.c
+index ac6424f..40991f6 100644
+--- a/app/widgets/chopgimp-spell.c
++++ b/app/widgets/chopgimp-spell.c
+@@ -1,7 +1,8 @@
+ /* GIMP - The GNU Image Manipulation Program
+  * chopgimp-spell.c — ChopGimp: spell checking of texts (Hunspell).
+  *
+- * libhunspell is loaded at run time (it is part of the GNOME runtime),
++ * libhunspell is loaded at run time (it is part of the GNOME runtime;
++ * Windows and macOS: shipped with ChopGimp),
+  * the French dictionary is shipped in /app/share/hunspell.  The words
+  * the user adds are kept in ${gimp_dir}/chopgimp-dictionary-<lang>.
+  *
+@@ -89,6 +90,17 @@ hun_load (void)
+ #ifdef G_OS_WIN32
+   /*  Windows: the DLL is shipped next to the executables  */
+   hun.module = g_module_open ("libhunspell-1.7-0.dll", G_MODULE_BIND_LAZY);
++#elif defined (PLATFORM_OSX)
++  /*  macOS: copied in ChopGimp.app/Contents/lib by the bundle script.
++   *  It is not linked, so dyld would not look there by itself.
++   */
++  {
++    gchar *path = g_build_filename (gimp_installation_directory (), "lib",
++                                    "libhunspell-1.7.0.dylib", NULL);
++
++    hun.module = g_module_open (path, G_MODULE_BIND_LAZY);
++    g_free (path);
++  }
+ #else
+   hun.module = g_module_open ("libhunspell-1.7.so.0", G_MODULE_BIND_LAZY);
+ #endif
+@@ -163,8 +175,8 @@ to_dict (Dict        *dict,
+ static Dict *
+ dict_get (const gchar *lang)
+ {
+-#ifdef G_OS_WIN32
+-  /*  Windows: the dictionaries are in <installation>\share\hunspell  */
++#if defined (G_OS_WIN32) || defined (PLATFORM_OSX)
++  /*  Windows and macOS: the dictionaries are in <installation>/share/hunspell  */
+   static gchar *win_dir = NULL;
+   const gchar  *dirs[2];
+ #else
+@@ -178,7 +190,7 @@ dict_get (const gchar *lang)
+   if (! hun_load ())
+     return NULL;
+ 
+-#ifdef G_OS_WIN32
++#if defined (G_OS_WIN32) || defined (PLATFORM_OSX)
+   if (! win_dir)
+     win_dir = g_build_filename (gimp_installation_directory (),
+                                 "share", "hunspell", NULL);
+diff --git a/build/macos/2_bundle-gimp-uni_base.py b/build/macos/2_bundle-gimp-uni_base.py
+index 78fe5cc..69574a8 100644
+--- a/build/macos/2_bundle-gimp-uni_base.py
++++ b/build/macos/2_bundle-gimp-uni_base.py
+@@ -120,7 +120,9 @@ def bundle(src_root, pattern, option="None", override=None):
+             tmp_gir_path.write_text(text)
+             subprocess.run(["g-ir-compiler", f"--includedir={tmp_gir_dir}", str(tmp_gir_path), "-o", target_path], check=True)
+         def process_typelib(path, typelib_list=None):
+-          set_typelib_rpath(Path(path).stem, GIMP_PREFIX)
++          #ChopGimp: also a typelib bundled from OPT_PREFIX (Poppler, Rsvg, Gst)
++          for prefix in [GIMP_PREFIX, OPT_PREFIX]:
++            set_typelib_rpath(Path(path).stem, prefix)
+           if typelib_list is None:
+             typelib_list = set()
+           cmd = ['g-ir-inspect', '--print-typelibs', os.path.basename(path).split('-')[0]]
+@@ -313,6 +315,38 @@ link_path.symlink_to(os.path.relpath(real_path, link_path.parent))
+   #bundle(OPT_PREFIX, "share/lua")
+ 
+ 
++## CHOPGIMP: WHAT IS LOADED AT RUN TIME (dlopen, ctypes, gi), so never
++## found by the dependency walk below. Same list as
++## tools/windows_bundle_extras.py of ChopGimp. Their own deps are bundled below.
++def bundle_real(pattern, name=None):
++  #one real file (Homebrew has symlinks to it), under the name ChopGimp loads
++  hits = {p.resolve() for p in OPT_PREFIX.glob(pattern)}
++  if len(hits) != 1:
++    print(f"\033[31m(ERROR)\033[0m: ChopGimp: {len(hits)} file(s) for {OPT_PREFIX}/{pattern}")
++    sys.exit(1)
++  real = hits.pop()
++  bundle(real.parent, real.name, "--rename", f"lib/{name or real.name}")
++### Liquid Rescale (chopgimp_base.py, ctypes)
++bundle_real("lib/liblqr-1*.dylib")
++### Spell checking of texts (app/widgets/chopgimp-spell.c, g_module_open)
++bundle_real("lib/libhunspell-1.7*.dylib", "libhunspell-1.7.0.dylib")
++### Python bindings of the ChopGimp plug-ins (PDF import, SVG, timelapse)
++for typelib in ["Poppler-0.18", "Rsvg-2.0", "Gst-1.0"]:
++  bundle(OPT_PREFIX, f"lib/girepository-1.0/{typelib}.typelib")
++### GStreamer plug-ins of the timelapse (chopgimp_atelier)
++for plugin in ["coreelements", "multifile", "png", "videoconvertscale", "vpx", "matroska"]:
++  if (OPT_PREFIX / f"lib/gstreamer-1.0/libgst{plugin}.dylib").exists():
++    bundle(OPT_PREFIX, f"lib/gstreamer-1.0/libgst{plugin}.dylib")
++  else:
++    print(f"\033[33m(WARNING)\033[0m: ChopGimp: GStreamer plug-in libgst{plugin} not found")
++### GStreamer must look for its plug-ins in the app, without the external
++### scanner (the .env files are read by GIMP for every plug-in)
++for environ_dir in GIMP_DISTRIB.glob("lib/gimp/*/environ"):
++  (environ_dir / "chopgimp-gstreamer.env").write_text(
++    "GST_PLUGIN_SYSTEM_PATH_1_0=${gimp_installation_dir}/lib/gstreamer-1.0\n"
++    "GST_REGISTRY_FORK=no\n")
++
++
+ ## MAIN EXECUTABLES AND DEPENDENCIES
+ ### Minimal (and some additional) executables for the 'MacOS' folder
+ bundle(GIMP_PREFIX, "bin/gimp*")
+-- 
+2.54.0.windows.1
+

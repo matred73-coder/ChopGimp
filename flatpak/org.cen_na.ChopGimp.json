@@ -1073,7 +1073,8 @@
                         "../patches/gimp-3.2.8/0021-ChopGimp-T20-CMJN-fa-on-Photoshop.patch",
                         "../patches/gimp-3.2.8/0022-ChopGimp-T21-fonctions-Photoshop-diverses.patch",
                         "../patches/gimp-3.2.8/0023-ChopGimp-T22-menus-Satin-Incrustation-de-motif-tradu.patch",
-                        "../patches/gimp-3.2.8/0024-ChopGimp-T23-animation-et-BD.patch"
+                        "../patches/gimp-3.2.8/0024-ChopGimp-T23-animation-et-BD.patch",
+                        "../patches/gimp-3.2.8/0025-ChopGimp-macOS-crash-report-spell-checking-and-run-t.patch"
                     ]
                 }
             ],

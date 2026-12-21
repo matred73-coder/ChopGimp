@@ -19,6 +19,7 @@ Image > Mise à l'échelle selon le contenu…
 """
 import ctypes
 import math
+import os
 import sys
 
 import gi
@@ -187,9 +188,19 @@ def straighten(image):
 
 # ─── mise à l'échelle selon le contenu (liblqr) ─────────────────────────
 
+def _app_libs(pattern):
+    """macOS : bibliothèques copiées dans ChopGimp.app/Contents/lib (python3
+    est dans Contents/MacOS ; dyld ne cherche pas seul dans l'app)."""
+    if sys.platform != "darwin":
+        return []
+    import glob
+    contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
+    return sorted(glob.glob(os.path.join(contents, "lib", pattern)))
+
+
 def _cdll(names):
-    """Première bibliothèque chargeable parmi « names » (noms Linux puis
-    Windows : sous Windows les DLL sont à côté de python.exe), ou None."""
+    """Première bibliothèque chargeable parmi « names » (noms Linux, Windows :
+    les DLL sont à côté de python.exe, puis chemins macOS), ou None."""
     for name in names:
         try:
             return ctypes.CDLL(name)
@@ -199,10 +210,10 @@ def _cdll(names):
 
 
 def lqr():
-    lib = _cdll(("liblqr-1.so.0", "liblqr-1.so", "liblqr-1-0.dll"))
+    lib = _cdll(("liblqr-1.so.0", "liblqr-1.so", "liblqr-1-0.dll", *_app_libs("liblqr-1*.dylib")))
     if lib is None:
         return None, None
-    glib = _cdll(("libglib-2.0.so.0", "libglib-2.0-0.dll"))
+    glib = _cdll(("libglib-2.0.so.0", "libglib-2.0-0.dll", *_app_libs("libglib-2.0.0.dylib")))
     if glib is None:
         return None, None
     glib.g_malloc.restype = ctypes.c_void_p

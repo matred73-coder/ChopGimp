@@ -151,6 +151,16 @@ PRESETS = {
 
 # ─── Ghostscript (libgs) ────────────────────────────────────────────────
 
+def _app_libs(pattern):
+    """macOS : bibliothèques copiées dans ChopGimp.app/Contents/lib (python3
+    est dans Contents/MacOS ; dyld ne cherche pas seul dans l'app)."""
+    if sys.platform != "darwin":
+        return []
+    import glob
+    contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
+    return sorted(glob.glob(os.path.join(contents, "lib", pattern)))
+
+
 _GS = None
 
 
@@ -160,7 +170,7 @@ def libgs():
     if _GS is None:
         _GS = False
         for name in ("libgs.so.10", "libgs.so", "libgs-10.dll", "gsdll64.dll",
-                     ctypes.util.find_library("gs") or ""):
+                     *_app_libs("libgs*.dylib"), ctypes.util.find_library("gs") or ""):
             if not name:
                 continue
             try:
