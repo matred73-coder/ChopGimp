@@ -1034,7 +1034,7 @@ CONTEXT = [
          "quick-mask-toggle"]]),
     ("/image-context-paint", [
         ["edit-undo", "edit-redo"],
-        ["tools-mix-toggle", "context-colors-default", "context-colors-swap"],
+        ["context-colors-default", "context-colors-swap"],
         ["dialogs-brushes", "dialogs-mypaint-brushes", "dialogs-tool-presets"],
         ["layers-new", "layers-merge-down"]]),
     ("/image-context-default", [

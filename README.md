@@ -3,7 +3,7 @@
 **GIMP 3.2.8 recompilé pour se manier comme Photoshop et Illustrator**, tout en
 français, sous Linux et Windows.
 
-> **Version actuelle : 4.5.10** — [Télécharger](https://github.com/matred73-coder/ChopGimp/releases/latest)
+> **Version actuelle : 4.5.11** — [Télécharger](https://github.com/matred73-coder/ChopGimp/releases/latest)
 
 Ce n'est pas un thème ni un pack de raccourcis : le code de GIMP est modifié, puis
 complété par des greffons, des thèmes et des données propres à ChopGimp. Le logiciel
@@ -17,9 +17,9 @@ Téléchargez le fichier voulu dans la
 
 | Fichier | Système | Installation |
 |---|---|---|
-| `ChopGimp-4.5.10.flatpak` | Linux | `flatpak install --user ChopGimp-4.5.10.flatpak` |
-| `chopgimp-4.5.10-setup.exe` | Windows 10 / 11 | Double-clic |
-| `ChopGimp-4.5.10-portable.zip` | Windows | À décompresser, sans installation |
+| `ChopGimp-4.5.11.flatpak` | Linux | `flatpak install --user ChopGimp-4.5.11.flatpak` |
+| `chopgimp-4.5.11-setup.exe` | Windows 10 / 11 | Double-clic |
+| `ChopGimp-4.5.11-portable.zip` | Windows | À décompresser, sans installation |
 
 - ChopGimp s'installe **à côté de GIMP** sans le toucher ; sa configuration est
   séparée.

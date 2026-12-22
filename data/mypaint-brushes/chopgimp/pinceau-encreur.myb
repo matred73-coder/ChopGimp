@@ -1,0 +1,86 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Pinceau encreur : pleins et déliés, s'affine en vitesse",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 5.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 1.7,
+   "inputs": {
+    "pressure": [
+     [
+      0,
+      -1.6
+     ],
+     [
+      1,
+      0.45
+     ]
+    ],
+    "speed1": [
+     [
+      0,
+      0
+     ],
+     [
+      6,
+      -0.3
+     ]
+    ]
+   }
+  },
+  "hardness": {
+   "base_value": 0.85,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "slow_tracking": {
+   "base_value": 2.0,
+   "inputs": {}
+  }
+ }
+}

@@ -134,6 +134,8 @@ app/dialogs/meson.build	T15
 app/dialogs/preferences-dialog.c	T08
 app/dialogs/quit-dialog.c	T21
 app/dialogs/welcome-dialog.c	T21
+app/display/chopgimp-brushes.c	T04
+app/display/chopgimp-brushes.h	T04
 app/display/chopgimp-canvasartboards.c	T18
 app/display/chopgimp-canvasartboards.h	T18
 app/display/chopgimp-canvashighlight.c	T09

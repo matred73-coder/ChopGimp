@@ -86,6 +86,7 @@ cp "$SRC/config/toolrc" "$ETC/toolrc"
 cp "$SRC/config/templaterc" "$ETC/templaterc"
 cp "$SRC/config/shortcutsrc" "$ETC/shortcutsrc"          # lu grâce au patch 0001
 cp "$SRC/config/mybrush-categories.ini" "$ETC/mybrush-categories.ini"  # 4.2.12 : brosses MyPaint par catégorie
+cp "$SRC/config/brush-library.ini" "$ETC/brush-library.ini"            # 4.5.11 : bibliothèque de brosses unique
 python3 "$SRC/tools/wheel_ps.py" "$ETC/controllerrc"
 python3 "$SRC/tools/tool_options.py" "$ETC/tool-options"  # lu grâce au patch 0001
 
@@ -105,6 +106,16 @@ PYEOF
 mkdir -p "$DATA/tool-presets/PhotoGIMP" "$DATA/palettes"
 cp "$SRC/presets/tool-presets/"*.gtp "$DATA/tool-presets/PhotoGIMP/"
 cp "$SRC/presets/palettes/"*.gpl "$DATA/palettes/"
+
+# 6b. 4.5.11 : pack « Encres et grains » (créations ChopGimp, tools/make_brush_pack.py) :
+#     6 encres MyPaint à côté des brosses MyPaint de l'application (chemin des
+#     brosses MyPaint de GIMP : <préfixe>/share/mypaint-data/2.0/brushes), et
+#     5 textures de papier (motifs)
+MYP="$DEST/share/mypaint-data/2.0/brushes"
+[ -d "$MYP" ] || echo "attention : $MYP absent (brosses MyPaint de l'application), créé"
+mkdir -p "$MYP/chopgimp" "$DATA/patterns/ChopGimp"
+cp "$SRC/data/mypaint-brushes/chopgimp/"* "$MYP/chopgimp/"
+cp "$SRC/data/patterns/"*.png "$DATA/patterns/ChopGimp/"
 
 # 7. Plug-ins : ChopGimp (plug-ins/) + plug-ins v1 conservés (scripts/python/)
 install_plugin() {   # $1 = nom, $2 = fichier source

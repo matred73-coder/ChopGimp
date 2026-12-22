@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 11/24] ChopGimp T10: styles de calque et filtres
+Subject: [PATCH 11/25] ChopGimp T10: styles de calque et filtres
 
 Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
 ---

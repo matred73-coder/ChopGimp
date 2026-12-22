@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 13/24] ChopGimp T12: lib2geom, outil Forme, Pathfinder,
+Subject: [PATCH 13/25] ChopGimp T12: lib2geom, outil Forme, Pathfinder,
  Concepteur de formes
 
 Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 0062, 0069.

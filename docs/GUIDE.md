@@ -100,10 +100,26 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
 
 ### Peindre (brosses)
 
-- **Où sont les brosses** : outil Pinceau (B), liste « Brosse » de la barre d'options,
-  rangée par catégories ; les 57 brosses libres de ChopGimp sont en tête (Peinture à
-  l'huile, Textures, Nature…). Les brosses MyPaint sont dans l'outil Pinceau MyPaint.
-- **Mode Mélange** (touche ²), Pinceau MyPaint :
+- **Un seul Pinceau, une seule liste (4.5.11)** : outil Pinceau (B), liste « Brosse »
+  de la barre d'options. En tête, les **Essentielles** rangées par usage (Basic, Encres et
+  grains, Mélange, Peinture couvrante, Fondre et étaler, Aquarelle, Crayon, Encre,
+  Aérographe, Textures, Gommes), chacune montrée par son vrai tracé ; puis
+  **Mes brosses** (celles que vous avez ajoutées) et **Plus de brosses…** (toutes les
+  autres, rien n'a été retiré).
+- **La brosse décide du mode** : une brosse marquée 💧 mélange la couleur à celle déjà
+  peinte (moteur MyPaint) ; les autres couvrent (brosses de GIMP). Le Pinceau passe de
+  l'un à l'autre tout seul : « Pinceau 💧 » et un liseré sous la barre d'options
+  signalent le mélange, et la barre ne montre que les réglages utiles à la brosse.
+  La **taille** suit d'une brosse à l'autre ; opacité et dureté restent propres à
+  chaque mode. Lissage, stabilisateur, courbe de pression, QuickShape et effets à la fin
+  du trait marchent avec toutes les brosses ; la texture de papier, le mode de fusion et
+  l'angle seulement avec les brosses sans 💧.
+- **Pack « Encres et grains »** : 6 encres (Feutre usé, Plume effilée, Encre qui bave,
+  Encre sèche, Pinceau encreur, Stylo qui coule) et 6 grains de papier (Grain fin, Grain
+  épais, Craquelé, Poussière, Trame, Ombrage dense), créés pour ChopGimp. Les grains
+  utilisent la texture de papier du Pinceau : le grain reste fixé sur la toile ; les 5
+  textures (motifs « ChopGimp … ») servent aussi avec n'importe quelle brosse.
+- **Mélange**, brosses 💧 :
   - **Peinture ▾** : le genre de peinture (Couvrante, Huile, Acrylique, Gouache,
     Aquarelle, Estompe) ; chaque choix montre son trait avec votre brosse.
   - **Mélange** (dans la barre) : ce qui reste de la couleur déjà peinte après le

@@ -1,0 +1,27 @@
+# GIMP tool preset file — ChopGimp 4.5.11 (pack Encres et grains)
+# Généré par tools/build_brush_library.py
+
+(icon-name "gimp-tool-paintbrush")
+(name "Craquelé")
+(tool-options "GimpPaintOptions"
+    (tool "gimp-paintbrush-tool")
+    (brush "2. Hardness 075")
+    (dynamics "Pressure Opacity")
+    (dynamics-enabled yes)
+    (brush-size 44.000000)
+    (brush-hardness 1.000000)
+    (opacity 1.000000)
+    (pattern "ChopGimp craquele.png")
+    (paper-texture yes)
+    (paper-strength 1.000000)
+    (paper-scale 1.000000))
+(use-fg-bg no)
+(use-brush yes)
+(use-dynamics yes)
+(use-mypaint-brush no)
+(use-gradient no)
+(use-pattern yes)
+(use-palette no)
+(use-font no)
+
+# end of GIMP tool preset file

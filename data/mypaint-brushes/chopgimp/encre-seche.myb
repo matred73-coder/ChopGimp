@@ -1,0 +1,88 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Encre sèche : le trait se casse et accroche le papier",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 12.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 0.75,
+   "inputs": {}
+  },
+  "hardness": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {
+    "random": [
+     [
+      0,
+      -1.0
+     ],
+     [
+      0.35,
+      -1.0
+     ],
+     [
+      0.36,
+      0.0
+     ],
+     [
+      1,
+      0.0
+     ]
+    ]
+   }
+  },
+  "offset_by_random": {
+   "base_value": 1.7,
+   "inputs": {}
+  },
+  "radius_by_random": {
+   "base_value": 0.3,
+   "inputs": {}
+  }
+ }
+}

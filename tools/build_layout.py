@@ -25,7 +25,9 @@ TOOLBOX = [
      "-transform-3d", "-handle-transform", "-cage", "-offset"),  # Ctrl+T
     ("color-picker", "measure"),                              # I
     # ── Peinture ─────────────────────────────────────────────────────
-    ("paintbrush", "pencil", "airbrush", "mypaint-brush", "ink"),  # B
+    # 4.5.11 : un seul « Pinceau » : la brosse choisie décide du pinceau
+    # MyPaint (mélange), masqué ici et montré avec l'icône du pinceau
+    ("paintbrush", "pencil", "airbrush", "-mypaint-brush", "ink"),  # B
     ("eraser",),                                              # E (sous le pinceau)
     ("gradient", "bucket-fill"),                              # G
     ("convolve", "smudge"),                                   # Goutte d'eau / Doigt
@@ -52,7 +54,8 @@ TOOLBOX = [
 # Outils de réglage : accessibles par Image > Réglages, masqués de la boîte.
 HIDDEN = ["brightness-contrast", "threshold", "levels", "curves", "gegl"]
 
-ICON = {"dodge-burn": "gimp-tool-dodge", "convolve": "gimp-tool-blur",
+ICON = {"mypaint-brush": "gimp-tool-paintbrush",
+        "dodge-burn": "gimp-tool-dodge", "convolve": "gimp-tool-blur",
         "gegl": "gimp-gegl", "hand": "chopgimp-tool-hand",
         "rotate-view": "chopgimp-tool-rotate-view", "shape": "chopgimp-tool-shape",
         "spot-heal": "chopgimp-tool-spot-heal",

@@ -1467,6 +1467,20 @@ menu.chopgimp-brush-menu menuitem.chopgimp-brush-menu-heading label,
   font-style: italic;
 }
 
+/* 4.5.11 : brosse qui mélange (Pinceau MyPaint) : un liseré discret sous la
+   barre d'options et autour du bouton « Brosse » */
+#photogimp-options-bar.chopgimp-mixing {
+  box-shadow: inset 0 -2px alpha(@ps-accent, 0.55);
+}
+
+#photogimp-options-bar button.chopgimp-brush-button.chopgimp-mixing {
+  border-color: alpha(@ps-accent, 0.7);
+}
+
+.chopgimp-mixing-badge {
+  opacity: 0.85;
+}
+
 /* 4.2.16 : bouton « 🎨 Gouache » de la barre d'options (allumé = gouache) */
 button.chopgimp-gouache-button:checked {
   background-color: @ps-accent;

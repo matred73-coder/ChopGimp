@@ -238,8 +238,6 @@ PS_MAP = [
     ("Affichage", "view-fullscreen",       ["f", "F11"],     "Mode plein écran"),
     ("Affichage", "windows-hide-docks",    ["Tab"],          "Masquer les panneaux"),
     ("Affichage", "windows-hide-right-docks", [S + "Tab"],   "Masquer les panneaux de droite"),
-    # 4.2.17 : « Classique | Mélange » (Pinceau ⇄ Pinceau MyPaint), touche ²
-    ("Affichage", "tools-mix-toggle",      ["twosuperior"],  "Pinceau classique ⇄ mélange"),
     # 4.2.12 : mode Toile (outils, couleurs et brosses en plein écran)
     ("Affichage", "windows-canvas-mode",   [P + S + "f"],    "Mode Toile"),
     ("Affichage", "view-rotate-reset",     [S + "Escape"],   "Réinitialiser la rotation"),
@@ -286,7 +284,7 @@ def main():
 
     # 1. actions valides
     for _, act, _, _ in PS_MAP:
-        if act not in defaults and not act.startswith(("photogimp-", "chopgimp-", "tools-opacity-ps-", "tools-hand", "tools-rotate-view", "tools-shape", "tools-spot-heal", "windows-hide-right-docks", "windows-canvas-mode", "tools-mix-toggle", "tools-shape-builder", "tools-direct-select", "tools-width", "tools-envelope", "tools-live-paint-", "layers-vobjects-", "tools-curvature", "tools-vpencil", "tools-vsmooth", "tools-vscissors", "tools-vknife", "tools-vjoin", "dialogs-transform", "tools-vmesh", "tools-vblend", "tools-vblob", "tools-artboard", "view-perspective-", "view-outline", "view-snap-enabled", "layers-anim-", "dialogs-animation")):
+        if act not in defaults and not act.startswith(("photogimp-", "chopgimp-", "tools-opacity-ps-", "tools-hand", "tools-rotate-view", "tools-shape", "tools-spot-heal", "windows-hide-right-docks", "windows-canvas-mode", "tools-shape-builder", "tools-direct-select", "tools-width", "tools-envelope", "tools-live-paint-", "layers-vobjects-", "tools-curvature", "tools-vpencil", "tools-vsmooth", "tools-vscissors", "tools-vknife", "tools-vjoin", "dialogs-transform", "tools-vmesh", "tools-vblend", "tools-vblob", "tools-artboard", "view-perspective-", "view-outline", "view-snap-enabled", "layers-anim-", "dialogs-animation")):
             errors.append("action inconnue de GIMP 3.2.8 : %s" % act)
 
     # 2. aucune touche attribuée deux fois dans PS_MAP

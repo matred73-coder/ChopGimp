@@ -1,0 +1,20 @@
+# GIMP tool preset file — ChopGimp 4.5.11 (pack Encres et grains)
+# Généré par tools/build_brush_library.py
+
+(icon-name "gimp-tool-mypaint-brush")
+(name "Plume effilée")
+(tool-options "GimpMybrushOptions"
+    (tool "gimp-mypaint-brush-tool")
+    (mybrush "plume effilee")
+    (radius 1.350000)
+    (opacity 1.000000))
+(use-fg-bg no)
+(use-brush no)
+(use-dynamics no)
+(use-mypaint-brush yes)
+(use-gradient no)
+(use-pattern no)
+(use-palette no)
+(use-font no)
+
+# end of GIMP tool preset file

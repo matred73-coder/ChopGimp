@@ -123,8 +123,8 @@
             (icon-name "gimp-tool-airbrush")
             (visible yes))
         (GimpToolInfo "gimp-mypaint-brush-tool"
-            (icon-name "gimp-tool-mypaint-brush")
-            (visible yes))
+            (icon-name "gimp-tool-paintbrush")
+            (visible no))
         (GimpToolInfo "gimp-ink-tool"
             (icon-name "gimp-tool-ink")
             (visible yes))))

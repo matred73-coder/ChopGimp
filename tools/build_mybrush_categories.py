@@ -65,7 +65,9 @@ CATEGORIES = [
         Dieterle/8B_Pencil#1 Dieterle/Pencil-_Left_Handed experimental/subtle_pencil"""),
     ("Encre, stylo, feutre",
      "Trait net pour l'encrage, la calligraphie et les contours.",
-     """classic/pen classic/pointy_ink classic/slow_ink classic/textured_ink classic/ink_blot
+     """chopgimp/feutre-use chopgimp/plume-effilee chopgimp/encre-qui-bave chopgimp/encre-seche
+        chopgimp/pinceau-encreur chopgimp/stylo-qui-coule
+        classic/pen classic/pointy_ink classic/slow_ink classic/textured_ink classic/ink_blot
         classic/calligraphy classic/kabura classic/marker_fat classic/marker_small
         deevad/ballpen deevad/liner deevad/pen deevad/pen-note deevad/soft-dip-pen
         deevad/rigger_brush deevad/rigger_brush_thin

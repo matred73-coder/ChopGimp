@@ -102,6 +102,8 @@ sont sans effet). Le cache des effets reste réglable dans `chopgimprc`
 | `CHOPGIMP_IA_ALLOW_DOWNLOAD` | Autorise un script à télécharger un modèle d'IA absent |
 | `CHOPGIMP_NO_RESPONSIVE_FILE` | Ouverture / enregistrement XCF comme GIMP : pas de progression sans fenêtre vide ni dans la fenêtre Ouvrir, clics non filtrés (4.5.10) |
 | `CHOPGIMP_NO_MERGE_SELECTED`, `CHOPGIMP_NO_GROUP_SELECTED` | Ctrl+E fusionne vers le bas, Ctrl+G crée un groupe au-dessus de chaque calque, comme GIMP (4.5.10) |
+| `CHOPGIMP_NO_BRUSH_LIBRARY` | Liste « Brosse » d'avant la 4.5.11 : chaque pinceau sa bibliothèque, sans Essentielles ni aperçu du tracé (4.5.11) |
+| `CHOPGIMP_NO_SIZE_LINK` | La taille ne suit plus d'un pinceau à l'autre (Pinceau ⇄ brosse 💧) (4.5.11) |
 
 **Système et diagnostic**
 

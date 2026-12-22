@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 08/24] ChopGimp T07: panneaux, docks et vignettes de calques
+Subject: [PATCH 08/25] ChopGimp T07: panneaux, docks et vignettes de calques
 
 Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0116, 0117, 0174.
 ---

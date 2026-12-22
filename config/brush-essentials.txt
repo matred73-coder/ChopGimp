@@ -1,0 +1,62 @@
+# ChopGimp 4.5.11 — brosses « Essentielles » choisies le 2026-12-22 (61)
+mypaint:tanda/acrylic-03-with-water
+mypaint:tanda/oil-01-paint
+mypaint:classic/blend+paint
+mypaint:deevad/basic_digital_brush_smudging
+mypaint:kaerhon_v1/wet_paint_sm
+mypaint:ramon/wet_round
+mypaint:tanda/acrylic-03-paint
+mypaint:tanda/oil-06-paint
+mypaint:deevad/basic_digital_brush
+gimp:2. Hardness 050
+gimp:2. Hardness 100
+gimp:Bristles 02
+mypaint:tanda/acrylic-03-only-water
+mypaint:tanda/water-01
+mypaint:classic/smudge
+mypaint:deevad/blending
+mypaint:deevad/sponge_smudging
+mypaint:ramon/Blur_Fast
+mypaint:ramon/Knife
+mypaint:Dieterle/Blender
+mypaint:Dieterle/Dissolver
+mypaint:deevad/watercolor_expressive
+mypaint:deevad/watercolor_glazing
+mypaint:tanda/watercolor-02-paint
+mypaint:deevad/2B_pencil
+mypaint:deevad/4H_pencil
+mypaint:deevad/chalk
+mypaint:tanda/charcoal-03
+mypaint:ramon/Pastel_1
+gimp:Chalk 02
+mypaint:classic/calligraphy
+mypaint:classic/kabura
+mypaint:deevad/ballpen
+mypaint:deevad/liner
+mypaint:deevad/pen
+mypaint:deevad/soft-dip-pen
+mypaint:kaerhon_v1/inkster_l
+mypaint:tanda/marker-01
+mypaint:deevad/airbrush
+mypaint:deevad/spray
+mypaint:ramon/Glow_Airbrush
+mypaint:classic/long_grass
+mypaint:classic/short_grass
+mypaint:ramon/Clouds
+mypaint:experimental/bubble
+mypaint:experimental/fur
+mypaint:experimental/leaves
+mypaint:Dieterle/Flight_Feathers
+mypaint:Dieterle/Posterizer
+gimp:Sparks
+gimp:Splats 01
+gimp:Sponge 01
+gimp:Texture 01
+gimp:Vegetation 01
+gimp:Vegetation 02
+gimp:1. Pixel
+mypaint:deevad/kneaded_eraser
+mypaint:deevad/large_hard_eraser
+gimp:Animated Confetti
+gimp:Confetti
+gimp:Vine

@@ -1,0 +1,80 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Stylo qui coule : trait fin avec des taches d'encre",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 4.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 0.9,
+   "inputs": {
+    "random": [
+     [
+      0,
+      0
+     ],
+     [
+      0.993,
+      0
+     ],
+     [
+      0.995,
+      0.9
+     ],
+     [
+      1,
+      1.2
+     ]
+    ]
+   }
+  },
+  "hardness": {
+   "base_value": 0.85,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {}
+  }
+ }
+}

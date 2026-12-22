@@ -1,0 +1,88 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Encre qui bave : le trait s'élargit et file quand on ralentit",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 5.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 1.3,
+   "inputs": {
+    "speed1": [
+     [
+      0,
+      0.55
+     ],
+     [
+      4,
+      -0.35
+     ]
+    ]
+   }
+  },
+  "hardness": {
+   "base_value": 0.6,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "smudge": {
+   "base_value": 0.25,
+   "inputs": {}
+  },
+  "smudge_length": {
+   "base_value": 0.8,
+   "inputs": {}
+  },
+  "offset_by_random": {
+   "base_value": 0.15,
+   "inputs": {}
+  },
+  "radius_by_random": {
+   "base_value": 0.2,
+   "inputs": {}
+  }
+ }
+}

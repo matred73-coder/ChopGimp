@@ -1,29 +1,816 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Fri, 27 Nov 2026 08:34:14 +0100
-Subject: [PATCH 05/24] ChopGimp T04: barre d'options
+Subject: [PATCH 05/25] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/gimpoptionsbar.c       | 4548 ++++++++++++++++++++++++++++
- app/display/gimpoptionsbar.h       |   52 +
- app/display/meson.build            |   10 +
+ app/display/chopgimp-brushes.c     |  727 +++++
+ app/display/chopgimp-brushes.h     |   44 +
+ app/display/gimpoptionsbar.c       | 4631 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.h       |   49 +
+ app/display/meson.build            |   11 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 7 files changed, 5699 insertions(+), 31 deletions(-)
+ 9 files changed, 6551 insertions(+), 31 deletions(-)
+ create mode 100644 app/display/chopgimp-brushes.c
+ create mode 100644 app/display/chopgimp-brushes.h
  create mode 100644 app/display/gimpoptionsbar.c
  create mode 100644 app/display/gimpoptionsbar.h
  create mode 100644 app/widgets/chopgimp-value-field.c
  create mode 100644 app/widgets/chopgimp-value-field.h
 
+diff --git a/app/display/chopgimp-brushes.c b/app/display/chopgimp-brushes.c
+new file mode 100644
+index 0000000..55c5cc7
+--- /dev/null
++++ b/app/display/chopgimp-brushes.c
+@@ -0,0 +1,727 @@
++/* GIMP - The GNU Image Manipulation Program
++ * chopgimp-brushes.c — ChopGimp 4.5.11: one brush library for the
++ * Paintbrush and the MyPaint brush
++ *
++ * The Paintbrush paints with GIMP's brushes, the MyPaint brush with
++ * MyPaint's (they mix): two tools, two libraries. Here they become one:
++ * the brush chosen in « Brosse ▾ » picks the tool, the size goes from one
++ * to the other, and a stroke shows each brush.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++#include "config.h"
++
++#include <math.h>
++#include <string.h>
++
++#include <gegl.h>
++#include <gtk/gtk.h>
++
++#include "libgimpbase/gimpbase.h"
++#include "libgimpconfig/gimpconfig.h"
++#include "libgimpwidgets/gimpwidgets.h"
++
++#include "display-types.h"
++
++#include "core/gimp.h"
++#include "core/gimpbrush.h"
++#include "core/gimpbrush-header.h"
++#include "core/gimpcontainer.h"
++#include "core/gimpcontext.h"
++#include "core/gimpdatafactory.h"
++#include "core/gimplist.h"
++#include "core/gimpmybrush.h"
++#include "core/gimppattern.h"
++#include "core/gimptempbuf.h"
++#include "core/gimptoolinfo.h"
++#include "core/gimptoolpreset.h"
++#include "core/gimpviewable.h"
++
++#include "paint/paint-types.h"
++#include "paint/gimppaintoptions.h"
++#include "paint/gimpmybrushcore.h"
++#include "paint/gimpmybrushoptions.h"
++
++#include "chopgimp-brushes.h"
++
++#include "gimp-intl.h"
++
++
++#define PAINTBRUSH   "gimp-paintbrush-tool"
++#define MYPAINT      "gimp-mypaint-brush-tool"
++
++
++/*  the strip under the stroke, as gimp_mybrush_core_preview () paints it  */
++static const gdouble strip_left[3]  = { 0.93, 0.86, 0.68 };   /*  ivory  */
++static const gdouble strip_right[3] = { 0.22, 0.36, 0.62 };   /*  blue   */
++static const gdouble ink[3]         = { 0.48, 0.11, 0.18 };   /*  wine   */
++
++
++/*  ── the two tools ──────────────────────────────────────────────────  */
++
++gboolean
++chopgimp_brushes_is_paint_tool (GimpToolInfo *tool_info)
++{
++  const gchar *name;
++
++  if (! tool_info)
++    return FALSE;
++
++  name = gimp_object_get_name (tool_info);
++
++  return ! g_strcmp0 (name, PAINTBRUSH) || ! g_strcmp0 (name, MYPAINT);
++}
++
++gboolean
++chopgimp_brushes_is_mixing_tool (GimpToolInfo *tool_info)
++{
++  return tool_info && ! g_strcmp0 (gimp_object_get_name (tool_info), MYPAINT);
++}
++
++/*  the size of @tool_info's brush, in pixels (MyPaint: its radius is a
++ *  logarithm, the diameter is 2·e^radius)
++ */
++static gdouble
++size_get (GimpToolInfo *tool_info)
++{
++  gdouble value = 0.0;
++
++  if (chopgimp_brushes_is_mixing_tool (tool_info))
++    {
++      g_object_get (tool_info->tool_options, "radius", &value, NULL);
++
++      return 2.0 * exp (value);
++    }
++
++  g_object_get (tool_info->tool_options, "brush-size", &value, NULL);
++
++  return value;
++}
++
++static void
++size_set (GimpToolInfo *tool_info,
++          gdouble       px)
++{
++  if (px <= 0.0)
++    return;
++
++  if (chopgimp_brushes_is_mixing_tool (tool_info))
++    g_object_set (tool_info->tool_options,
++                  "radius", CLAMP (log (px / 2.0), -2.0, 6.0),
++                  NULL);
++  else
++    g_object_set (tool_info->tool_options,
++                  "brush-size", CLAMP (px, 1.0, GIMP_BRUSH_MAX_SIZE),
++                  NULL);
++}
++
++
++/*  ── names ──────────────────────────────────────────────────────────  */
++
++/*  « dossier/nom » of a MyPaint brush file  */
++static gchar *
++mybrush_key (GimpData *data)
++{
++  GFile *file = gimp_data_get_file (data);
++  GFile *parent;
++  gchar *dir;
++  gchar *base;
++  gchar *key;
++
++  if (! file)
++    return g_strdup (gimp_object_get_name (data));
++
++  parent = g_file_get_parent (file);
++  dir    = parent ? g_file_get_basename (parent) : g_strdup ("");
++  base   = g_file_get_basename (file);
++
++  if (g_str_has_suffix (base, ".myb"))
++    base[strlen (base) - 4] = '\0';
++
++  key = g_strdup_printf ("%s/%s", dir, base);
++
++  g_clear_object (&parent);
++  g_free (dir);
++  g_free (base);
++
++  return key;
++}
++
++gchar *
++chopgimp_brushes_id (GimpData *data)
++{
++  if (GIMP_IS_MYBRUSH (data))
++    {
++      gchar *key = mybrush_key (data);
++      gchar *id  = g_strconcat ("mypaint:", key, NULL);
++
++      g_free (key);
++
++      return id;
++    }
++
++  if (GIMP_IS_BRUSH (data))
++    return g_strconcat ("gimp:", gimp_object_get_name (data), NULL);
++
++  if (GIMP_IS_TOOL_PRESET (data))
++    return g_strconcat ("preset:", gimp_object_get_name (data), NULL);
++
++  return NULL;
++}
++
++GimpData *
++chopgimp_brushes_lookup (Gimp        *gimp,
++                         const gchar *id)
++{
++  g_return_val_if_fail (GIMP_IS_GIMP (gimp), NULL);
++
++  if (! id)
++    return NULL;
++
++  if (g_str_has_prefix (id, "mypaint:"))
++    {
++      GimpContainer *container = gimp_data_factory_get_container (gimp->mybrush_factory);
++      GList         *iter;
++
++      id += strlen ("mypaint:");
++
++      for (iter = GIMP_LIST (container)->queue->head; iter; iter = iter->next)
++        {
++          gchar    *key   = mybrush_key (iter->data);
++          gboolean  found = ! strcmp (key, id);
++
++          g_free (key);
++
++          if (found)
++            return iter->data;
++        }
++
++      return NULL;
++    }
++
++  if (g_str_has_prefix (id, "gimp:"))
++    return (GimpData *)
++      gimp_container_get_child_by_name (gimp_data_factory_get_container (gimp->brush_factory),
++                                        id + strlen ("gimp:"));
++
++  if (g_str_has_prefix (id, "preset:"))
++    return (GimpData *)
++      gimp_container_get_child_by_name (gimp_data_factory_get_container (gimp->tool_preset_factory),
++                                        id + strlen ("preset:"));
++
++  return NULL;
++}
++
++
++/*  ── the library ────────────────────────────────────────────────────  */
++
++GKeyFile *
++chopgimp_brushes_library (void)
++{
++  static GKeyFile *keys   = NULL;
++  static gboolean  loaded = FALSE;
++
++  if (! loaded)
++    {
++      GFile *file = gimp_sysconf_directory_file ("brush-library.ini", NULL);
++      gchar *path = g_file_get_path (file);
++
++      loaded = TRUE;
++      keys   = g_key_file_new ();
++
++      if (g_getenv ("CHOPGIMP_NO_BRUSH_LIBRARY") ||
++          ! path || ! g_key_file_load_from_file (keys, path, G_KEY_FILE_NONE, NULL))
++        g_clear_pointer (&keys, g_key_file_free);
++
++      g_free (path);
++      g_object_unref (file);
++    }
++
++  return keys;
++}
++
++gboolean
++chopgimp_brushes_is_hidden (GimpData *data)
++{
++  static GHashTable *hidden = NULL;
++  gchar             *id;
++  gboolean           result;
++
++  if (! hidden)
++    {
++      GKeyFile  *keys  = chopgimp_brushes_library ();
++      gchar    **names = keys ? g_key_file_get_string_list (keys, "ChopGimp", "hidden",
++                                                            NULL, NULL) : NULL;
++
++      hidden = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++
++      for (gint i = 0; names && names[i]; i++)
++        g_hash_table_add (hidden, g_strdup (names[i]));
++
++      g_strfreev (names);
++    }
++
++  id     = chopgimp_brushes_id (data);
++  result = id && g_hash_table_contains (hidden, id);
++  g_free (id);
++
++  return result;
++}
++
++
++/*  ── strokes ────────────────────────────────────────────────────────  */
++
++static GeglColor *
++preview_ink (void)
++{
++  static GeglColor *color = NULL;
++
++  if (! color)
++    {
++      color = gegl_color_new (NULL);
++      gegl_color_set_rgba_with_space (color, ink[0], ink[1], ink[2], 1.0,
++                                      babl_space ("sRGB"));
++    }
++
++  return color;
++}
++
++/*  the stroke's path, as in gimp_mybrush_core_preview ()  */
++static void
++stroke_point (gdouble  t,
++              gint     width,
++              gint     height,
++              gdouble *x,
++              gdouble *y)
++{
++  *x = width  * (0.06 + 0.88 * t);
++  *y = height * (0.5 + 0.24 * sin (t * G_PI * 3.0));
++}
++
++static GdkPixbuf *
++preview_mybrush (Gimp               *gimp,
++                 GimpMybrush        *brush,
++                 GimpMybrushOptions *options,
++                 gint                width,
++                 gint                height)
++{
++  GimpMybrushOptions *own = NULL;
++  cairo_surface_t    *surface;
++  GdkPixbuf          *pixbuf;
++
++  if (! options)
++    {
++      /*  the brush's own settings  */
++      own = g_object_new (GIMP_TYPE_MYBRUSH_OPTIONS, "gimp", gimp, NULL);
++      gimp_context_set_mybrush (GIMP_CONTEXT (own), brush);
++      options = own;
++    }
++
++  surface = gimp_mybrush_core_preview (brush, options, preview_ink (), width, height);
++  g_clear_object (&own);
++
++  if (! surface)
++    return NULL;
++
++  pixbuf = gdk_pixbuf_get_from_surface (surface, 0, 0, width, height);
++  cairo_surface_destroy (surface);
++
++  return pixbuf;
++}
++
++/*  GIMP's brush stamped along the stroke: the coverage is the most of the
++ *  stamps (the Paintbrush's « constant » paint), the paper's grain lets
++ *  the color through where the pattern is light
++ */
++static GdkPixbuf *
++preview_brush (GimpBrush   *brush,
++               gdouble      size,
++               gdouble      hardness,
++               gdouble      opacity,
++               GimpPattern *paper,
++               gdouble      paper_strength,
++               gdouble      paper_scale,
++               gint         width,
++               gint         height)
++{
++  const GimpTempBuf *mask;
++  const GimpTempBuf *pixmap = NULL;
++  const guchar      *mdata;
++  const guchar      *pdata  = NULL;
++  GimpTempBuf       *paper_buf = NULL;
++  const guchar      *paper_data = NULL;
++  GdkPixbuf         *pixbuf;
++  gfloat            *cov;
++  guchar            *rgb;
++  gdouble            d;
++  gdouble            scale;
++  gdouble            spacing;
++  gdouble            last_x, last_y, travelled;
++  gint               mw, mh, pw = 0, ph = 0;
++  gint               bw, bh;
++
++  bw = gimp_brush_get_width (brush);
++  bh = gimp_brush_get_height (brush);
++
++  if (bw <= 0 || bh <= 0)
++    return NULL;
++
++  d = height * 0.5;
++
++  if (size > 0.0)
++    d = MIN (d, size);
++
++  d     = MAX (d, 2.0);
++  scale = d / MAX (bw, bh);
++
++  gimp_brush_begin_use (brush);
++
++  mask = gimp_brush_transform_mask (brush, scale, 0.0, 0.0, FALSE, hardness);
++
++  if (gimp_brush_get_pixmap (brush))
++    pixmap = gimp_brush_transform_pixmap (brush, scale, 0.0, 0.0, FALSE, hardness);
++
++  if (! mask)
++    {
++      gimp_brush_end_use (brush);
++      return NULL;
++    }
++
++  mw    = gimp_temp_buf_get_width  (mask);
++  mh    = gimp_temp_buf_get_height (mask);
++  mdata = gimp_temp_buf_lock (mask, babl_format ("Y u8"), GEGL_ACCESS_READ);
++
++  if (pixmap)
++    pdata = gimp_temp_buf_lock (pixmap, babl_format ("R'G'B' u8"), GEGL_ACCESS_READ);
++
++  if (paper)
++    {
++      paper_buf = gimp_temp_buf_ref (gimp_pattern_get_mask (paper));
++      pw        = gimp_temp_buf_get_width  (paper_buf);
++      ph        = gimp_temp_buf_get_height (paper_buf);
++      paper_data = gimp_temp_buf_lock (paper_buf, babl_format ("Y' u8"), GEGL_ACCESS_READ);
++    }
++
++  cov = g_new0 (gfloat, width * height);
++  rgb = pdata ? g_new0 (guchar, width * height * 3) : NULL;
++
++  spacing = MAX (1.0, d * gimp_brush_get_spacing (brush) / 100.0);
++
++  stroke_point (0.0, width, height, &last_x, &last_y);
++  travelled = spacing;
++
++  for (gint i = 0; i <= 600; i++)
++    {
++      gdouble x, y;
++      gint    x0, y0;
++
++      stroke_point (i / 600.0, width, height, &x, &y);
++      travelled += hypot (x - last_x, y - last_y);
++      last_x = x;
++      last_y = y;
++
++      if (travelled < spacing)
++        continue;
++
++      travelled = 0.0;
++      x0 = (gint) floor (x - mw / 2.0 + 0.5);
++      y0 = (gint) floor (y - mh / 2.0 + 0.5);
++
++      for (gint my = 0; my < mh; my++)
++        {
++          gint py = y0 + my;
++
++          if (py < 0 || py >= height)
++            continue;
++
++          for (gint mx = 0; mx < mw; mx++)
++            {
++              gint   px = x0 + mx;
++              gfloat a;
++
++              if (px < 0 || px >= width)
++                continue;
++
++              a = mdata[my * mw + mx] / 255.0f;
++
++              if (a > cov[py * width + px])
++                {
++                  cov[py * width + px] = a;
++
++                  if (rgb)
++                    memcpy (rgb + (py * width + px) * 3, pdata + (my * mw + mx) * 3, 3);
++                }
++            }
++        }
++    }
++
++  pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
++
++  for (gint y = 0; y < height; y++)
++    {
++      guchar *row = gdk_pixbuf_get_pixels (pixbuf) + y * gdk_pixbuf_get_rowstride (pixbuf);
++
++      for (gint x = 0; x < width; x++)
++        {
++          const gdouble *bg = (x < width / 2) ? strip_left : strip_right;
++          gdouble        a  = cov[y * width + x] * opacity;
++
++          if (paper_data && paper_scale > 0.0)
++            {
++              gint    sx  = ((gint) (x / paper_scale) % pw + pw) % pw;
++              gint    sy  = ((gint) (y / paper_scale) % ph + ph) % ph;
++              gdouble lum = paper_data[sy * pw + sx] / 255.0;
++
++              a *= (1.0 - paper_strength) + paper_strength * lum;
++            }
++
++          for (gint c = 0; c < 3; c++)
++            {
++              gdouble fg = rgb ? rgb[(y * width + x) * 3 + c] / 255.0 : ink[c];
++
++              row[x * 3 + c] = (guchar) CLAMP ((bg[c] * (1.0 - a) + fg * a) * 255.0 + 0.5,
++                                               0, 255);
++            }
++        }
++    }
++
++  gimp_temp_buf_unlock (mask, mdata);
++
++  if (pdata)
++    gimp_temp_buf_unlock (pixmap, pdata);
++
++  if (paper_buf)
++    {
++      gimp_temp_buf_unlock (paper_buf, paper_data);
++      gimp_temp_buf_unref (paper_buf);
++    }
++
++  gimp_brush_end_use (brush);
++
++  g_free (cov);
++  g_free (rgb);
++
++  return pixbuf;
++}
++
++static GdkPixbuf *
++preview_preset (Gimp           *gimp,
++                GimpToolPreset *preset,
++                gint            width,
++                gint            height)
++{
++  GimpToolOptions *options = preset->tool_options;
++  GimpContext     *context = GIMP_CONTEXT (options);
++
++  if (GIMP_IS_MYBRUSH_OPTIONS (options))
++    {
++      GimpMybrush *brush = gimp_context_get_mybrush (context);
++
++      if (brush)
++        return preview_mybrush (gimp, brush, GIMP_MYBRUSH_OPTIONS (options), width, height);
++    }
++  else if (GIMP_IS_PAINT_OPTIONS (options))
++    {
++      GimpPaintOptions *paint = GIMP_PAINT_OPTIONS (options);
++      GimpBrush        *brush = gimp_context_get_brush (context);
++
++      if (brush)
++        return preview_brush (brush, paint->brush_size, paint->brush_hardness,
++                              gimp_context_get_opacity (context),
++                              paint->paper_texture ? gimp_context_get_pattern (context) : NULL,
++                              paint->paper_strength, paint->paper_scale,
++                              width, height);
++    }
++
++  return gimp_viewable_get_new_pixbuf (GIMP_VIEWABLE (preset), context,
++                                       MIN (width, height), MIN (width, height),
++                                       NULL);
++}
++
++static void
++preview_forget (GimpData *data)
++{
++  g_object_set_data (G_OBJECT (data), "chopgimp-previews", NULL);
++}
++
++GdkPixbuf *
++chopgimp_brushes_preview (Gimp     *gimp,
++                          GimpData *data,
++                          gint      width,
++                          gint      height)
++{
++  GHashTable *cache;
++  GdkPixbuf  *pixbuf = NULL;
++  gchar      *key;
++
++  g_return_val_if_fail (GIMP_IS_GIMP (gimp), NULL);
++  g_return_val_if_fail (GIMP_IS_DATA (data), NULL);
++
++  cache = g_object_get_data (G_OBJECT (data), "chopgimp-previews");
++
++  if (! cache)
++    {
++      cache = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
++      g_object_set_data_full (G_OBJECT (data), "chopgimp-previews", cache,
++                              (GDestroyNotify) g_hash_table_unref);
++
++      if (! g_object_get_data (G_OBJECT (data), "chopgimp-previews-watched"))
++        {
++          g_object_set_data (G_OBJECT (data), "chopgimp-previews-watched",
++                             GINT_TO_POINTER (1));
++          g_signal_connect (data, "dirty", G_CALLBACK (preview_forget), NULL);
++        }
++    }
++
++  key = g_strdup_printf ("%dx%d", width, height);
++
++  pixbuf = g_hash_table_lookup (cache, key);
++
++  if (pixbuf)
++    {
++      g_free (key);
++      return g_object_ref (pixbuf);
++    }
++
++  if (GIMP_IS_MYBRUSH (data))
++    pixbuf = preview_mybrush (gimp, GIMP_MYBRUSH (data), NULL, width, height);
++  else if (GIMP_IS_BRUSH (data))
++    pixbuf = preview_brush (GIMP_BRUSH (data), 0.0, 1.0, 1.0, NULL, 0.0, 1.0,
++                            width, height);
++  else if (GIMP_IS_TOOL_PRESET (data))
++    pixbuf = preview_preset (gimp, GIMP_TOOL_PRESET (data), width, height);
++
++  if (pixbuf)
++    g_hash_table_insert (cache, key, g_object_ref (pixbuf));
++  else
++    g_free (key);
++
++  return pixbuf;
++}
++
++
++/*  ── choosing ───────────────────────────────────────────────────────  */
++
++static void
++preset_apply (Gimp           *gimp,
++              GimpToolPreset *preset)
++{
++  GimpContext *user = gimp_get_user_context (gimp);
++
++  /*  again even if it is the context's preset (its settings may have
++   *  been changed since)
++   */
++  gimp_context_set_tool_preset (user, NULL);
++  gimp_context_set_tool_preset (user, preset);
++}
++
++void
++chopgimp_brushes_select (Gimp     *gimp,
++                         GimpData *data)
++{
++  GimpContext  *user;
++  GimpToolInfo *current;
++  GimpToolInfo *target;
++  gdouble       px;
++
++  g_return_if_fail (GIMP_IS_GIMP (gimp));
++  g_return_if_fail (GIMP_IS_DATA (data));
++
++  user    = gimp_get_user_context (gimp);
++  current = gimp_context_get_tool (user);
++
++  /*  a tool preset (the pack's): its brush and settings, but the size
++   *  chosen is kept, as for any brush (the user's rule)
++   */
++  if (GIMP_IS_TOOL_PRESET (data))
++    {
++      GimpToolInfo *after;
++
++      px = chopgimp_brushes_is_paint_tool (current) ? size_get (current) : 0.0;
++
++      preset_apply (gimp, GIMP_TOOL_PRESET (data));
++
++      after = gimp_context_get_tool (user);
++      if (chopgimp_brushes_is_paint_tool (after))
++        size_set (after, px);
++      return;
++    }
++
++  /*  another tool (Crayon, Gomme…): its own brush, nothing else  */
++  if (! chopgimp_brushes_is_paint_tool (current))
++    {
++      if (GIMP_IS_BRUSH (data) && current && current->tool_options)
++        {
++          gimp_context_set_brush (GIMP_CONTEXT (current->tool_options), GIMP_BRUSH (data));
++          gimp_context_set_brush (user, GIMP_BRUSH (data));
++        }
++      return;
++    }
++
++  px     = size_get (current);
++  target = gimp_get_tool_info (gimp, GIMP_IS_MYBRUSH (data) ? MYPAINT : PAINTBRUSH);
++
++  if (! target)
++    return;
++
++  if (target != current)
++    gimp_context_set_tool (user, target);
++
++  /*  the tool paints with the brush of its options; a MyPaint brush
++   *  change resets the options to the brush's own: the size after it
++   */
++  if (GIMP_IS_MYBRUSH (data))
++    {
++      gimp_context_set_mybrush (GIMP_CONTEXT (target->tool_options), GIMP_MYBRUSH (data));
++      gimp_context_set_mybrush (user, GIMP_MYBRUSH (data));
++    }
++  else
++    {
++      gimp_context_set_brush (GIMP_CONTEXT (target->tool_options), GIMP_BRUSH (data));
++      gimp_context_set_brush (user, GIMP_BRUSH (data));
++    }
++
++  size_set (target, px);
++}
++
++static void
++tool_changed (GimpContext  *context,
++              GimpToolInfo *tool_info,
++              gpointer      data)
++{
++  static GimpToolInfo *last = NULL;
++
++  /*  the size goes along from one paintbrush to the other (a tool
++   *  preset is then set back to it by chopgimp_brushes_select ())
++   */
++  if (last && tool_info && last != tool_info &&
++      chopgimp_brushes_is_paint_tool (last) &&
++      chopgimp_brushes_is_paint_tool (tool_info) &&
++      ! g_getenv ("CHOPGIMP_NO_SIZE_LINK"))
++    size_set (tool_info, size_get (last));
++
++  last = tool_info;
++}
++
++void
++chopgimp_brushes_init (Gimp *gimp)
++{
++  static gboolean done = FALSE;
++  GimpContext    *user;
++
++  g_return_if_fail (GIMP_IS_GIMP (gimp));
++
++  if (done)
++    return;
++
++  done = TRUE;
++  user = gimp_get_user_context (gimp);
++
++  g_signal_connect (user, "tool-changed", G_CALLBACK (tool_changed), NULL);
++  tool_changed (user, gimp_context_get_tool (user), NULL);
++}
++
+diff --git a/app/display/chopgimp-brushes.h b/app/display/chopgimp-brushes.h
+new file mode 100644
+index 0000000..d684b28
+--- /dev/null
++++ b/app/display/chopgimp-brushes.h
+@@ -0,0 +1,44 @@
++/* GIMP - The GNU Image Manipulation Program
++ * chopgimp-brushes.h — ChopGimp 4.5.11: one brush library for the
++ * Paintbrush and the MyPaint brush (« Brosse ▾ »), stroke previews,
++ * the size kept from one to the other, « Mes pinceaux »
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++#pragma once
++
++/*  the two tools that share the library  */
++gboolean    chopgimp_brushes_is_paint_tool  (GimpToolInfo *tool_info);
++gboolean    chopgimp_brushes_is_mixing_tool (GimpToolInfo *tool_info);
++
++/*  « mypaint:dossier/nom », « gimp:Nom » or « preset:Nom »  */
++gchar     * chopgimp_brushes_id             (GimpData     *data);
++GimpData  * chopgimp_brushes_lookup         (Gimp         *gimp,
++                                             const gchar  *id);
++
++/*  etc/gimp/3.0/brush-library.ini (tools/build_brush_library.py): the
++ *  « Essentielles » by use, and the brushes not shown; NULL without it
++ */
++GKeyFile  * chopgimp_brushes_library        (void);
++gboolean    chopgimp_brushes_is_hidden      (GimpData     *data);
++
++/*  a stroke drawn with @data (a brush, a MyPaint brush or a tool preset)
++ *  over the ivory and blue strip; kept while @data is unchanged
++ */
++GdkPixbuf * chopgimp_brushes_preview        (Gimp         *gimp,
++                                             GimpData     *data,
++                                             gint          width,
++                                             gint          height);
++
++/*  paint with @data: the tool of its family, the size kept (a tool
++ *  preset too: its brush and settings, not its size)
++ */
++void        chopgimp_brushes_select         (Gimp         *gimp,
++                                             GimpData     *data);
++
++/*  once: the size follows from one tool to the other  */
++void        chopgimp_brushes_init           (Gimp         *gimp);
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..afd8c47
+index 0000000..e5e7691
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,4548 @@
+@@ -0,0 +1,4631 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -86,6 +873,7 @@ index 0000000..afd8c47
 +#include "core/gimppattern.h"
 +#include "core/gimpstrokeoptions.h"
 +#include "core/gimptoolinfo.h"
++#include "core/gimptooloptions.h"
 +#include "core/gimpviewable.h"
 +#include "core/gimpchannel.h"
 +#include "core/gimpdrawable.h"
@@ -120,6 +908,7 @@ index 0000000..afd8c47
 +#include "menus/menus.h"
 +
 +#include "gimpoptionsbar.h"
++#include "chopgimp-brushes.h"
 +#include "chopgimp-vobjectbar.h"
 +#include "widgets/chopgimp-width-profile-box.h"
 +
@@ -162,7 +951,7 @@ index 0000000..afd8c47
 +static const BarSpec bar_specs[] =
 +{
 +  /* Peinture */
-+  { "gimp-paintbrush-tool",        { "@mix", PAINT_COMMON, "|", "use-smoothing", "stabilizer",
++  { "gimp-paintbrush-tool",        { PAINT_COMMON, "|", "use-smoothing", "stabilizer",
 +                                     "stabilizer-length", "|", "@pressure", "quickshape",
 +                                     "|", "paper-texture", "pattern", "paper-strength",
 +                                     "paper-scale", "|", "defer-filters", NULL } },
@@ -196,11 +985,17 @@ index 0000000..afd8c47
 +  /*  4.2.18: the mixer in a painter's words (Mélange, Peinture,
 +   *  Fluidité, Pression); the rest in « ⋯ »
 +   */
-+  { "gimp-mypaint-brush-tool",     { "@mix", "mybrush", "radius", "hardness", "|",
++  /*  4.5.11: the Paintbrush's own (smoothing, stabilizer, pressure curve,
++   *  QuickShape, effects at the end) too; not its paper texture, mode and
++   *  angle (GIMP's brush engine only)
++   */
++  { "gimp-mypaint-brush-tool",     { "mybrush", "radius", "hardness", "|",
 +                                     "@paintkind", "@mixslider", "@mixsettings",
 +                                     "pressure-mix", "|", "opacity", "|",
++                                     "use-smoothing", "stabilizer", "stabilizer-length", "|",
++                                     "@pressure", "quickshape", "|",
 +                                     "sample-merged", "pigment", "gain",
-+                                     "eraser", "no-erasing",
++                                     "eraser", "no-erasing", "|", "defer-filters",
 +                                     NULL } },
 +
 +  /* Sélections */
@@ -323,7 +1118,7 @@ index 0000000..afd8c47
 +{
 +  static const gchar *const high[] =    /*  never moved unless really needed  */
 +  {
-+    "@mix", "brush", "mybrush", "brush-size", "size", "radius", "font", "font-size", "foreground",
++    "brush", "mybrush", "brush-size", "size", "radius", "font", "font-size", "foreground",
 +    "operation", "paint-mode", "opacity", "gradient", "gradient-type", "fill-mode",
 +    "shape-type", "path-edit-mode", "type", "behavior", "effect-size", "cage-mode",
 +    "move-current", "zoom-type", "orientation", "draw-mode", "mode", "clone-type",
@@ -1761,10 +2556,14 @@ index 0000000..afd8c47
 + */
 +#define BRUSH_MENU_THUMB 32
 +
++#define BRUSH_MENU_PREVIEW_W 96
++#define BRUSH_MENU_PREVIEW_H 30
++
 +typedef struct
 +{
 +  GimpContext *context;
 +  gboolean     mybrush;
++  gboolean     unified;   /*  4.5.11: both families (Pinceau, Pinceau MyPaint)  */
 +  GtkWidget   *button;
 +  GtkWidget   *image;
 +  GtkWidget   *label;
@@ -1817,7 +2616,7 @@ index 0000000..afd8c47
 +  gint       w, h;
 +  gdouble    ratio;
 +
-+  if (bm->mybrush)
++  if (GIMP_IS_MYBRUSH (data))
 +    g_object_get (data, "icon-pixbuf", &pixbuf, NULL);
 +  else
 +    pixbuf = gimp_viewable_get_new_pixbuf (GIMP_VIEWABLE (data), bm->context,
@@ -1903,10 +2702,53 @@ index 0000000..afd8c47
 +  if (! data || ! gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item)))
 +    return;
 +
-+  if (bm->mybrush)
++  /*  4.5.11: the tool of the brush's family, the size kept  */
++  if (bm->unified)
++    chopgimp_brushes_select (bm->context->gimp, data);
++  else if (GIMP_IS_MYBRUSH (data))
 +    gimp_context_set_mybrush (bm->context, GIMP_MYBRUSH (data));
 +  else
 +    gimp_context_set_brush (bm->context, GIMP_BRUSH (data));
++}
++
++/*  4.5.11: the strokes of a menu's brushes, when it opens (once drawn,
++ *  a stroke is kept: chopgimp_brushes_preview ())
++ */
++static void
++brush_menu_draw_previews (GtkWidget *menu,
++                          BrushMenu *bm)
++{
++  GList *children = gtk_container_get_children (GTK_CONTAINER (menu));
++  GList *iter;
++
++  for (iter = children; iter; iter = iter->next)
++    {
++      GtkWidget *image = g_object_get_data (iter->data, "chopgimp-preview-image");
++      GimpData  *data  = g_object_get_data (iter->data, "chopgimp-brush");
++      GdkPixbuf *pixbuf;
++
++      if (! image || ! data)
++        continue;
++
++      g_object_set_data (iter->data, "chopgimp-preview-image", NULL);
++
++      pixbuf = chopgimp_brushes_preview (bm->context->gimp, data,
++                                         BRUSH_MENU_PREVIEW_W, BRUSH_MENU_PREVIEW_H);
++      if (pixbuf)
++        gtk_image_set_from_pixbuf (GTK_IMAGE (image), pixbuf);
++      g_clear_object (&pixbuf);
++    }
++
++  g_list_free (children);
++}
++
++/*  a brush that mixes: a MyPaint brush, or a preset of the MyPaint brush  */
++static gboolean
++brush_menu_is_mixing (GimpData *data)
++{
++  return GIMP_IS_MYBRUSH (data) ||
++         (GIMP_IS_TOOL_PRESET (data) &&
++          GIMP_IS_MYBRUSH_OPTIONS (GIMP_TOOL_PRESET (data)->tool_options));
 +}
 +
 +static GtkWidget *
@@ -1928,17 +2770,37 @@ index 0000000..afd8c47
 +  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
 +  gtk_container_add (GTK_CONTAINER (item), hbox);
 +
-+  pixbuf = brush_menu_thumb (bm, data, BRUSH_MENU_THUMB);
-+  image  = pixbuf ? gtk_image_new_from_pixbuf (pixbuf) : gtk_image_new ();
-+  gtk_widget_set_size_request (image, BRUSH_MENU_THUMB, BRUSH_MENU_THUMB);
++  if (bm->unified)
++    {
++      /*  4.5.11: the brush's stroke, drawn when its menu opens  */
++      image = gtk_image_new ();
++      gtk_widget_set_size_request (image, BRUSH_MENU_PREVIEW_W, BRUSH_MENU_PREVIEW_H);
++      g_object_set_data (G_OBJECT (item), "chopgimp-preview-image", image);
++    }
++  else
++    {
++      pixbuf = brush_menu_thumb (bm, data, BRUSH_MENU_THUMB);
++      image  = pixbuf ? gtk_image_new_from_pixbuf (pixbuf) : gtk_image_new ();
++      gtk_widget_set_size_request (image, BRUSH_MENU_THUMB, BRUSH_MENU_THUMB);
++      g_clear_object (&pixbuf);
++    }
 +  gtk_box_pack_start (GTK_BOX (hbox), image, FALSE, FALSE, 0);
-+  g_clear_object (&pixbuf);
 +
 +  name  = brush_menu_display_name (data);
 +  label = gtk_label_new (name);
 +  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
 +  gtk_box_pack_start (GTK_BOX (hbox), label, TRUE, TRUE, 0);
 +  g_free (name);
++
++  /*  💧: painted with the Pinceau Mélange (MyPaint)  */
++  if (bm->unified && brush_menu_is_mixing (data))
++    {
++      label = gtk_label_new ("💧");
++      gtk_style_context_add_class (gtk_widget_get_style_context (label),
++                                   "chopgimp-mixing-badge");
++      gimp_help_set_help_data (label, _("Brosse qui mélange"), NULL);
++      gtk_box_pack_start (GTK_BOX (hbox), label, FALSE, FALSE, 0);
++    }
 +
 +  gtk_widget_show_all (item);
 +
@@ -1989,6 +2851,9 @@ index 0000000..afd8c47
 +
 +  sub = gtk_menu_new ();
 +  gtk_menu_set_reserve_toggle_size (GTK_MENU (sub), TRUE);
++
++  if (bm->unified)
++    g_signal_connect (sub, "map", G_CALLBACK (brush_menu_draw_previews), bm);
 +
 +  if (description)
 +    brush_menu_add_heading (sub, description);
@@ -2231,160 +3096,122 @@ index 0000000..afd8c47
 +  g_idle_add (brush_menu_destroy_idle, g_object_ref (menu));
 +}
 +
-+/*  ChopGimp 4.2.17: « Classique | Mélange » at the start of the bar of the
-+ *  Paintbrush and of the MyPaint brush: one click goes from one to the
-+ *  other; each keeps its own brush and options (they are two tools). The
-+ *  first time only, the MyPaint brush gets a brush that mixes and the
-+ *  realistic mixing (Pigment).
++/*  4.5.11: one list for the Pinceau and the Pinceau MyPaint: the
++ *  « Essentielles » by use (brush-library.ini), « Mes brosses » (the
++ *  user's), then « Plus de brosses… » (all the others, nothing removed;
++ *  a few gadgets of GIMP are not shown). The brush chosen picks the tool.
 + */
-+#define MIX_BRUSH "acrylic 03 with water"   /*  tanda/acrylic-03-with-water.myb  */
-+
-+static GimpToolInfo *
-+mix_tool (Gimp     *gimp,
-+          gboolean  mypaint)
++static GList *
++brush_menu_split (GList    *all,
++                  gboolean  mine)
 +{
-+  return gimp_get_tool_info (gimp, mypaint ? "gimp-mypaint-brush-tool" :
-+                                             "gimp-paintbrush-tool");
++  GList *list = NULL;
++  GList *iter;
++
++  for (iter = all; iter; iter = iter->next)
++    if (! chopgimp_brushes_is_hidden (iter->data) &&
++        gimp_data_is_writable (iter->data) == mine)
++      list = g_list_prepend (list, iter->data);
++
++  return g_list_reverse (list);
 +}
 +
-+static gboolean
-+mix_is_mypaint (Gimp *gimp)
-+{
-+  GimpToolInfo *tool = gimp_context_get_tool (gimp_get_user_context (gimp));
-+
-+  return tool && tool == mix_tool (gimp, TRUE);
-+}
-+
-+/*  the brush that mixes and Pigment, on the MyPaint brush  */
 +static void
-+mix_set_mixing_brush (Gimp *gimp)
++brush_menu_fill_unified (BrushMenu *bm,
++                         GtkWidget *menu,
++                         GimpData  *current)
 +{
-+  GimpContext  *user    = gimp_get_user_context (gimp);
-+  GimpToolInfo *mypaint = mix_tool (gimp, TRUE);
-+  GimpObject   *brush;
++  Gimp      *gimp = bm->context->gimp;
++  GKeyFile  *keys = chopgimp_brushes_library ();
++  GList     *mybrushes;
++  GList     *brushes;
++  GList     *mine;
++  GList     *more;
++  GtkWidget *item;
++  GtkWidget *sub;
 +
-+  if (! mypaint)
-+    return;
++  mybrushes = GIMP_LIST (gimp_data_factory_get_container (gimp->mybrush_factory))->queue->head;
++  brushes   = GIMP_LIST (gimp_data_factory_get_container (gimp->brush_factory))->queue->head;
 +
-+  brush = gimp_container_get_child_by_name (gimp_data_factory_get_container (gimp->mybrush_factory),
-+                                            MIX_BRUSH);
-+  if (GIMP_IS_MYBRUSH (brush))
++  if (keys)
 +    {
-+      /*  the tool paints with the brush of its options  */
-+      gimp_context_set_mybrush (GIMP_CONTEXT (mypaint->tool_options), GIMP_MYBRUSH (brush));
-+      gimp_context_set_mybrush (user, GIMP_MYBRUSH (brush));
++      gchar **groups = g_key_file_get_groups (keys, NULL);
++
++      for (gint i = 0; groups && groups[i]; i++)
++        {
++          gchar **ids;
++          gchar  *desc;
++          GList  *list = NULL;
++
++          if (! strcmp (groups[i], "ChopGimp"))
++            continue;
++
++          ids  = g_key_file_get_string_list (keys, groups[i], "brushes", NULL, NULL);
++          desc = g_key_file_get_string (keys, groups[i], "description", NULL);
++
++          for (gint j = 0; ids && ids[j]; j++)
++            {
++              GimpData *data = chopgimp_brushes_lookup (gimp, ids[j]);
++
++              if (data && ! g_list_find (list, data))
++                list = g_list_prepend (list, data);
++            }
++
++          list = g_list_reverse (list);
++          brush_menu_add_category (bm, menu, groups[i], desc, list, current);
++
++          g_list_free (list);
++          g_strfreev (ids);
++          g_free (desc);
++        }
++
++      g_strfreev (groups);
++
++      item = gtk_separator_menu_item_new ();
++      gtk_widget_show (item);
++      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
 +    }
 +
-+  /*  a brush change resets the options to the brush's own: after it  */
-+  g_object_set (mypaint->tool_options, "pigment", 1.0, NULL);
++  /*  the user's own brushes, of both kinds  */
++  mine = g_list_concat (brush_menu_split (mybrushes, TRUE),
++                        brush_menu_split (brushes, TRUE));
++  mine = g_list_sort (mine, brush_menu_compare);
++  brush_menu_add_category (bm, menu, _("Mes brosses"),
++                           _("Les brosses que tu as ajoutées."), mine, current);
++  g_list_free (mine);
 +
-+  /*  it may have followed the user context without the signal  */
-+  gimp_context_mybrush_changed (GIMP_CONTEXT (mypaint->tool_options));
++  /*  all the others  */
++  sub = gtk_menu_new ();
++  gtk_menu_set_reserve_toggle_size (GTK_MENU (sub), TRUE);
++  brush_menu_add_heading (sub, _("Toutes les brosses : 💧 = brosse qui mélange "
++                                 "(Pinceau MyPaint), les autres sont les brosses "
++                                 "classiques de GIMP."));
++
++  more = brush_menu_split (mybrushes, FALSE);
++  brush_menu_fill_mybrushes (bm, sub, more, current);
++  g_list_free (more);
++
++  item = gtk_separator_menu_item_new ();
++  gtk_widget_show (item);
++  gtk_menu_shell_append (GTK_MENU_SHELL (sub), item);
++
++  more = brush_menu_split (brushes, FALSE);
++  brush_menu_fill_brushes (bm, sub, more, current);
++  g_list_free (more);
++
++  item = gtk_menu_item_new_with_label (keys ? _("Plus de brosses…") : _("Toutes les brosses"));
++  gtk_menu_item_set_submenu (GTK_MENU_ITEM (item), sub);
++  gtk_widget_show (item);
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
 +}
 +
 +static void
-+mix_switch (Gimp     *gimp,
-+            gboolean  mypaint)
++brush_menu_panel_mypaint_activate (GtkMenuItem *item,
++                                   BrushMenu   *bm)
 +{
-+  GimpToolInfo *tool = mix_tool (gimp, mypaint);
++  GimpUIManager *manager = menus_get_image_manager_singleton (bm->context->gimp);
 +
-+  if (! tool || mypaint == mix_is_mypaint (gimp))
-+    return;
-+
-+  gimp_context_set_tool (gimp_get_user_context (gimp), tool);
-+
-+  if (mypaint && ! chopgimp_rc_get_boolean ("paint", "mix-initialized", FALSE))
-+    {
-+      chopgimp_rc_set_boolean ("paint", "mix-initialized", TRUE);
-+      mix_set_mixing_brush (gimp);
-+    }
-+}
-+
-+/*  the action tools-mix-toggle (key ²)  */
-+void
-+chopgimp_paint_mix_toggle (Gimp *gimp)
-+{
-+  g_return_if_fail (GIMP_IS_GIMP (gimp));
-+
-+  mix_switch (gimp, ! mix_is_mypaint (gimp));
-+}
-+
-+static void
-+mix_toggled (GtkToggleButton *button,
-+             Gimp            *gimp)
-+{
-+  GtkWidget *box = gtk_widget_get_parent (GTK_WIDGET (button));
-+
-+  if (! gtk_toggle_button_get_active (button) ||
-+      g_object_get_data (G_OBJECT (box), "chopgimp-updating"))
-+    return;
-+
-+  mix_switch (gimp, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "chopgimp-mypaint")));
-+}
-+
-+static void
-+mix_sync (GtkWidget *box)
-+{
-+  Gimp      *gimp    = g_object_get_data (G_OBJECT (box), "chopgimp-gimp");
-+  GtkWidget *classic = g_object_get_data (G_OBJECT (box), "chopgimp-classic");
-+  GtkWidget *mixing  = g_object_get_data (G_OBJECT (box), "chopgimp-mixing");
-+  gboolean   mypaint = mix_is_mypaint (gimp);
-+
-+  g_object_set_data (G_OBJECT (box), "chopgimp-updating", GINT_TO_POINTER (1));
-+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (mypaint ? mixing : classic), TRUE);
-+  g_object_set_data (G_OBJECT (box), "chopgimp-updating", NULL);
-+}
-+
-+static GtkWidget *
-+gimp_options_bar_mix_switch (Gimp *gimp)
-+{
-+  GtkWidget *box     = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-+  GtkWidget *classic = gtk_radio_button_new_with_label (NULL, _("Classique"));
-+  GtkWidget *mixing  = gtk_radio_button_new_with_label_from_widget (GTK_RADIO_BUTTON (classic),
-+                                                                    _("Mélange"));
-+
-+  gtk_style_context_add_class (gtk_widget_get_style_context (box), "linked");
-+  gtk_style_context_add_class (gtk_widget_get_style_context (box), "chopgimp-mix-switch");
-+
-+  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (classic), FALSE);
-+  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (mixing),  FALSE);
-+  gtk_widget_set_can_focus (classic, FALSE);
-+  gtk_widget_set_can_focus (mixing,  FALSE);
-+
-+  gimp_help_set_help_data (classic,
-+                           _("Pinceau classique (brosses de GIMP) : la couleur couvre. "
-+                             "Il garde sa brosse et ses réglages."), NULL);
-+  gimp_help_set_help_data (mixing,
-+                           _("Pinceau qui mélange (brosses MyPaint) : la couleur se mêle "
-+                             "à celle déjà peinte sur le calque. Il garde sa brosse et "
-+                             "ses réglages."), NULL);
-+
-+  g_object_set_data (G_OBJECT (classic), "chopgimp-mypaint", GINT_TO_POINTER (FALSE));
-+  g_object_set_data (G_OBJECT (mixing),  "chopgimp-mypaint", GINT_TO_POINTER (TRUE));
-+
-+  gtk_box_pack_start (GTK_BOX (box), classic, FALSE, FALSE, 0);
-+  gtk_box_pack_start (GTK_BOX (box), mixing,  FALSE, FALSE, 0);
-+  gtk_widget_show_all (box);
-+
-+  g_object_set_data (G_OBJECT (box), "chopgimp-gimp",    gimp);
-+  g_object_set_data (G_OBJECT (box), "chopgimp-classic", classic);
-+  g_object_set_data (G_OBJECT (box), "chopgimp-mixing",  mixing);
-+
-+  mix_sync (box);
-+
-+  g_signal_connect (classic, "toggled", G_CALLBACK (mix_toggled), gimp);
-+  g_signal_connect (mixing,  "toggled", G_CALLBACK (mix_toggled), gimp);
-+  g_signal_connect_object (gimp_get_user_context (gimp), "tool-changed",
-+                           G_CALLBACK (mix_sync), box, G_CONNECT_SWAPPED);
-+
-+  return box;
-+}
-+
-+static void
-+brush_menu_mixing_activate (GtkMenuItem *item,
-+                            BrushMenu   *bm)
-+{
-+  mix_set_mixing_brush (bm->context->gimp);
++  gimp_ui_manager_activate_action (manager, "dialogs", "dialogs-mypaint-brushes");
 +}
 +
 +static void
@@ -2393,41 +3220,27 @@ index 0000000..afd8c47
 +{
 +  GtkWidget *menu;
 +  GtkWidget *item;
-+  GList     *all;
 +  GimpData  *current = brush_menu_current (bm);
-+
-+  all = g_list_copy (GIMP_LIST (brush_menu_container (bm))->queue->head);
 +
 +  menu = gtk_menu_new ();
 +  gtk_menu_set_reserve_toggle_size (GTK_MENU (menu), TRUE);
 +  gtk_style_context_add_class (gtk_widget_get_style_context (menu),
 +                               "chopgimp-brush-menu");
 +
-+  if (bm->mybrush)
++  if (bm->unified)
 +    {
-+      /*  4.2.17: the brush that mixes, first  */
-+        {
-+          item = gtk_menu_item_new_with_label (_("🎨 Brosse de mélange conseillée"));
-+          gimp_help_set_help_data (item, _("Acrylic 03 with water, avec le mélange réaliste "
-+                                           "(Pigment) : la couleur se mêle à celle déjà "
-+                                           "peinte, comme de la gouache"),
-+                                   NULL);
-+          g_signal_connect (item, "activate",
-+                            G_CALLBACK (brush_menu_mixing_activate), bm);
-+          gtk_widget_show (item);
-+          gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
-+
-+          item = gtk_separator_menu_item_new ();
-+          gtk_widget_show (item);
-+          gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
-+        }
-+
-+      brush_menu_fill_mybrushes (bm, menu, all, current);
++      brush_menu_fill_unified (bm, menu, current);
 +    }
 +  else
 +    {
++      GList *all = g_list_copy (GIMP_LIST (brush_menu_container (bm))->queue->head);
++
++      if (bm->mybrush)
++        {
++          brush_menu_fill_mybrushes (bm, menu, all, current);
++        }
 +      /*  4.5.1: by category (CHOPGIMP_NO_MYBRUSH_CATEGORIES: one list)  */
-+      if (! g_getenv ("CHOPGIMP_NO_MYBRUSH_CATEGORIES"))
++      else if (! g_getenv ("CHOPGIMP_NO_MYBRUSH_CATEGORIES"))
 +        {
 +          brush_menu_fill_brushes (bm, menu, all, current);
 +        }
@@ -2439,21 +3252,33 @@ index 0000000..afd8c47
 +            gtk_menu_shell_append (GTK_MENU_SHELL (menu),
 +                                   brush_menu_item (bm, iter->data, current));
 +        }
-+    }
 +
-+  g_list_free (all);
++      g_list_free (all);
++    }
 +
 +  item = gtk_separator_menu_item_new ();
 +  gtk_widget_show (item);
 +  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
 +
-+  item = gtk_menu_item_new_with_label (bm->mybrush ?
-+                                       _("Panneau Brosses MyPaint…") :
-+                                       _("Panneau Brosses…"));
-+  g_signal_connect (item, "activate",
-+                    G_CALLBACK (brush_menu_panel_activate), bm);
-+  gtk_widget_show (item);
-+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++  if (! bm->unified || ! bm->mybrush)
++    {
++      item = gtk_menu_item_new_with_label (bm->mybrush ?
++                                           _("Panneau Brosses MyPaint…") :
++                                           _("Panneau Brosses…"));
++      g_signal_connect (item, "activate",
++                        G_CALLBACK (brush_menu_panel_activate), bm);
++      gtk_widget_show (item);
++      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++    }
++
++  if (bm->unified)
++    {
++      item = gtk_menu_item_new_with_label (_("Panneau Brosses MyPaint…"));
++      g_signal_connect (item, "activate",
++                        G_CALLBACK (brush_menu_panel_mypaint_activate), bm);
++      gtk_widget_show (item);
++      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++    }
 +
 +  gtk_menu_attach_to_widget (GTK_MENU (menu), button, NULL);
 +  g_signal_connect (menu, "deactivate",
@@ -2485,7 +3310,20 @@ index 0000000..afd8c47
 +  g_clear_object (&pixbuf);
 +
 +  name = brush_menu_display_name (data);
-+  gtk_label_set_text (GTK_LABEL (bm->label), name);
++
++  /*  4.5.11: 💧 = the brush mixes (Pinceau MyPaint)  */
++  if (bm->unified && bm->mybrush)
++    {
++      gchar *text = g_strconcat ("💧 ", name, NULL);
++
++      gtk_label_set_text (GTK_LABEL (bm->label), text);
++      g_free (text);
++    }
++  else
++    {
++      gtk_label_set_text (GTK_LABEL (bm->label), name);
++    }
++
 +  gimp_help_set_help_data (bm->button, name, NULL);
 +  g_free (name);
 +}
@@ -2509,11 +3347,17 @@ index 0000000..afd8c47
 +
 +  bm->context = context;
 +  bm->mybrush = mybrush;
++  bm->unified = (GIMP_IS_TOOL_OPTIONS (context) &&
++                 chopgimp_brushes_is_paint_tool (GIMP_TOOL_OPTIONS (context)->tool_info) &&
++                 ! g_getenv ("CHOPGIMP_NO_BRUSH_LIBRARY"));
 +
 +  bm->button = gtk_button_new ();
 +  gtk_widget_set_can_focus (bm->button, FALSE);
 +  gtk_style_context_add_class (gtk_widget_get_style_context (bm->button),
 +                               "chopgimp-brush-button");
++  if (bm->unified && mybrush)
++    gtk_style_context_add_class (gtk_widget_get_style_context (bm->button),
++                                 "chopgimp-mixing");
 +  g_object_set_data_full (G_OBJECT (bm->button), "chopgimp-brush-menu", bm, g_free);
 +
 +  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
@@ -3055,9 +3899,6 @@ index 0000000..afd8c47
 +                                      "brush-view-type", "brush-view-size",
 +                                      "gimp-brush-editor", _("Edit this brush"));
 +    }
-+  if (! strcmp (prop, "@mix"))
-+    return gimp_options_bar_mix_switch (context->gimp);
-+
 +  if (! strcmp (prop, "@mixpresets") || ! strcmp (prop, "@paintkind"))
 +    {
 +      *title = _("Peinture");
@@ -4153,7 +4994,33 @@ index 0000000..afd8c47
 +                                       GTK_ICON_SIZE_LARGE_TOOLBAR);
 +  gimp_options_bar_pack (box, icon);
 +
-+  label = gtk_label_new (tool_info->label);
++  /*  4.5.11: one « Pinceau »: the brush picks the tool; with a brush
++   *  that mixes (MyPaint), a 💧 and an accent line on the bar
++   */
++  if (chopgimp_brushes_is_paint_tool (tool_info))
++    {
++      gboolean mixing = chopgimp_brushes_is_mixing_tool (tool_info);
++
++      gtk_image_set_from_icon_name (GTK_IMAGE (icon), "gimp-tool-paintbrush",
++                                    GTK_ICON_SIZE_LARGE_TOOLBAR);
++      label = gtk_label_new (mixing ? _("Pinceau 💧") : _("Pinceau"));
++
++      if (mixing)
++        gimp_help_set_help_data (label,
++                                 _("Brosse qui mélange : la couleur se mêle à celle "
++                                   "déjà peinte. Choisis une autre brosse dans « Brosse » "
++                                   "pour peindre sans mélange."), NULL);
++    }
++  else
++    {
++      label = gtk_label_new (tool_info->label);
++    }
++
++  if (chopgimp_brushes_is_mixing_tool (tool_info))
++    gtk_style_context_add_class (gtk_widget_get_style_context (bar), "chopgimp-mixing");
++  else
++    gtk_style_context_remove_class (gtk_widget_get_style_context (bar), "chopgimp-mixing");
++
 +  gtk_style_context_add_class (gtk_widget_get_style_context (label), "photogimp-tool-name");
 +  gimp_options_bar_pack (box, label);
 +
@@ -4373,6 +5240,9 @@ index 0000000..afd8c47
 +
 +  context = gimp_get_user_context (gimp);
 +
++  /*  4.5.11: the size follows from one paintbrush to the other  */
++  chopgimp_brushes_init (gimp);
++
 +  st        = g_new0 (BarState, 1);
 +  st->items = g_ptr_array_new_with_free_func ((GDestroyNotify) bar_item_free);
 +  st->seps  = g_ptr_array_new ();
@@ -4574,10 +5444,10 @@ index 0000000..afd8c47
 +}
 diff --git a/app/display/gimpoptionsbar.h b/app/display/gimpoptionsbar.h
 new file mode 100644
-index 0000000..bb31c46
+index 0000000..39b23cf
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,49 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * gimpoptionsbar.h — PhotoGIMP Pro: Photoshop-like horizontal tool options bar
 + *
@@ -4597,9 +5467,6 @@ index 0000000..bb31c46
 + *  the « enable- », « -custom-style » and « -pattern » properties of that
 + *  kind, and a « gimp » data when it is not a GimpContext.
 + */
-+/*  ChopGimp 4.2.17: Paintbrush ⇄ MyPaint brush (« Classique | Mélange »)  */
-+void        chopgimp_paint_mix_toggle        (Gimp      *gimp);
-+
 +/*  ChopGimp 4.2.12: shows the « Quitter le mode Toile » button  */
 +void        gimp_options_bar_set_canvas_mode (GtkWidget *bar,
 +                                              gboolean   canvas_mode);
@@ -4631,7 +5498,7 @@ index 0000000..bb31c46
 +void        chopgimp_options_bar_set_global_hooks (GObject                        *options,
 +                                                   const ChopGimpGlobalColorHooks *hooks);
 diff --git a/app/display/meson.build b/app/display/meson.build
-index c8450bf..8858900 100644
+index c8450bf..a15d9e7 100644
 --- a/app/display/meson.build
 +++ b/app/display/meson.build
 @@ -42,6 +42,14 @@ libappdisplay_sources = [
@@ -4649,11 +5516,12 @@ index c8450bf..8858900 100644
    'gimpcanvasrectangleguides.c',
    'gimpcanvassamplepoint.c',
    'gimpcanvastextcursor.c',
-@@ -86,6 +94,8 @@ libappdisplay_sources = [
+@@ -86,6 +94,9 @@ libappdisplay_sources = [
    'gimpdisplayshell.c',
    'gimpmodifiersmanager.c',
    'gimpimagewindow.c',
 +  'gimpoptionsbar.c',
++  'chopgimp-brushes.c',
 +  'chopgimp-vobjectbar.c',
    'gimpmotionbuffer.c',
    'gimpmultiwindowstrategy.c',

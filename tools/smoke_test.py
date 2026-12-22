@@ -4848,6 +4848,42 @@ try:
                         ("Raccourcis d'usine", os.path.join(sysconf, "shortcutsrc")),
                         ("Options d'outils d'usine", os.path.join(sysconf, "tool-options", "gimp-move-tool"))]:
         report(os.path.exists(path), label, path)
+
+    # 4.5.11 : bibliothèque de brosses unique — chaque brosse des
+    # « Essentielles » existe (classiques : PDB ; MyPaint : fichier .myb ;
+    # préréglages : fichier .gtp de ChopGimp), motifs du pack chargés
+    try:
+        import configparser
+        lib = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        lib.optionxform = str
+        lib.read(os.path.join(sysconf, "brush-library.ini"), encoding="utf-8")
+        mydir = os.path.normpath(os.path.join(data, "..", "..", "mypaint-data", "2.0", "brushes"))
+        names = set()
+        for d in (os.path.join(data, "tool-presets", "PhotoGIMP"),):
+            for f in os.listdir(d):
+                if f.endswith(".gtp"):
+                    for line in open(os.path.join(d, f), encoding="utf-8"):
+                        if line.startswith("(name "):
+                            names.add(line.strip()[7:-2])
+                            break
+        bad, n = [], 0
+        for sec in lib.sections():
+            ids = lib.get(sec, "brushes", fallback="").split(";")
+            for i in filter(None, ids):
+                n += 1
+                fam, name = i.split(":", 1)
+                ok = (fam == "gimp" and Gimp.Brush.get_by_name(name) is not None) or \
+                     (fam == "mypaint" and os.path.exists(os.path.join(mydir, name + ".myb"))) or \
+                     (fam == "preset" and name in names)
+                if not ok:
+                    bad.append(i)
+        report(n >= 70 and not bad, "4.5.11 Bibliothèque de brosses (%d)" % n,
+               "introuvables : %s" % bad if bad else "toutes présentes")
+        pats = [p for p in ("grain fin", "grain epais", "craquele", "poussiere", "trame")
+                if Gimp.Pattern.get_by_name("ChopGimp %s.png" % p) is None]
+        report(not pats, "4.5.11 Textures de papier du pack", "manquent : %s" % pats if pats else "5")
+    except Exception:
+        report(False, "4.5.11 Bibliothèque de brosses", traceback.format_exc().replace("\n", " | ")[:400])
 except Exception:
     report(False, "Exception", traceback.format_exc().replace("\n", " | ")[:400])
 

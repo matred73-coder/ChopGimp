@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChopGimp <mathieu.redon@proton.me>
 Date: Mon, 21 Dec 2026 19:45:00 +0100
-Subject: [PATCH] ChopGimp macOS: crash report, spell checking and run-time
- libraries of the app
+Subject: [PATCH 25/25] ChopGimp macOS: crash report, spell checking and
+ run-time libraries of the app
 
 Only active on macOS (PLATFORM_OSX, build/macos), nothing changes elsewhere.
 
@@ -251,6 +251,3 @@ index 78fe5cc..69574a8 100644
  ## MAIN EXECUTABLES AND DEPENDENCIES
  ### Minimal (and some additional) executables for the 'MacOS' folder
  bundle(GIMP_PREFIX, "bin/gimp*")
--- 
-2.54.0.windows.1
-

@@ -222,7 +222,7 @@ sh tools/install_data.sh /c/gimpshop/_install
 >
 > Sous Windows, ChopGimp enregistre ces polices au démarrage (`AddFontResourceEx`), car l'interface GTK passe par DirectWrite, qui ne voit que les polices installées ou enregistrées par le programme. Vérifie que `share\fonts\chopgimp\*.ttf` est bien copié par l'installateur.
 >
-> Si le rendu reste laid, essaie **Affichage > Apparence > Police de l'interface > Police du système** (Segoe UI) et **Taille de l'interface** (115 % ou 130 % sur les écrans à 125–150 %).
+> Depuis la 4.5.11, l'interface utilise d'office la **police du système** (Segoe UI) ; Inter et Source Sans 3 restent dans **Fenêtres > Interface > Police de l'interface**. Si le rendu reste laid, essaie **Taille de l'interface** (115 % ou 130 % sur les écrans à 125–150 %).
 
 ---
 

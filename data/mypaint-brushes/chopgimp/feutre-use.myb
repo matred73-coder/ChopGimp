@@ -1,0 +1,92 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Feutre usé : trait un peu sec, bords irréguliers",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 5.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 1.4,
+   "inputs": {}
+  },
+  "hardness": {
+   "base_value": 0.5,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {
+    "random": [
+     [
+      0,
+      -0.3
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  },
+  "radius_by_random": {
+   "base_value": 0.15,
+   "inputs": {}
+  },
+  "offset_by_random": {
+   "base_value": 0.08,
+   "inputs": {}
+  },
+  "tracking_noise": {
+   "base_value": 0.1,
+   "inputs": {}
+  },
+  "elliptical_dab_ratio": {
+   "base_value": 1.6,
+   "inputs": {}
+  },
+  "elliptical_dab_angle": {
+   "base_value": 45.0,
+   "inputs": {}
+  }
+ }
+}

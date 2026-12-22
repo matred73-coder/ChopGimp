@@ -1,0 +1,84 @@
+{
+ "comment": "MyPaint brush file",
+ "group": "",
+ "parent_brush_name": "",
+ "version": 3,
+ "description": "Plume effilée : fine en effleurant, large en appuyant",
+ "notes": "ChopGimp — brosse originale (2026), licence du projet ChopGimp",
+ "settings": {
+  "anti_aliasing": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "color_v": {
+   "base_value": 0.0,
+   "inputs": {}
+  },
+  "opaque_multiply": {
+   "base_value": 0.0,
+   "inputs": {
+    "pressure": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.02,
+      0.0
+     ],
+     [
+      0.02,
+      1.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "opaque_linearize": {
+   "base_value": 0.9,
+   "inputs": {}
+  },
+  "dabs_per_actual_radius": {
+   "base_value": 6.0,
+   "inputs": {}
+  },
+  "radius_logarithmic": {
+   "base_value": 1.35,
+   "inputs": {
+    "pressure": [
+     [
+      0,
+      -1.3
+     ],
+     [
+      1,
+      0.3
+     ]
+    ]
+   }
+  },
+  "hardness": {
+   "base_value": 0.95,
+   "inputs": {}
+  },
+  "opaque": {
+   "base_value": 1.0,
+   "inputs": {}
+  },
+  "elliptical_dab_ratio": {
+   "base_value": 2.4,
+   "inputs": {}
+  },
+  "elliptical_dab_angle": {
+   "base_value": 30.0,
+   "inputs": {}
+  },
+  "slow_tracking": {
+   "base_value": 1.5,
+   "inputs": {}
+  }
+ }
+}
