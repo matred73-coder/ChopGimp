@@ -4894,6 +4894,74 @@ try:
         report(not pats, "4.5.11 Textures de papier du pack", "manquent : %s" % pats if pats else "5")
     except Exception:
         report(False, "4.5.11 Bibliothèque de brosses", traceback.format_exc().replace("\n", " | ")[:400])
+
+    # Importer des brosses (Photoshop, Procreate) : réglages retrouvés dans le
+    # préréglage, brosse, dynamique et motif chargés
+    try:
+        import importlib.util
+        import shutil
+        spec = importlib.util.spec_from_file_location("make_brushes", os.path.join(
+            os.environ.get("SMOKE_REPO", "."), "tools", "fixtures", "make_brushes.py"))
+        mk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mk)
+        files = mk.write(os.path.join(TMP, "brosses"))
+        res = run("chopgimp-brushes-import", files="\n".join(files),
+                  **{"run-mode": Gimp.RunMode.NONINTERACTIVE})
+        made = [(k, d) for k in ("brushes", "dynamics", "patterns", "tool-presets")
+                for d in ("essai-ps", "essai-procreate")]
+        report(res.index(0) == Gimp.PDBStatusType.SUCCESS and "2 brosses" in res.index(1),
+               "Importer des brosses : .abr et .brushset", str(res.index(1)).replace("\n", " | "))
+        gtp = open(os.path.join(Gimp.directory(), "tool-presets", "essai-ps",
+                                "Essai texture.gtp"), encoding="utf-8").read()
+        want = ["(paint-mode multiply)", "(brush-size 40.000000)", "(use-jitter yes)",
+                "(jitter-amount 1.500000)", "(opacity 0.400000)", "(paper-texture yes)",
+                "(application-mode incremental)"]
+        report(all(w in gtp for w in want), "Importer des brosses : réglages Photoshop",
+               "manquent : %s" % [w for w in want if w not in gtp])
+        gdyn = open(os.path.join(Gimp.directory(), "dynamics", "essai-ps",
+                                 "Essai texture.gdyn"), encoding="utf-8").read()
+        report("0.000000 0.200000 1.000000 1.000000" in gdyn and
+               Gimp.context_set_dynamics_name("Essai texture — essai-ps"),
+               "Importer des brosses : pression sur la taille (20 à 100 %)")
+        tip = Gimp.Brush.get_by_name("Essai texture — essai-ps")
+        grain = Gimp.Pattern.get_by_name("essai-ps — grain 1.png")
+        pro = Gimp.Brush.get_by_name("Essai Procreate — essai-procreate")
+        report(None not in (tip, grain, pro), "Importer des brosses : brosse et motif chargés",
+               str((tip, grain, pro)))
+
+        # la texture de papier agit aussi sur une brosse en image (.gbr), et
+        # une trame régulière reste nette (pas prise pour des jointures)
+        im = Gimp.Image.new(400, 200, Gimp.ImageBaseType.GRAY)
+        la = Gimp.Layer.new(im, "t", 400, 200, Gimp.ImageType.GRAY_IMAGE, 100,
+                            Gimp.LayerMode.NORMAL)
+        im.insert_layer(la, None, 0)
+        la.fill(Gimp.FillType.WHITE)
+        Gimp.context_push()
+        try:
+            Gimp.context_set_foreground(color(0, 0, 0))
+            Gimp.context_set_opacity(100)
+            Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
+            Gimp.context_enable_dynamics(False)
+            Gimp.context_set_brush(tip)
+            Gimp.context_set_brush_size(120.0)
+            Gimp.context_set_pattern(grain)
+            run("gimp-context-set-paper-texture", enabled=True, strength=1.0, scale=1.0)
+            Gimp.paintbrush(la, 0.0, [80.0, 100.0, 320.0, 100.0],
+                            Gimp.PaintApplicationMode.CONSTANT, 0.0)
+        finally:
+            Gimp.context_pop()
+        px = bytes(la.get_buffer().get(Gegl.Rectangle.new(100, 95, 200, 10), 1.0, "Y' u8",
+                                       Gegl.AbyssPolicy.NONE))
+        im.delete()
+        light, dark = sum(v > 230 for v in px) / len(px), sum(v < 25 for v in px) / len(px)
+        report(light > 0.3 and dark > 0.3, "Texture de papier : brosse en image, trame nette",
+               "clair %.0f %%, foncé %.0f %%" % (light * 100, dark * 100))
+        report(pdb.procedure_exists("chopgimp-tool-presets-refresh"),
+               "Préréglages d'outils relus sans redémarrer")
+        for k, d in made:
+            shutil.rmtree(os.path.join(Gimp.directory(), k, d), ignore_errors=True)
+    except Exception:
+        report(False, "Importer des brosses", traceback.format_exc().replace("\n", " | ")[:400])
 except Exception:
     report(False, "Exception", traceback.format_exc().replace("\n", " | ")[:400])
 

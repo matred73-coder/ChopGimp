@@ -12,14 +12,14 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
  app/path/chopgimp-geom.h                 |  220 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
- app/pdb/chopgimp-cmds.c                  | 3458 ++++++++++++++++++
+ app/pdb/chopgimp-cmds.c                  | 3481 ++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
  app/tools/chopgimp-shapebuildertool.c    |  939 +++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
  app/tools/chopgimp-shapetool.c           | 1296 +++++++
  app/tools/chopgimp-shapetool.h           |   85 +
  app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11469 insertions(+)
+ 13 files changed, 11492 insertions(+)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -5748,10 +5748,10 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..608e9e3
+index 0000000..69b1593
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
-@@ -0,0 +1,3458 @@
+@@ -0,0 +1,3481 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5793,6 +5793,7 @@ index 0000000..608e9e3
 +#include "pdb-types.h"
 +
 +#include "core/gimpcontext.h"
++#include "core/gimpdatafactory.h"
 +#include "core/gimpgrouplayer.h"
 +#include "core/gimpimage.h"
 +#include "core/gimpimage-merge.h"
@@ -8787,6 +8788,22 @@ index 0000000..608e9e3
 +  return return_vals;
 +}
 +
++/*  the tool presets read again from disk (GIMP has the same for the
++ *  brushes, dynamics and patterns): « Importer des brosses »
++ */
++static GimpValueArray *
++tool_presets_refresh_invoker (GimpProcedure         *procedure,
++                              Gimp                  *gimp,
++                              GimpContext           *context,
++                              GimpProgress          *progress,
++                              const GimpValueArray  *args,
++                              GError               **error)
++{
++  gimp_data_factory_data_refresh (gimp->tool_preset_factory, context);
++
++  return gimp_procedure_get_return_values (procedure, TRUE, NULL);
++}
++
 +static GimpProcedure *
 +chopgimp_procedure (GimpPDB          *pdb,
 +                    GimpMarshalFunc   invoker,
@@ -8832,6 +8849,12 @@ index 0000000..608e9e3
 +register_chopgimp_procs (GimpPDB *pdb)
 +{
 +  GimpProcedure *p;
++
++  p = chopgimp_procedure (pdb, tool_presets_refresh_invoker,
++                          "chopgimp-tool-presets-refresh",
++                          "Reads the tool presets again from the user's folders.");
++  gimp_pdb_register_procedure (pdb, p);
++  g_object_unref (p);
 +
 +  p = chopgimp_procedure (pdb, cmyk_command_invoker, "chopgimp-cmyk-command",
 +                          "ChopGimp CMYK. Commands (arguments separated by '|'): "

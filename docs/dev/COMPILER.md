@@ -6,7 +6,7 @@
 |---|---|
 | `patches/gimp-3.2.8/` | Les modifications de GIMP : 23 thèmes (T01 – T23) et l'icône Windows, appliqués dans l'ordre ([`docs/dev/PATCHS.md`](PATCHS.md)) |
 | `patches/gegl-0.4.72/`, `patches/babl-0.1.128/` | Patchs de GEGL et de babl (performances, styles de calque, traductions) |
-| `plug-ins/` | 14 greffons Python : PSD, PDF, vectoriel, effets, IA, web, texte, atelier, animation, mise à jour… |
+| `plug-ins/` | 15 greffons Python : brosses, PSD, PDF, vectoriel, effets, IA, web, texte, atelier, animation, mise à jour… |
 | `themes/`, `icons/`, `cursors/`, `branding/` | Thèmes (générés depuis `themes/src/`), icônes (`icons/build_icons.py`), curseurs, marque |
 | `config/`, `presets/`, `data/` | Raccourcis, menus, dispositions, préréglages, palettes, dictionnaire |
 | `flatpak/` | Manifeste Flatpak (généré par `tools/make_manifest.py`) et lanceur |
@@ -15,7 +15,7 @@
 | `.github/workflows/` | Paquets Flatpak et Windows automatiques |
 
 En chiffres : environ 145 000 lignes ajoutées à GIMP dans 549 fichiers (dont
-168 fichiers `chopgimp-*` nouveaux), 12 patchs sur GEGL et babl, 14 greffons,
+168 fichiers `chopgimp-*` nouveaux), 12 patchs sur GEGL et babl, 15 greffons,
 409 tests automatiques.
 
 ## Compiler et tester

@@ -7,14 +7,14 @@ Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 010
 ---
  app/display/chopgimp-brushes.c     |  727 +++++
  app/display/chopgimp-brushes.h     |   44 +
- app/display/gimpoptionsbar.c       | 4631 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.c       | 4745 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   49 +
  app/display/meson.build            |   11 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
  app/widgets/chopgimp-value-field.c |  975 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 9 files changed, 6551 insertions(+), 31 deletions(-)
+ 9 files changed, 6665 insertions(+), 31 deletions(-)
  create mode 100644 app/display/chopgimp-brushes.c
  create mode 100644 app/display/chopgimp-brushes.h
  create mode 100644 app/display/gimpoptionsbar.c
@@ -807,10 +807,10 @@ index 0000000..d684b28
 +void        chopgimp_brushes_init           (Gimp         *gimp);
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..e5e7691
+index 0000000..5190a1e
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,4631 @@
+@@ -0,0 +1,4745 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -853,6 +853,7 @@ index 0000000..e5e7691
 +#include "display-types.h"
 +
 +#include "core/gimp.h"
++#include "core/gimp-utils.h"
 +#include "core/gimpcontext.h"
 +#include "core/gimpcontainer.h"
 +#include "core/gimplist.h"
@@ -3101,19 +3102,118 @@ index 0000000..e5e7691
 + *  user's), then « Plus de brosses… » (all the others, nothing removed;
 + *  a few gadgets of GIMP are not shown). The brush chosen picks the tool.
 + */
-+static GList *
-+brush_menu_split (GList    *all,
-+                  gboolean  mine)
++static gboolean
++brush_menu_in_folders (GimpData *data,
++                       GList    *folders)
 +{
-+  GList *list = NULL;
++  GFile *file = gimp_data_get_file (data);
++  GList *iter;
++
++  for (iter = folders; file && iter; iter = iter->next)
++    if (g_file_has_prefix (file, iter->data))
++      return TRUE;
++
++  return FALSE;
++}
++
++/*  the user's: made in GIMP (writable) or in the user's folders; GIMP
++ *  never marks .abr, .jbr and .myb files as writable
++ */
++static GList *
++brush_menu_split (GimpDataFactory *factory,
++                  gboolean         mine)
++{
++  GList *all     = GIMP_LIST (gimp_data_factory_get_container (factory))->queue->head;
++  GList *folders = gimp_data_factory_get_data_path_writable (factory);
++  GList *list    = NULL;
 +  GList *iter;
 +
 +  for (iter = all; iter; iter = iter->next)
 +    if (! chopgimp_brushes_is_hidden (iter->data) &&
-+        gimp_data_is_writable (iter->data) == mine)
++        (gimp_data_is_writable (iter->data) ||
++         brush_menu_in_folders (iter->data, folders)) == mine)
 +      list = g_list_prepend (list, iter->data);
 +
++  g_list_free_full (folders, g_object_unref);
++
 +  return g_list_reverse (list);
++}
++
++/*  the imported packs (« Importer des brosses »): the user's paintbrush
++ *  presets in a sub-folder, one category per folder. Their bare tips,
++ *  which have the same name, are taken out of @mine.
++ */
++static GList *
++brush_menu_fill_packs (BrushMenu *bm,
++                       GtkWidget *menu,
++                       GList     *mine,
++                       GimpData  *current)
++{
++  GimpDataFactory *factory = bm->context->gimp->tool_preset_factory;
++  GList           *all     = GIMP_LIST (gimp_data_factory_get_container (factory))->queue->head;
++  GList           *folders = gimp_data_factory_get_data_path_writable (factory);
++  GHashTable      *packs;
++  GHashTable      *tips;
++  GList           *names;
++  GList           *iter;
++
++  packs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  tips  = g_hash_table_new (g_str_hash, g_str_equal);
++
++  for (iter = all; iter; iter = iter->next)
++    {
++      GimpToolPreset *preset = iter->data;
++      GFile          *parent;
++      gchar          *name;
++
++      if (! brush_menu_in_folders (iter->data, folders) ||
++          ! preset->tool_options                        ||
++          ! chopgimp_brushes_is_paint_tool (preset->tool_options->tool_info))
++        continue;
++
++      parent = g_file_get_parent (gimp_data_get_file (iter->data));
++
++      if (! g_list_find_custom (folders, parent, (GCompareFunc) gimp_file_compare))
++        {
++          name = g_file_get_basename (parent);
++          g_hash_table_insert (packs, name,
++                               g_list_prepend (g_hash_table_lookup (packs, name),
++                                               iter->data));
++          g_hash_table_add (tips, (gpointer) gimp_object_get_name (preset));
++        }
++
++      g_object_unref (parent);
++    }
++
++  for (iter = mine; iter;)
++    {
++      GList *next = iter->next;
++
++      if (g_hash_table_contains (tips, gimp_object_get_name (iter->data)))
++        mine = g_list_delete_link (mine, iter);
++
++      iter = next;
++    }
++
++  names = g_list_sort (g_hash_table_get_keys (packs), (GCompareFunc) g_utf8_collate);
++
++  for (iter = names; iter; iter = iter->next)
++    {
++      GList *list = g_list_sort (g_hash_table_lookup (packs, iter->data),
++                                 brush_menu_compare);
++
++      brush_menu_add_category (bm, menu, iter->data,
++                               _("Brosses importées, avec leurs réglages."),
++                               list, current);
++      g_list_free (list);
++    }
++
++  g_list_free (names);
++  g_hash_table_unref (tips);
++  g_hash_table_unref (packs);
++  g_list_free_full (folders, g_object_unref);
++
++  return mine;
 +}
 +
 +static void
@@ -3123,15 +3223,10 @@ index 0000000..e5e7691
 +{
 +  Gimp      *gimp = bm->context->gimp;
 +  GKeyFile  *keys = chopgimp_brushes_library ();
-+  GList     *mybrushes;
-+  GList     *brushes;
 +  GList     *mine;
 +  GList     *more;
 +  GtkWidget *item;
 +  GtkWidget *sub;
-+
-+  mybrushes = GIMP_LIST (gimp_data_factory_get_container (gimp->mybrush_factory))->queue->head;
-+  brushes   = GIMP_LIST (gimp_data_factory_get_container (gimp->brush_factory))->queue->head;
 +
 +  if (keys)
 +    {
@@ -3173,8 +3268,9 @@ index 0000000..e5e7691
 +    }
 +
 +  /*  the user's own brushes, of both kinds  */
-+  mine = g_list_concat (brush_menu_split (mybrushes, TRUE),
-+                        brush_menu_split (brushes, TRUE));
++  mine = g_list_concat (brush_menu_split (gimp->mybrush_factory, TRUE),
++                        brush_menu_split (gimp->brush_factory, TRUE));
++  mine = brush_menu_fill_packs (bm, menu, mine, current);
 +  mine = g_list_sort (mine, brush_menu_compare);
 +  brush_menu_add_category (bm, menu, _("Mes brosses"),
 +                           _("Les brosses que tu as ajoutées."), mine, current);
@@ -3187,7 +3283,7 @@ index 0000000..e5e7691
 +                                 "(Pinceau MyPaint), les autres sont les brosses "
 +                                 "classiques de GIMP."));
 +
-+  more = brush_menu_split (mybrushes, FALSE);
++  more = brush_menu_split (gimp->mybrush_factory, FALSE);
 +  brush_menu_fill_mybrushes (bm, sub, more, current);
 +  g_list_free (more);
 +
@@ -3195,7 +3291,7 @@ index 0000000..e5e7691
 +  gtk_widget_show (item);
 +  gtk_menu_shell_append (GTK_MENU_SHELL (sub), item);
 +
-+  more = brush_menu_split (brushes, FALSE);
++  more = brush_menu_split (gimp->brush_factory, FALSE);
 +  brush_menu_fill_brushes (bm, sub, more, current);
 +  g_list_free (more);
 +
@@ -3212,6 +3308,15 @@ index 0000000..e5e7691
 +  GimpUIManager *manager = menus_get_image_manager_singleton (bm->context->gimp);
 +
 +  gimp_ui_manager_activate_action (manager, "dialogs", "dialogs-mypaint-brushes");
++}
++
++static void
++brush_menu_import_activate (GtkMenuItem *item,
++                            BrushMenu   *bm)
++{
++  GimpUIManager *manager = menus_get_image_manager_singleton (bm->context->gimp);
++
++  gimp_ui_manager_activate_action (manager, "plug-in", "chopgimp-brushes-import");
 +}
 +
 +static void
@@ -3257,6 +3362,15 @@ index 0000000..e5e7691
 +    }
 +
 +  item = gtk_separator_menu_item_new ();
++  gtk_widget_show (item);
++  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
++
++  item = gtk_menu_item_new_with_label (_("Importer des brosses…"));
++  gimp_help_set_help_data (item,
++                           _("Photoshop (.abr), Procreate (.brush, .brushset), "
++                             "GIMP, MyPaint ou .zip"), NULL);
++  g_signal_connect (item, "activate",
++                    G_CALLBACK (brush_menu_import_activate), bm);
 +  gtk_widget_show (item);
 +  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
 +

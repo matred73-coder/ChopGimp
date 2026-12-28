@@ -114,6 +114,14 @@ Pour une très grande image (plus d'un million de pixels), utilisez le moteur
   chaque mode. Lissage, stabilisateur, courbe de pression, QuickShape et effets à la fin
   du trait marchent avec toutes les brosses ; la texture de papier, le mode de fusion et
   l'angle seulement avec les brosses sans 💧.
+- **Importer des brosses** : liste « Brosse » > **Importer des brosses…** (ou menu
+  Édition). Formats : Photoshop (`.abr`), Procreate (`.brush`, `.brushset`), GIMP
+  (`.gbr`, `.gih`, `.vbr`), MyPaint (`.myb`), seuls ou dans un `.zip`. Chaque pack
+  Photoshop ou Procreate devient une catégorie de la liste, réglages compris : forme,
+  taille, espacement, angle, arrondi, pression, hasard, dispersion, opacité, flux, mode
+  et texture. Un rapport indique ce qui n'a pas d'équivalent (double forme, bords
+  humides, variation de couleur…). Taille et échelle du grain sont approchées pour
+  Procreate.
 - **Pack « Encres et grains »** : 6 encres (Feutre usé, Plume effilée, Encre qui bave,
   Encre sèche, Pinceau encreur, Stylo qui coule) et 6 grains de papier (Grain fin, Grain
   épais, Craquelé, Poussière, Trame, Ombrage dense), créés pour ChopGimp. Les grains

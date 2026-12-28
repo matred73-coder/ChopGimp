@@ -22,7 +22,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/gui/chopgimp-timelapse.c         | 135 ++++++
  app/gui/chopgimp-timelapse.h         |   6 +
  app/gui/meson.build                  |   2 +
- app/paint/gimpbrushcore.c            | 376 +++++++++++++++-
+ app/paint/gimpbrushcore.c            | 408 ++++++++++++++++-
  app/plug-in/gimpplugin.c             |   7 +
  app/tools/gimpbucketfilltool.c       |  56 +++
  app/tools/gimptransformgridtool.h    |   6 +
@@ -31,7 +31,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 26 files changed, 2403 insertions(+), 236 deletions(-)
+ 26 files changed, 2435 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -2838,7 +2838,7 @@ index dc87159..ca270f6 100644
    'gimpdbusservice.c',
    'gimpuiconfigurer.c',
 diff --git a/app/paint/gimpbrushcore.c b/app/paint/gimpbrushcore.c
-index c0baf62..530a218 100644
+index c0baf62..3027498 100644
 --- a/app/paint/gimpbrushcore.c
 +++ b/app/paint/gimpbrushcore.c
 @@ -38,9 +38,16 @@
@@ -2872,7 +2872,7 @@ index c0baf62..530a218 100644
  
    for (i = 0; i < KERNEL_SUBSAMPLE + 1; i++)
      for (j = 0; j < KERNEL_SUBSAMPLE + 1; j++)
-@@ -350,6 +364,176 @@ gimp_brush_core_post_paint (GimpPaintCore    *paint_core,
+@@ -350,6 +364,188 @@ gimp_brush_core_post_paint (GimpPaintCore    *paint_core,
      }
  }
  
@@ -2961,6 +2961,7 @@ index c0baf62..530a218 100644
 +        {
 +          gfloat   med;
 +          gboolean found = FALSE;
++          gint     n_joins = 0;
 +          gint     p, q, o;
 +
 +          for (p = 0; p < len; p++)
@@ -2980,6 +2981,17 @@ index c0baf62..530a218 100644
 +
 +          qsort (sorted, len, sizeof (gfloat), chopgimp_float_cmp);
 +          med = sorted[len / 2];
++
++          /*  a join is one boundary, a few at most: with many of them the
++           *  pattern itself is made of edges (halftone dots, lines), which
++           *  the cross-fades would blur away
++           */
++          for (p = 0; p < len; p++)
++            if (bd[p] > 2.5f * med + 0.01f)
++              n_joins++;
++
++          if (n_joins > MAX (8, len / 40))
++            break;
 +
 +          for (p = 0; p < len; p++)
 +            {
@@ -3049,7 +3061,7 @@ index c0baf62..530a218 100644
  static gboolean
  gimp_brush_core_start (GimpPaintCore     *paint_core,
                         GList             *drawables,
-@@ -365,6 +549,17 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
+@@ -365,6 +561,17 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
  
    gimp_brush_core_set_brush (core, gimp_context_get_brush (context));
  
@@ -3067,7 +3079,7 @@ index c0baf62..530a218 100644
    if (gimp_paint_options_are_dynamics_enabled (paint_options))
      {
        gimp_brush_core_set_dynamics (core, gimp_context_get_dynamics (context));
-@@ -963,6 +1158,160 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
+@@ -963,6 +1170,180 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
      g_signal_emit (core, core_signals[SET_DYNAMICS], 0, dynamics);
  }
  
@@ -3101,6 +3113,7 @@ index c0baf62..530a218 100644
 +  GimpPaintCore     *paint_core = GIMP_PAINT_CORE (core);
 +  const gfloat      *src;
 +  const gfloat      *canvas = NULL;
++  GimpTempBuf       *converted = NULL;
 +  gfloat            *dest;
 +  gint              *cols;
 +  gfloat            *colt;
@@ -3111,11 +3124,28 @@ index c0baf62..530a218 100644
 +  if (! y_float)
 +    y_float = babl_format ("Y float");
 +
-+  if (! core->paper || gimp_temp_buf_get_format (mask) != y_float)
++  if (! core->paper)
 +    return NULL;
 +
 +  w = gimp_temp_buf_get_width  (mask);
 +  h = gimp_temp_buf_get_height (mask);
++
++  /*  image brushes (.gbr, .gih, .abr) have 8-bit masks, only the
++   *  generated ones (.vbr) are in float: without this the paper texture
++   *  did nothing with them
++   */
++  if (gimp_temp_buf_get_format (mask) != y_float)
++    {
++      converted = gimp_temp_buf_new (w, h, y_float);
++
++      babl_process (babl_fish (gimp_temp_buf_get_format (mask), y_float),
++                    gimp_temp_buf_get_data (mask),
++                    gimp_temp_buf_get_data (converted),
++                    (glong) w * h);
++
++      mask = converted;
++    }
++
 +  k = 1.0 / MAX (core->paper_scale, 0.01);
 +  s = core->paper_strength;
 +
@@ -3222,13 +3252,15 @@ index c0baf62..530a218 100644
 +        }
 +    }
 +
++  g_clear_pointer (&converted, gimp_temp_buf_unref);
++
 +  return core->paper_scratch;
 +}
 +
  void
  gimp_brush_core_paste_canvas (GimpBrushCore            *core,
                                GimpDrawable             *drawable,
-@@ -994,13 +1343,26 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
+@@ -994,13 +1375,26 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
        off_x = (x < 0) ? -x : 0;
        off_y = (y < 0) ? -y : 0;
  
