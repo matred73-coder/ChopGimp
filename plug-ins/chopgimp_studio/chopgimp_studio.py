@@ -65,6 +65,7 @@ PROCS = {
 BLEND_PARASITE = "chopgimp-blend-if"
 CR_PREFIX = "Camera Raw : "
 SNAP_PARASITE = "chopgimp-snapshot-of"
+SNAP_NAME = "chopgimp-snapshot-name"
 
 
 def insert_target(image):
@@ -154,10 +155,12 @@ def snapshot_new(image):
     stamp = time.strftime("%H:%M:%S")
     base = image.get_name() or "image"
     name = "Instantané %s — %s" % (stamp, os.path.splitext(base)[0])
-    copy.set_file(Gio.File.new_for_path(os.path.join(GLib.get_tmp_dir(), name + ".xcf")))
+    # sans fichier : Ctrl+S demande où enregistrer (un fichier de /tmp serait
+    # effacé au redémarrage)
     copy.clean_all()
     set_parasite_text(copy, SNAP_PARASITE, str(image.get_id()), 0)
-    Gimp.message("%s créé (panneau Images). Image > Instantané > Revenir à un instantané… "
+    set_parasite_text(copy, SNAP_NAME, name, 0)
+    Gimp.message("%s créé. Image > Instantané > Revenir à un instantané… "
                  "pour l'ouvrir." % name)
     return None
 
@@ -180,7 +183,7 @@ def snapshot_revert(image):
     dlg.add_button("_Ouvrir", Gtk.ResponseType.OK)
     lb = Gtk.ListBox()
     for im in snaps:
-        lb.add(Gtk.Label(label=im.get_name(), xalign=0, margin=6))
+        lb.add(Gtk.Label(label=get_parasite_text(im, SNAP_NAME) or im.get_name(), xalign=0, margin=6))
     lb.select_row(lb.get_row_at_index(len(snaps) - 1))
     lb.connect("row-activated", lambda *_: dlg.response(Gtk.ResponseType.OK))
     sw = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)

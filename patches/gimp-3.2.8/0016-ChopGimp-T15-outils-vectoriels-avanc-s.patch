@@ -24,7 +24,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/display/gimpdisplayshell-dnd.c           |  164 +-
  app/path/chopgimp-vdistort.c                 |  976 +++++
  app/path/chopgimp-vdistort.h                 |  119 +
- app/path/chopgimp-vlivepaint.c               | 1221 ++++++
+ app/path/chopgimp-vlivepaint.c               | 1293 ++++++
  app/path/chopgimp-vlivepaint.h               |  102 +
  app/path/chopgimp-vmaterial.c                | 3690 ++++++++++++++++++
  app/path/chopgimp-vmaterial.h                |  277 ++
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19209 insertions(+), 12 deletions(-)
+ 48 files changed, 19281 insertions(+), 12 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -4707,10 +4707,10 @@ index 0000000..f0ecc01
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vlivepaint.c b/app/path/chopgimp-vlivepaint.c
 new file mode 100644
-index 0000000..8dc8656
+index 0000000..4d48241
 --- /dev/null
 +++ b/app/path/chopgimp-vlivepaint.c
-@@ -0,0 +1,1221 @@
+@@ -0,0 +1,1293 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vlivepaint.c — ChopGimp 3.27.7 (lot V6 point 6): « Peinture
 + * dynamique » (see chopgimp-vlivepaint.h)
@@ -4998,6 +4998,30 @@ index 0000000..8dc8656
 +  chopgimp_vstyle_ensure_stroke (st);
 +}
 +
++/*  some of @paths has a curve or a line (not only isolated points)  */
++static gboolean
++paths_have_curves (GPtrArray *paths)
++{
++  for (guint i = 0; i < paths->len; i++)
++    {
++      GimpStroke *stroke = NULL;
++
++      while ((stroke = gimp_path_stroke_get_next (g_ptr_array_index (paths, i), stroke)))
++        {
++          gboolean closed;
++          GArray  *points = gimp_stroke_control_points_get (stroke, &closed);
++          guint    n      = points ? points->len / 3 : 0;
++
++          if (points)
++            g_array_unref (points);
++          if (n > 1)
++            return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
 +static gboolean
 +lp_regen (GimpVectorLayer *layer,
 +          ChopGimpVObject *g)
@@ -5016,6 +5040,7 @@ index 0000000..8dc8656
 +  gint              n_faces = 0, n_edges = 0;
 +  GArray           *old_faces, *old_edges;
 +  GPtrArray        *made;
++  GPtrArray        *extras;             /* objects drawn in the group */
 +  gboolean          fresh;
 +  GList            *l;
 +  gint              i;
@@ -5069,6 +5094,18 @@ index 0000000..8dc8656
 +      ! chopgimp_geom_planar ((GimpPath **) paths->pdata, paths->len, gap,
 +                              &faces, &n_faces, &edges, &esrc, &n_edges))
 +    {
++      /*  the computation failed: the regions and their colors stay, it is
++       *  tried again at the next change
++       */
++      if (paths_have_curves (paths))
++        {
++          g_free (sig);
++          g_ptr_array_free (paths, TRUE);
++          g_ptr_array_free (leaf_arr, TRUE);
++          g_list_free (leaves);
++          return FALSE;
++        }
++
 +      n_faces = n_edges = 0;
 +    }
 +
@@ -5336,7 +5373,18 @@ index 0000000..8dc8656
 +      chopgimp_vstyle_clear (&st);
 +    }
 +
-+  /*  in place: regions, segments, then the paths (hidden)  */
++  /*  in place: regions, segments, the paths (hidden), then the objects
++   *  that were drawn or moved into the group, which are not ours
++   */
++  extras = g_ptr_array_new ();
++  for (guint k = 0; k < g->children->len; k++)
++    {
++      ChopGimpVObject *c = g_ptr_array_index (g->children, k);
++
++      if (c != sources && chopgimp_vlivepaint_role (c) == CHOPGIMP_LIVEPAINT_NONE)
++        g_ptr_array_add (extras, chopgimp_vobject_ref (c));
++    }
++
 +  chopgimp_vobject_ref (sources);
 +  g_ptr_array_set_size (g->children, 0);
 +
@@ -5350,6 +5398,15 @@ index 0000000..8dc8656
 +
 +  sources->parent = g;
 +  g_ptr_array_add (g->children, sources);
++
++  for (guint k = 0; k < extras->len; k++)
++    {
++      ChopGimpVObject *o = g_ptr_array_index (extras, k);
++
++      o->parent = g;
++      g_ptr_array_add (g->children, o);
++    }
++  g_ptr_array_free (extras, TRUE);
 +
 +  lp_set_group_spec (g, gap, sig);
 +
@@ -5775,6 +5832,21 @@ index 0000000..8dc8656
 +            }
 +
 +          g_ptr_array_free (kids, TRUE);
++        }
++
++      /*  the objects drawn in the group stay, above the paths  */
++      for (guint k = 0; k < g->children->len; )
++        {
++          ChopGimpVObject *c = g_ptr_array_index (g->children, k);
++
++          if (chopgimp_vlivepaint_role (c) != CHOPGIMP_LIVEPAINT_NONE)
++            {
++              k++;
++              continue;
++            }
++
++          move_into (c, parent, pos++);
++          g_array_append_val (ids, c->id);
 +        }
 +
 +      g_ptr_array_remove (parent->children, g);
@@ -18325,7 +18397,7 @@ index 37c8d52..32deaf1 100644
    GtkWidget         *instant_toggle;
    GtkWidget         *modify_active_frame;
 diff --git a/app/tools/gimpgradienttool.c b/app/tools/gimpgradienttool.c
-index ad07227a7..34c22e4 100644
+index ad07227..34c22e4 100644
 --- a/app/tools/gimpgradienttool.c
 +++ b/app/tools/gimpgradienttool.c
 @@ -59,12 +59,25 @@

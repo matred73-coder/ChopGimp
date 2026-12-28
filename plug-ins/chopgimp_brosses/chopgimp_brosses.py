@@ -86,8 +86,10 @@ def import_pack(path, label, res):
         try:
             res.names.append(w.add(b))
             n += 1
-        except (ValueError, IndexError) as e:
-            res.errors.append((b.name, str(e)))
+        except OSError:                       # disque plein, droits : inutile de continuer
+            raise
+        except Exception as e:
+            res.errors.append((b.name, str(e) or type(e).__name__))
             continue
         for what in dict.fromkeys(b.lost):
             res.lost.setdefault(what, []).append(b.name)
@@ -142,7 +144,11 @@ def import_zip(path, label, res):
                             dst.write(block)
                     one(out, os.path.splitext(base)[0], res)
             elif low.endswith(GIMP_EXT + (MYPAINT, "_prev.png")):
-                plain.append((base, z.read(info)))
+                try:
+                    plain.append((base, z.read(info)))
+                except Exception as e:
+                    res.errors.append((base, str(e) or type(e).__name__))
+                    seen += 1
     if plain:
         copy_plain(plain, label, res)
     if not seen and not plain:
@@ -159,8 +165,16 @@ def one(path, label, res):
             import_pack(path, label, res)
         else:
             res.errors.append((os.path.basename(path), "format non reconnu"))
-    except (convert.ImportError_, zipfile.BadZipFile, OSError, ValueError, KeyError) as e:
+    except (convert.ImportError_, OSError) as e:
         res.errors.append((label, str(e) or type(e).__name__))
+    except Exception as e:
+        # fichier tronqué, compression inconnue, zip chiffré… : seul ce fichier
+        # est perdu, les autres sont importés et le compte rendu s'affiche
+        if isinstance(e, RuntimeError) and "password" in str(e):
+            why = "archive protégée par un mot de passe"
+        else:
+            why = "fichier abîmé ou illisible (%s)" % (str(e) or type(e).__name__)
+        res.errors.append((label, why))
 
 
 def do_import(paths):

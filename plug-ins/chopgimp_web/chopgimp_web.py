@@ -215,13 +215,22 @@ def export_web(image):
 ASSET = re.compile(r"^\s*(?:(\d+)%\s+)?([^,]+?\.(png|jpe?g|webp|gif))(?:\s+(\d+)%)?\s*$", re.I)
 
 
+def asset_path(folder, name):
+    """Chemin d'une ressource dans folder ; None si le nom du calque en sort
+    (« ../ », chemin absolu) : il peut venir du fichier de quelqu'un d'autre."""
+    parts = name.replace("\\", "/").split("/")
+    if any(p.strip() in ("", ".", "..") or ":" in p for p in parts):
+        return None
+    return os.path.join(folder, *parts)
+
+
 def generate_assets(image, quiet=False):
     f = image.get_file()
     if f is None:
         return "Enregistrez d'abord l'image : les ressources vont à côté du fichier."
     folder = os.path.join(os.path.dirname(f.get_path()),
                           os.path.splitext(os.path.basename(f.get_path()))[0] + "-ressources")
-    made = []
+    made, refused = [], []
     for layer in walk_layers(image.get_layers()):
         for part in layer.get_name().split(","):
             m = ASSET.match(part)
@@ -238,7 +247,11 @@ def generate_assets(image, quiet=False):
                     quality = int(num)
                 else:
                     scale = int(num) / 100.0
-            os.makedirs(folder, exist_ok=True)
+            target = asset_path(folder, name)
+            if target is None:
+                refused.append(name)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
             # image à la taille du calque, calque en 0,0 : le calque entier est
             # exporté même s'il déborde du canevas
             tmp = Gimp.Image.new(layer.get_width(), layer.get_height(), Gimp.ImageBaseType.RGB)
@@ -256,10 +269,13 @@ def generate_assets(image, quiet=False):
                 copy.set_offsets(0, 0)
                 if scale != 1.0:
                     tmp.scale(max(1, int(tmp.get_width() * scale)), max(1, int(tmp.get_height() * scale)))
-                if export_image(tmp, os.path.join(folder, name), ext, quality):
+                if export_image(tmp, target, ext, quality):
                     made.append(name)
             finally:
                 tmp.delete()
+    if refused:
+        Gimp.message("Ressources non générées, le nom du calque sort du dossier : %s"
+                     % ", ".join(refused))
     if not quiet:
         Gimp.message("Ressources générées dans %s : %s" % (folder, ", ".join(made) if made else
                      "aucune (nommez des calques « logo.png », « photo.jpg 80% »…)"))
@@ -308,6 +324,15 @@ def batch_dialog():
     return opts
 
 
+def free_path(folder, stem, ext):
+    """Chemin qui n'existe pas encore : un original n'est jamais écrasé."""
+    path, i = os.path.join(folder, "%s.%s" % (stem, ext)), 2
+    while os.path.lexists(path):
+        path = os.path.join(folder, "%s (%d).%s" % (stem, i, ext))
+        i += 1
+    return path
+
+
 def batch_one(im, name, opts):
     """Traite une image chargée et l'exporte → True si exportée."""
     w, h = im.get_width(), im.get_height()
@@ -336,7 +361,7 @@ def batch_one(im, name, opts):
         im.insert_layer(tl, None, 0)
         tl.set_opacity(60)
         tl.set_offsets(int(im.get_width() - tl.get_width() - size), int(im.get_height() - tl.get_height() - size / 2))
-    out = os.path.join(opts["dst"], os.path.splitext(name)[0] + "." + opts["fmt"])
+    out = free_path(opts["dst"], os.path.splitext(name)[0], opts["fmt"])
     return bool(export_image(im, out, opts["fmt"], opts["quality"]))
 
 

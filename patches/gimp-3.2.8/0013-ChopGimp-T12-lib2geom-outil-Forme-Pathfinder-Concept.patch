@@ -8,18 +8,18 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
 ---
  app/display/gimpsinglewindowstrategy.c   |   34 +
  app/meson.build                          |    2 +
- app/path/chopgimp-geom.cc                | 4180 ++++++++++++++++++++++
+ app/path/chopgimp-geom.cc                | 4190 ++++++++++++++++++++++
  app/path/chopgimp-geom.h                 |  220 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
  app/pdb/chopgimp-cmds.c                  | 3534 ++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
- app/tools/chopgimp-shapebuildertool.c    |  939 +++++
+ app/tools/chopgimp-shapebuildertool.c    | 1077 ++++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
  app/tools/chopgimp-shapetool.c           | 1296 +++++++
  app/tools/chopgimp-shapetool.h           |   85 +
  app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11545 insertions(+)
+ 13 files changed, 11693 insertions(+)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -120,10 +120,10 @@ index 758ca45..23d5b14 100644
    drmingw,
 diff --git a/app/path/chopgimp-geom.cc b/app/path/chopgimp-geom.cc
 new file mode 100644
-index 0000000..746d0b9
+index 0000000..82d124c
 --- /dev/null
 +++ b/app/path/chopgimp-geom.cc
-@@ -0,0 +1,4180 @@
+@@ -0,0 +1,4190 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -546,6 +546,16 @@ index 0000000..746d0b9
 +      failed = false;
 +      r = bool_op_once (offset_pv (a, 0.02, CHOPGIMP_JOIN_MITER),
 +                        offset_pv (b, op == CHOPGIMP_BOOL_DIFFERENCE ? -0.02 : 0.02,
++                                   CHOPGIMP_JOIN_MITER),
++                        op, &failed);
++    }
++
++  /*  edges on the same line stay so when both grow alike: not the same hair  */
++  if (failed)
++    {
++      failed = false;
++      r = bool_op_once (offset_pv (a, 0.02, CHOPGIMP_JOIN_MITER),
++                        offset_pv (b, op == CHOPGIMP_BOOL_DIFFERENCE ? -0.035 : 0.035,
 +                                   CHOPGIMP_JOIN_MITER),
 +                        op, &failed);
 +    }
@@ -9302,10 +9312,10 @@ index 0000000..75e28ba
 +void   register_chopgimp_procs (GimpPDB *pdb);
 diff --git a/app/tools/chopgimp-shapebuildertool.c b/app/tools/chopgimp-shapebuildertool.c
 new file mode 100644
-index 0000000..11779b1
+index 0000000..214c206
 --- /dev/null
 +++ b/app/tools/chopgimp-shapebuildertool.c
-@@ -0,0 +1,939 @@
+@@ -0,0 +1,1077 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -9345,10 +9355,15 @@ index 0000000..11779b1
 +#include "tools-types.h"
 +
 +#include "core/gimp.h"
++#include "core/gimpcontainer.h"
 +#include "core/gimpcontext.h"
 +#include "core/gimpimage.h"
++#include "core/gimpdrawable.h"
++#include "core/gimpdrawable-filters.h"
++#include "core/gimpdrawablefilter.h"
 +#include "core/gimpimage-undo.h"
 +#include "core/gimpitemstack.h"
++#include "core/gimplist.h"
 +#include "core/gimpstrokeoptions.h"
 +#include "core/gimptooloptions.h"
 +#include "core/gimpundostack.h"
@@ -9356,6 +9371,7 @@ index 0000000..11779b1
 +#include "paint/gimppaintoptions.h" /* GIMP_PAINT_OPTIONS_CONTEXT_MASK */
 +
 +#include "path/gimppath.h"
++#include "path/gimpstroke.h"
 +#include "path/gimpvectorlayer.h"
 +#include "path/gimpvectorlayeroptions.h"
 +#include "path/chopgimp-geom.h"
@@ -9476,6 +9492,33 @@ index 0000000..11779b1
 +  return stamp;
 +}
 +
++/*  a line: it has no area, and would be lost as a shape  */
++static gboolean
++path_has_open_stroke (GimpPath *path)
++{
++  GimpStroke *stroke = NULL;
++
++  while ((stroke = gimp_path_stroke_get_next (path, stroke)))
++    if (! stroke->closed)
++      return TRUE;
++
++  return FALSE;
++}
++
++/*  the top child of a clipping / opacity mask group, or inside it: the
++ *  pieces of a mask would not be one
++ */
++static gboolean
++object_is_mask (ChopGimpVObject *object)
++{
++  for (ChopGimpVObject *o = object; o && o->parent; o = o->parent)
++    if ((o->parent->clip || o->parent->opmask) &&
++        g_ptr_array_index (o->parent->children, o->parent->children->len - 1) == o)
++      return TRUE;
++
++  return FALSE;
++}
++
 +/*  ChopGimp lot V2: the shapes are the path objects of the selected
 + *  objects (all the objects when none is selected)
 + */
@@ -9507,7 +9550,10 @@ index 0000000..11779b1
 +      GimpPath        *w;
 +
 +      if (! chopgimp_vobject_is_visible (o) || chopgimp_vobject_is_locked (o) ||
-+          gimp_path_get_n_strokes (o->path) == 0)
++          gimp_path_get_n_strokes (o->path) == 0 || object_is_mask (o))
++        continue;
++
++      if (! chopgimp_vstyle_has_fill (&o->style) && path_has_open_stroke (o->path))
 +        continue;
 +
 +      w = chopgimp_vobject_get_world_path (layer, o, FALSE);
@@ -9531,18 +9577,109 @@ index 0000000..11779b1
 +  g_free (pieces);
 +}
 +
-+static ChopGimpVObject *
-+shape_builder_owner_object (GimpShapeBuilderTool *sb,
-+                            GimpPath             *region)
++/*  the inputs (@paths) under one of the picked regions: only these are
++ *  replaced, the others stay as they are (g_free)
++ */
++static gboolean *
++shape_builder_touched (GimpShapeBuilderTool  *sb,
++                       GimpPath             **paths,
++                       gint                   n_paths,
++                       gboolean              *any)
++{
++  gboolean *touched = g_new0 (gboolean, n_paths);
++
++  *any = FALSE;
++
++  for (guint i = 0; i < sb->picked->len; i++)
++    {
++      GimpPath *r = g_ptr_array_index (sb->regions, g_array_index (sb->picked, gint, i));
++      gdouble   x, y;
++
++      if (! chopgimp_geom_interior_point (r, &x, &y))
++        continue;
++
++      for (gint k = 0; k < n_paths; k++)
++        if (chopgimp_geom_contains (paths[k], x, y))
++          touched[k] = *any = TRUE;
++    }
++
++  return touched;
++}
++
++/*  the topmost of the replaced inputs (@paths, top first) that covers
++ *  @region; -1: none, the region belongs to an input left alone
++ */
++static gint
++shape_builder_owner (GimpPath  *region,
++                     GimpPath **paths,
++                     gboolean  *touched,
++                     gint       n_paths)
 +{
 +  gdouble x, y;
 +
 +  if (chopgimp_geom_interior_point (region, &x, &y))
-+    for (gint i = (gint) sb->objs->len - 1; i >= 0; i--)
-+      if (chopgimp_geom_contains (sb->worlds->pdata[i], x, y))
-+        return sb->objs->pdata[i];
++    for (gint k = 0; k < n_paths; k++)
++      if (touched[k] && chopgimp_geom_contains (paths[k], x, y))
++        return k;
 +
-+  return sb->objs->pdata[sb->objs->len - 1];
++  return -1;
++}
++
++/*  the owner of the first picked region that has one  */
++static gint
++shape_builder_picked_owner (GimpShapeBuilderTool  *sb,
++                            GimpPath             **paths,
++                            gboolean              *touched,
++                            gint                   n_paths)
++{
++  gint owner = -1;
++
++  for (guint i = 0; i < sb->picked->len && owner < 0; i++)
++    owner = shape_builder_owner (g_ptr_array_index (sb->regions,
++                                                    g_array_index (sb->picked, gint, i)),
++                                 paths, touched, n_paths);
++
++  return owner;
++}
++
++/*  the union of the picked regions, or NULL when it failed.
++ *  Neighbouring regions share their edges exactly, which the union does
++ *  not handle: each one is grown by a hair, merged, and the result shrunk
++ *  back
++ */
++static GimpPath *
++shape_builder_union (GimpShapeBuilderTool *sb)
++{
++  GimpPath **picked = g_new0 (GimpPath *, sb->picked->len);
++  GimpPath  *shape;
++
++  for (guint i = 0; i < sb->picked->len; i++)
++    {
++      GimpPath *r = g_ptr_array_index (sb->regions, g_array_index (sb->picked, gint, i));
++
++      picked[i] = chopgimp_geom_offset (r, 0.05, CHOPGIMP_JOIN_MITER);
++      if (! picked[i])
++        picked[i] = GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r), GIMP_TYPE_PATH));
++    }
++
++  shape = chopgimp_geom_boolean (picked, sb->picked->len, CHOPGIMP_BOOL_UNION);
++
++  if (shape)
++    {
++      GimpPath *tight = chopgimp_geom_offset (shape, -0.05, CHOPGIMP_JOIN_MITER);
++
++      if (tight)
++        {
++          g_object_unref (shape);
++          shape = tight;
++        }
++    }
++
++  for (guint i = 0; i < sb->picked->len; i++)
++    g_clear_object (&picked[i]);
++  g_free (picked);
++
++  return shape;
 +}
 +
 +/*  the regions of the selected vector layers, computed again when the
@@ -9580,7 +9717,17 @@ index 0000000..11779b1
 +    if (gimp_item_is_vector_layer (GIMP_ITEM (iter->data)) &&
 +        gimp_vector_layer_get_path (iter->data) &&
 +        g_list_length (sb->layers) < MAX_SHAPES)
-+      sb->layers = g_list_append (sb->layers, g_object_ref (iter->data));
++      {
++        /*  neither the layers of several objects (only one of them would be
++         *  seen) nor the lines: they stay as they are
++         */
++        if (chopgimp_vobjects_layer_is_multi (iter->data) ||
++            (! gimp_vector_layer_get_options (iter->data)->enable_fill &&
++             path_has_open_stroke (gimp_vector_layer_get_path (iter->data))))
++          continue;
++
++        sb->layers = g_list_append (sb->layers, g_object_ref (iter->data));
++      }
 +
 +  if (! sb->layers)
 +    return;
@@ -9637,25 +9784,6 @@ index 0000000..11779b1
 +  return FALSE;
 +}
 +
-+/*  the input layer that gives its style to a region: the topmost one
-+ *  covering most of it
-+ */
-+static GimpVectorLayer *
-+shape_builder_owner (GimpShapeBuilderTool *sb,
-+                     GimpPath             *region)
-+{
-+  gdouble x, y;
-+  GList  *iter;
-+
-+  /*  the topmost shape containing a point of the region  */
-+  if (chopgimp_geom_interior_point (region, &x, &y))
-+    for (iter = sb->layers; iter; iter = iter->next)
-+      if (chopgimp_geom_contains (gimp_vector_layer_get_path (iter->data), x, y))
-+        return iter->data;
-+
-+  return sb->layers->data;
-+}
-+
 +static GimpLayer *
 +shape_builder_new_layer (GimpImage       *image,
 +                         GimpPath        *path,
@@ -9684,114 +9812,134 @@ index 0000000..11779b1
 +  gimp_object_set_name (GIMP_OBJECT (layer), gimp_object_get_name (style));
 +  gimp_layer_set_opacity (GIMP_LAYER (layer),
 +                          gimp_layer_get_opacity (GIMP_LAYER (style)), FALSE);
++  gimp_layer_set_mode (GIMP_LAYER (layer),
++                       gimp_layer_get_mode (GIMP_LAYER (style)), FALSE);
++  gimp_item_set_visible (GIMP_ITEM (layer),
++                         gimp_item_get_visible (GIMP_ITEM (style)), FALSE);
 +
 +  gimp_image_add_layer (image, GIMP_LAYER (layer), parent, position, TRUE);
 +  gimp_vector_layer_refresh (layer);
 +
++  /*  its layer styles and filters  */
++  for (GList *l = GIMP_LIST (gimp_drawable_get_filters (GIMP_DRAWABLE (style)))->queue->tail;
++       l; l = l->prev)
++    if (GIMP_IS_DRAWABLE_FILTER (l->data))
++      {
++        GimpDrawableFilter *filter;
++
++        filter = gimp_drawable_filter_duplicate (GIMP_DRAWABLE (layer), l->data);
++        if (filter)
++          {
++            gimp_drawable_filter_apply (filter, NULL);
++            gimp_drawable_filter_commit (filter, TRUE, NULL, FALSE);
++            gimp_drawable_filter_layer_mask_freeze (filter);
++            g_object_unref (filter);
++          }
++      }
++
 +  return GIMP_LAYER (layer);
++}
++
++/*  a piece (@region, image coordinates) of @owner, just above it: a copy
++ *  of it (style, opacity, mode, effects, transformation) with another path
++ */
++static ChopGimpVObject *
++shape_builder_add_piece (GimpVectorLayer *layer,
++                         GimpImage       *image,
++                         ChopGimpVObject *owner,
++                         GimpPath        *region)
++{
++  ChopGimpVObject *piece = chopgimp_vobject_copy (owner, image);
++  GimpPath        *path;
++  GimpMatrix3      inv;
++
++  path = GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (region), GIMP_TYPE_PATH));
++  g_object_ref_sink (path);
++  chopgimp_vobject_get_world_matrix (owner, &inv);
++  gimp_matrix3_invert (&inv);
++  chopgimp_vpath_transform (path, &inv);
++  gimp_path_copy_strokes (path, piece->path);
++  g_object_unref (path);
++
++  chopgimp_vlayer_insert (layer, piece, owner->parent,
++                          chopgimp_vobject_get_index (owner) + 1, FALSE);
++  chopgimp_vobject_unref (piece);     /*  the layer has it  */
++
++  return piece;
 +}
 +
 +/*  ChopGimp lot V2: the regions become objects of the layer  */
 +static void
 +shape_builder_apply_objects (GimpShapeBuilderTool *sb)
 +{
-+  GimpVectorLayer *layer = sb->vlayer;
-+  GimpImage       *image = sb->image;
-+  ChopGimpVObject *top   = sb->objs->pdata[sb->objs->len - 1];
-+  ChopGimpVObject *parent;
-+  ChopGimpVObject *merged = NULL;
-+  gint             pos;
++  GimpVectorLayer  *layer  = sb->vlayer;
++  GimpImage        *image  = sb->image;
++  gint              n      = sb->objs->len;
++  ChopGimpVObject **objs   = g_new (ChopGimpVObject *, n);   /*  top first  */
++  GimpPath        **paths  = g_new (GimpPath *, n);
++  ChopGimpVObject  *merged = NULL;
++  gboolean         *touched;
++  gboolean          any;
 +
-+  /*  the topmost input, its group  */
-+  for (guint i = 0; i < sb->objs->len; i++)
++  for (gint i = 0; i < n; i++)
 +    {
-+      ChopGimpVObject *o = sb->objs->pdata[i];
-+
-+      if (o->parent == top->parent &&
-+          chopgimp_vobject_get_index (o) > chopgimp_vobject_get_index (top))
-+        top = o;
++      objs[i]  = sb->objs->pdata[n - 1 - i];
++      paths[i] = sb->worlds->pdata[n - 1 - i];
 +    }
 +
-+  parent = top->parent;
-+  pos    = chopgimp_vobject_get_index (top) + 1;
++  touched = shape_builder_touched (sb, paths, n, &any);
 +
-+  chopgimp_vlayer_push_undo (layer, _("Bâtisseur de formes"));
-+  chopgimp_vlayer_freeze (layer);
-+
-+  if (! sb->erase)
++  if (any)
 +    {
-+      GimpPath **picked = g_new0 (GimpPath *, sb->picked->len);
-+      GimpPath  *shape;
++      chopgimp_vlayer_push_undo (layer, _("Bâtisseur de formes"));
++      chopgimp_vlayer_freeze (layer);
 +
-+      for (guint i = 0; i < sb->picked->len; i++)
++      if (! sb->erase)
 +        {
-+          GimpPath *r = g_ptr_array_index (sb->regions,
-+                                           g_array_index (sb->picked, gint, i));
++          GimpPath *shape = shape_builder_union (sb);
 +
-+          picked[i] = chopgimp_geom_offset (r, 0.05, CHOPGIMP_JOIN_MITER);
-+          if (! picked[i])
-+            picked[i] = GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r), GIMP_TYPE_PATH));
-+        }
-+
-+      shape = chopgimp_geom_boolean (picked, sb->picked->len, CHOPGIMP_BOOL_UNION);
-+
-+      if (shape)
-+        {
-+          GimpPath *tight = chopgimp_geom_offset (shape, -0.05, CHOPGIMP_JOIN_MITER);
-+
-+          if (tight)
++          if (shape)
 +            {
++              gint owner = shape_builder_picked_owner (sb, paths, touched, n);
++
++              merged = shape_builder_add_piece (layer, image, objs[owner], shape);
 +              g_object_unref (shape);
-+              shape = tight;
 +            }
 +        }
 +
-+      for (guint i = 0; i < sb->picked->len; i++)
-+        g_clear_object (&picked[i]);
-+      g_free (picked);
-+
-+      if (shape)
++      /*  the other regions of these shapes keep their style (below the
++       *  merged one); the picked ones too when the union failed
++       */
++      for (guint i = 0; i < sb->regions->len; i++)
 +        {
-+          ChopGimpVObject *owner =
-+            shape_builder_owner_object (sb, g_ptr_array_index (sb->regions,
-+                                                               g_array_index (sb->picked, gint, 0)));
++          GimpPath *r = g_ptr_array_index (sb->regions, i);
++          gint      owner;
 +
-+          merged = chopgimp_vobject_new_path (image, shape, owner->name, &owner->style);
-+          chopgimp_vobjects_insert_world (layer, merged, parent, pos);
-+          chopgimp_vobject_unref (merged);
-+          g_object_unref (shape);
++          if (shape_builder_picked (sb, i) && (sb->erase || merged))
++            continue;
++
++          owner = shape_builder_owner (r, paths, touched, n);
++          if (owner >= 0)
++            shape_builder_add_piece (layer, image, objs[owner], r);
 +        }
++
++      for (gint i = 0; i < n; i++)
++        if (touched[i])
++          chopgimp_vlayer_remove (layer, objs[i]->id, FALSE);
++
++      chopgimp_vlayer_thaw (layer);
++
++      if (merged)
++        chopgimp_vlayer_set_selection (layer, &merged->id, 1);
++      else
++        chopgimp_vlayer_set_selection (layer, NULL, 0);
++
++      gimp_image_flush (image);
 +    }
 +
-+  /*  the regions left alone keep the style of their shape (below the
-+   *  merged one); the picked ones too when the union failed
-+   */
-+  for (guint i = 0; i < sb->regions->len; i++)
-+    {
-+      GimpPath        *r = g_ptr_array_index (sb->regions, i);
-+      ChopGimpVObject *owner;
-+      ChopGimpVObject *piece;
-+
-+      if (shape_builder_picked (sb, i) && (sb->erase || merged))
-+        continue;
-+
-+      owner = shape_builder_owner_object (sb, r);
-+      piece = chopgimp_vobject_new_path (image, r, owner->name, &owner->style);
-+      chopgimp_vobjects_insert_world (layer, piece, parent, pos);
-+      chopgimp_vobject_unref (piece);
-+    }
-+
-+  for (guint i = 0; i < sb->objs->len; i++)
-+    chopgimp_vlayer_remove (layer, ((ChopGimpVObject *) sb->objs->pdata[i])->id, FALSE);
-+
-+  chopgimp_vlayer_thaw (layer);
-+
-+  if (merged)
-+    chopgimp_vlayer_set_selection (layer, &merged->id, 1);
-+  else
-+    chopgimp_vlayer_set_selection (layer, NULL, 0);
-+
-+  gimp_image_flush (image);
++  g_free (touched);
++  g_free (paths);
++  g_free (objs);
 +
 +  shape_builder_clear (sb);
 +}
@@ -9818,77 +9966,76 @@ index 0000000..11779b1
 +shape_builder_apply_layers (GimpShapeBuilderTool *sb,
 +                            GimpDisplay          *display)
 +{
-+
-+  GimpImage   *image   = sb->image;
-+  GimpContext *context = gimp_get_user_context (image->gimp);
-+  GimpLayer   *top     = sb->layers->data;
-+  GimpLayer   *parent  = gimp_layer_get_parent (top);
-+  gint         pos     = gimp_item_get_index (GIMP_ITEM (top));
-+  GimpLayer   *merged  = NULL;
-+  GList       *paths   = NULL;
-+  GList       *iter;
++  GimpImage    *image   = sb->image;
++  GimpContext  *context = gimp_get_user_context (image->gimp);
++  GimpLayer    *merged  = NULL;
++  gint          n       = g_list_length (sb->layers);
++  GimpLayer   **layers;                /*  top first  */
++  GimpPath    **shapes;
++  gboolean     *touched;
++  gboolean      any;
++  gint          first;
++  GList        *paths   = NULL;
++  GList        *iter;
++  gint          k       = 0;
 +
 +  if (! sb->picked->len)
 +    return;
 +
++  layers = g_new (GimpLayer *, n);
++  shapes = g_new (GimpPath *, n);
++
++  for (iter = sb->layers; iter; iter = iter->next, k++)
++    {
++      layers[k] = iter->data;
++      shapes[k] = gimp_vector_layer_get_path (iter->data);
++    }
++
++  touched = shape_builder_touched (sb, shapes, n, &any);
++
++  if (! any)
++    {
++      g_free (touched);
++      g_free (shapes);
++      g_free (layers);
++      shape_builder_clear (sb);
++      return;
++    }
++
++  first = shape_builder_picked_owner (sb, shapes, touched, n);
++
 +  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC,
 +                               _("Bâtisseur de formes"));
 +
-+  /*  the regions left alone keep the style of their shape  */
++#define ADD_PIECE(path, owner)                                              \
++  shape_builder_new_layer (image, (path),                                   \
++                           GIMP_VECTOR_LAYER (layers[owner]), context,      \
++                           gimp_layer_get_parent (layers[owner]),           \
++                           gimp_item_get_index (GIMP_ITEM (layers[owner])))
++
++  /*  the other regions of the shapes under the picked ones keep the style
++   *  and the place of their shape
++   */
 +  for (guint i = 0; i < sb->regions->len; i++)
 +    {
 +      GimpPath *r = g_ptr_array_index (sb->regions, i);
++      gint      owner;
 +
 +      if (shape_builder_picked (sb, i))
 +        continue;
 +
-+      shape_builder_new_layer (image,
-+                               GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r), GIMP_TYPE_PATH)),
-+                               shape_builder_owner (sb, r), context, parent, pos);
++      owner = shape_builder_owner (r, shapes, touched, n);
++      if (owner >= 0)
++        ADD_PIECE (GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r), GIMP_TYPE_PATH)), owner);
 +    }
 +
 +  if (! sb->erase)
 +    {
-+      GimpPath **picked = g_new0 (GimpPath *, sb->picked->len);
-+      GimpPath  *shape;
-+
-+      /*  neighbouring regions share their edges exactly, which the union
-+       *  does not handle: each one is grown by a hair, merged, and the
-+       *  result shrunk back
-+       */
-+      for (guint i = 0; i < sb->picked->len; i++)
-+        {
-+          GimpPath *r = g_ptr_array_index (sb->regions,
-+                                           g_array_index (sb->picked, gint, i));
-+
-+          picked[i] = chopgimp_geom_offset (r, 0.05, CHOPGIMP_JOIN_MITER);
-+          if (! picked[i])
-+            picked[i] = GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r), GIMP_TYPE_PATH));
-+        }
-+
-+      shape = chopgimp_geom_boolean (picked, sb->picked->len, CHOPGIMP_BOOL_UNION);
++      GimpPath *shape = shape_builder_union (sb);
 +
 +      if (shape)
 +        {
-+          GimpPath *tight = chopgimp_geom_offset (shape, -0.05, CHOPGIMP_JOIN_MITER);
-+
-+          if (tight)
-+            {
-+              g_object_unref (shape);
-+              shape = tight;
-+            }
-+        }
-+
-+      for (guint i = 0; i < sb->picked->len; i++)
-+        g_clear_object (&picked[i]);
-+
-+      if (shape)
-+        {
-+          merged = shape_builder_new_layer (image, shape,
-+                                            shape_builder_owner (sb,
-+                                              g_ptr_array_index (sb->regions,
-+                                                                 g_array_index (sb->picked, gint, 0))),
-+                                            context, parent, pos);
++          merged = ADD_PIECE (shape, first);
 +        }
 +      else
 +        {
@@ -9897,31 +10044,32 @@ index 0000000..11779b1
 +           */
 +          for (guint i = 0; i < sb->picked->len; i++)
 +            {
-+              GimpPath *r = g_ptr_array_index (sb->regions,
-+                                               g_array_index (sb->picked, gint, i));
++              GimpPath *r     = g_ptr_array_index (sb->regions,
++                                                   g_array_index (sb->picked, gint, i));
++              gint      owner = shape_builder_owner (r, shapes, touched, n);
 +
-+              merged = shape_builder_new_layer (image,
-+                                                GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r),
-+                                                                                GIMP_TYPE_PATH)),
-+                                                shape_builder_owner (sb, r),
-+                                                context, parent, pos);
++              merged = ADD_PIECE (GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (r),
++                                                                  GIMP_TYPE_PATH)),
++                                  owner >= 0 ? owner : first);
 +            }
 +        }
-+      g_free (picked);
 +    }
 +
-+  /*  the input shapes go, and with them their paths, unless another
++#undef ADD_PIECE
++
++  /*  the replaced shapes go, and with them their paths, unless another
 +   *  vector layer still draws one
 +   */
-+  for (iter = sb->layers; iter; iter = iter->next)
-+    {
-+      GimpPath *path = gimp_vector_layer_get_path (iter->data);
++  for (k = 0; k < n; k++)
++    if (touched[k])
++      {
++        paths = g_list_prepend (paths, g_object_ref (shapes[k]));
++        gimp_image_remove_layer (image, layers[k], TRUE, NULL);
++      }
 +
-+      if (path)
-+        paths = g_list_prepend (paths, g_object_ref (path));
-+
-+      gimp_image_remove_layer (image, iter->data, TRUE, NULL);
-+    }
++  g_free (touched);
++  g_free (shapes);
++  g_free (layers);
 +
 +  for (iter = paths; iter; iter = iter->next)
 +    {

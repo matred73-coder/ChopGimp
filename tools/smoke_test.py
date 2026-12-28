@@ -825,6 +825,8 @@ try:
         report(r.index(0) == Gimp.PDBStatusType.SUCCESS and len(Gimp.get_images()) == before + 1 and
                snaps and len(snaps[0].get_layers()) == len(im.get_layers()),
                "Instantané (copie de l'image)")
+        report(snaps and snaps[0].get_file() is None,
+               "Instantané : aucun fichier dans /tmp (Ctrl+S demande où enregistrer)")
     except Exception as e:
         report(False, "Base II", repr(e)[:200])
 
@@ -842,6 +844,12 @@ try:
                os.path.exists(os.path.join(res_dir, "logo.png")) and
                os.path.exists(os.path.join(res_dir, "vignette.jpg")),
                "Génération de ressources (calques nommés comme des fichiers)")
+        red.set_name("../fuite.png, sous/dossier.png")
+        run("chopgimp-generate-assets", **{"run-mode": Gimp.RunMode.NONINTERACTIVE, "image": im,
+                                           "drawables": []})
+        report(not os.path.exists(os.path.join(TMP, "fuite.png")) and
+               os.path.exists(os.path.join(res_dir, "sous", "dossier.png")),
+               "Génération de ressources : rien hors du dossier")
         # (la génération à chaque enregistrement passe par l'enregistrement de
         # l'interface, Ctrl+S : vérifiée au banc graphique, pas ici)
     except Exception as e:
@@ -1457,6 +1465,19 @@ try:
         q1 = rgba_at(vl2, 80, 100); q2 = rgba_at(vl2, 135, 100)
         report(x3.count('livepaint="face"') == 4 and q1[:3] == (255, 0, 0) and q1[3] == 255 and q2[3] == 0,
                "Peinture dynamique : les zones suivent un tracé déplacé", "%s / %s" % (q1, q2))
+        # un objet dessiné dans le groupe reste quand les zones sont refaites
+        x4 = x3.replace("M 120 50 C 120 50 120 250 120 250", "M 150 50 C 150 50 150 250 150 250")
+        own = re.search(r'<path [^>]*livepaint="face"[^>]*>.*?</path>', x3, re.S)
+        extra = re.sub(r' id="[^"]*"', "", own.group(0)).replace(' livepaint="face"', "") if own else ""
+        extra = re.sub(r' name="[^"]*"', ' name="Ajout"', extra)
+        x4 = x4.replace(own.group(0), extra + own.group(0), 1) if own else x4
+        run("chopgimp-vobjects-set-xml", layer=vl2, xml=x4)
+        x5 = vxml(vl2)
+        report(x4 != x3 and 'name="Ajout"' in x4 and x5.count('name="Ajout"') == 1 and
+               x5.count('livepaint="face"') == 4,
+               "Peinture dynamique : un objet ajouté au groupe est gardé",
+               "%d ajout, %d zones" % (x5.count('name="Ajout"'), x5.count('livepaint="face"')))
+        run("chopgimp-vobjects-set-xml", layer=vl2, xml=x3)
         lcmd("livepaint-select:80:100")
         ok_g = lcmd("livepaint-gap:5")
         report(ok_g and "gap=5" in vxml(vl2), "Peinture dynamique : options d'écarts")
@@ -2386,6 +2407,23 @@ try:
                x.count("<path ") == 2,
                "3.30.0 Répétition en grille, miroir, décomposer",
                "grille %s miroir %s décomposer %s" % (ok_g, ok_m, ok_e))
+        im.delete()
+
+        # un second objet dans le groupe est répété lui aussi, pas effacé
+        im, vl, c = scene18(400, 400, [square(180, 40, 40)])
+        c("select-all"); c("repeat-radial:4")
+        x = vxml(vl)
+        first = re18.search(r'<path .*?</path>', x, re18.S).group(0)
+        second = re18.sub(r' name="[^"]*"', ' name="Ajout"', re18.sub(r' id="[^"]*"', "", first))
+        run("chopgimp-vobjects-set-xml", layer=vl, xml=x.replace(first, first + second, 1))
+        x = vxml(vl)
+        report(x.count('name="Ajout"') == 1 and x.count('blend="rinst"') == 6,
+               "Répétition : un objet ajouté au groupe est gardé et répété",
+               "%d ajout, %d instances" % (x.count('name="Ajout"'), x.count('blend="rinst"')))
+        # un point isolé (un clic de Plume) survit à l'aller-retour
+        x1 = re18.sub(r'( d="[^"]*)"', r'\1 M 11 12"', x, count=1)
+        run("chopgimp-vobjects-set-xml", layer=vl, xml=x1)
+        report("M 11 12" in vxml(vl), "Point isolé gardé dans le tracé")
         im.delete()
 
         # libérer : la source seule reprend sa place
@@ -4895,6 +4933,40 @@ try:
     except Exception:
         report(False, "4.5.11 Bibliothèque de brosses", traceback.format_exc().replace("\n", " | ")[:400])
 
+    # Fichiers de l'utilisateur jamais écrasés (fonctions seules, sans fenêtre)
+    try:
+        import ast
+
+        def functions(plugin, *names):
+            src = open(os.path.join(os.environ.get("SMOKE_REPO", "."), "plug-ins", plugin,
+                                    plugin + ".py"), encoding="utf-8").read()
+            tree = ast.parse(src)
+            tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+            env = {"os": os}
+            exec(compile(tree, plugin, "exec"), env)
+            return [env[n] for n in names]
+
+        d = os.path.join(TMP, "sans-ecraser")
+        os.makedirs(d, exist_ok=True)
+        free_path, asset_path = functions("chopgimp_web", "free_path", "asset_path")
+        smart_file, = functions("chopgimp_psd", "smart_file")
+        open(os.path.join(d, "photo.jpg"), "wb").write(b"original")
+        report(free_path(d, "photo", "jpg") == os.path.join(d, "photo (2).jpg") and
+               free_path(d, "autre", "jpg") == os.path.join(d, "autre.jpg"),
+               "Traitement par lots : nom libre, original gardé")
+        report([asset_path(d, n) for n in ("../a.png", "/a.png", "C:\\a.png", "x/../../a.png")] ==
+               [None] * 4 and asset_path(d, "x/a.png") == os.path.join(d, "x", "a.png"),
+               "Ressources : chemins qui sortent du dossier refusés")
+        p1, new1 = smart_file(d, "uid", "logo.psb", b"un")
+        p2, new2 = smart_file(d, "uid", "logo.psb", b"un")
+        open(p1, "wb").write(b"modifie")
+        p3, new3 = smart_file(d, "uid", "logo.psb", b"un")
+        report(new1 and not new2 and p1 == p2 and new3 and p3 != p1 and p3.endswith(".psb") and
+               open(p1, "rb").read() == b"modifie",
+               "Objet dynamique modifié gardé quand le PSD est rouvert", os.path.basename(p3))
+    except Exception:
+        report(False, "Fichiers jamais écrasés", traceback.format_exc().replace("\n", " | ")[:400])
+
     # Importer des brosses (Photoshop, Procreate) : réglages retrouvés dans le
     # préréglage, brosse, dynamique et motif chargés
     try:
@@ -4911,6 +4983,23 @@ try:
                 for d in ("essai-ps", "essai-procreate")]
         report(res.index(0) == Gimp.PDBStatusType.SUCCESS and "2 brosses" in res.index(1),
                "Importer des brosses : .abr et .brushset", str(res.index(1)).replace("\n", " | "))
+        # un fichier abîmé n'arrête pas les autres
+        cut = os.path.join(TMP, "brosses", "coupe.abr")
+        open(cut, "wb").write(open(files[0], "rb").read()[:300])
+        badzip = os.path.join(TMP, "brosses", "abime.brushset")
+        raw = bytearray(open(files[1], "rb").read())
+        raw[60:200] = bytes(140)
+        open(badzip, "wb").write(raw)
+        good = os.path.join(TMP, "brosses", "essai-suite.abr")
+        shutil.copy(files[0], good)
+        res = run("chopgimp-brushes-import", files="\n".join((cut, badzip, good)),
+                  **{"run-mode": Gimp.RunMode.NONINTERACTIVE})
+        report(res.index(0) == Gimp.PDBStatusType.SUCCESS and
+               os.path.isdir(os.path.join(Gimp.directory(), "tool-presets", "essai-suite")),
+               "Importer des brosses : un fichier abîmé n'arrête pas les autres",
+               str(res.index(1)).replace("\n", " | ")[:300])
+        made += [(k, d) for k in ("brushes", "dynamics", "patterns", "tool-presets")
+                 for d in ("essai-suite", "coupe", "abime")]
         gtp = open(os.path.join(Gimp.directory(), "tool-presets", "essai-ps",
                                 "Essai texture.gtp"), encoding="utf-8").read()
         want = ["(paint-mode multiply)", "(brush-size 40.000000)", "(use-jitter yes)",

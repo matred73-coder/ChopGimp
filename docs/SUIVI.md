@@ -2019,6 +2019,17 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - **Trames régulières floutées** (T21) : le lissage des jointures de la 4.5.6 prenait chaque rangée de points ou de lignes pour une jointure (dont « ChopGimp trame »). Au-delà de max(8, longueur / 40) jointures, le motif est laissé tel quel (vrais raccords : 6 au plus dans les motifs fournis ; trames : 10 et plus).
 - Tests : `smoke_test.py` avec `tools/fixtures/make_brushes.py` ; essai avec un pack du commerce : 59 brosses Photoshop et 58 Procreate.
 - Limites : taille et échelle du grain de Procreate approchées ; formes et grains de la bibliothèque de Procreate absents des fichiers.
+- **Pertes de travail corrigées** (contrôle complet du code) :
+  - récupération après un plantage : une copie n'est effacée qu'une fois l'image enregistrée, sauvegardée de nouveau ou fermée ; une copie qui ne s'ouvre pas est gardée et signalée ; Ctrl+S n'écrit plus dans `recuperation/` (`chopgimp-autosave.c`) ;
+  - point isolé d'un tracé perdu à la réouverture (`chopgimp-vobject.c`) ;
+  - Traitement par lots : un fichier existant n'est plus écrasé (« photo (2).jpg ») ; Générer les ressources : aucun fichier hors du dossier (`chopgimp_web`) ;
+  - rouvrir un PSD n'efface plus le contenu modifié d'un objet dynamique (`chopgimp_psd`) ;
+  - instantanés : plus de fichier dans `/tmp`, Ctrl+S demande où enregistrer (`chopgimp_studio`) ;
+  - Sélection de perspective : source de plus de 200 Mio non gardée, car le XCF ne se rouvrait plus (`chopgimp-pgrid.c`) ;
+  - Peinture dynamique et Répétition : un objet ajouté au groupe n'est plus effacé ; si le calcul des zones échoue, les couleurs restent (`chopgimp-vlivepaint.c`, `chopgimp-vrepeat.c`) ;
+  - Bâtisseur de formes : seules les formes sous les zones choisies sont remplacées, à leur place dans la pile, avec opacité, mode, effets et transformation ; lignes et masques laissés tels quels (`chopgimp-shapebuildertool.c`).
+- Union de deux formes aux bords alignés (Bâtisseur, Pathfinder) : troisième essai avec des agrandissements différents (`chopgimp-geom.cc`), au lieu de garder les deux formes superposées.
+- Import de brosses : un fichier abîmé n'arrête plus les autres, noms très longs, grain très agrandi sans remplir la mémoire.
 
 ## 4.5.12 — Icônes manquantes avec les packs d'origine
 

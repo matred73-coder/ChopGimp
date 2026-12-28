@@ -6,23 +6,23 @@ Subject: [PATCH 22/25] ChopGimp T21: fonctions Photoshop diverses
 Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
 ---
  app/actions/edit-actions.c           |  17 +-
- app/actions/edit-commands.c          | 265 +++++++++++
+ app/actions/edit-commands.c          | 265 ++++++++++
  app/actions/edit-commands.h          |   6 +
  app/app.c                            |   6 +
  app/config/gimpguiconfig.c           |   2 +-
  app/core/chopgimp-layer-grow.c       | 140 ++++++
  app/core/chopgimp-layer-grow.h       |  28 ++
- app/dialogs/quit-dialog.c            | 133 ++++--
- app/dialogs/welcome-dialog.c         | 568 ++++++++++++++++--------
+ app/dialogs/quit-dialog.c            | 133 +++--
+ app/dialogs/welcome-dialog.c         | 568 +++++++++++++--------
  app/display/gimpdisplayshell-close.c |   5 +-
  app/file/file-open.c                 |  37 ++
  app/file/file-save.c                 |  71 +++
- app/gui/chopgimp-autosave.c          | 633 +++++++++++++++++++++++++++
+ app/gui/chopgimp-autosave.c          | 705 +++++++++++++++++++++++++++
  app/gui/chopgimp-autosave.h          |   8 +
- app/gui/chopgimp-timelapse.c         | 135 ++++++
+ app/gui/chopgimp-timelapse.c         | 135 +++++
  app/gui/chopgimp-timelapse.h         |   6 +
  app/gui/meson.build                  |   2 +
- app/paint/gimpbrushcore.c            | 408 ++++++++++++++++-
+ app/paint/gimpbrushcore.c            | 408 +++++++++++++++-
  app/plug-in/gimpplugin.c             |   7 +
  app/tools/gimpbucketfilltool.c       |  56 +++
  app/tools/gimptransformgridtool.h    |   6 +
@@ -31,7 +31,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 26 files changed, 2435 insertions(+), 236 deletions(-)
+ 26 files changed, 2507 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -2020,10 +2020,10 @@ index 239fc91..f685449 100644
      {
 diff --git a/app/gui/chopgimp-autosave.c b/app/gui/chopgimp-autosave.c
 new file mode 100644
-index 0000000..9082789
+index 0000000..0a2a293
 --- /dev/null
 +++ b/app/gui/chopgimp-autosave.c
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,705 @@
 +/* ChopGimp — enregistrement automatique et récupération
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -2090,6 +2090,11 @@ index 0000000..9082789
 +
 +#define AUTOSAVE_QUIET_TIME  (2 * G_TIME_SPAN_SECOND) /*  no input for 2 s  */
 +#define AUTOSAVE_RETRY_DELAY 5                        /*  seconds  */
++
++/*  on an image opened again from recuperation/: the path of that copy,
++ *  which is deleted with this data (see recovery_attach())
++ */
++#define RECOVERY_KEY         "chopgimp-recovery-copy"
 +
 +static gchar      *autosave_dir      = NULL;
 +static GHashTable *saved_times       = NULL;   /*  image id → SavedCopy  */
@@ -2332,6 +2337,7 @@ index 0000000..9082789
 +
 +      if (! gimp_image_is_dirty (image))
 +        {
++          g_object_set_data (G_OBJECT (image), RECOVERY_KEY, NULL);
 +          if (g_hash_table_contains (saved_times, GINT_TO_POINTER (id)))
 +            autosave_forget (id);
 +          continue;
@@ -2371,7 +2377,11 @@ index 0000000..9082789
 +        }
 +
 +      if (ok)
-+        copy->serial = oldest_serial;
++        {
++          copy->serial = oldest_serial;
++          /*  a newer copy exists: the recovered one is no longer needed  */
++          g_object_set_data (G_OBJECT (oldest), RECOVERY_KEY, NULL);
++        }
 +
 +      /*  a failed save is retried, after the other images  */
 +      copy->saved_at = g_get_monotonic_time ();
@@ -2408,9 +2418,50 @@ index 0000000..9082789
 +}
 +
 +static void
++recovery_unlink (const gchar *xcf)
++{
++  gchar *txt = sidecar (xcf);
++
++  g_unlink (xcf);
++  g_unlink (txt);
++  g_free (txt);
++}
++
++static void
++recovery_data_free (gpointer data)
++{
++  recovery_unlink (data);
++  g_free (data);
++}
++
++static void
++recovery_image_clean (GimpImage     *image,
++                      GimpDirtyMask  dirty_mask,
++                      gpointer       data)
++{
++  /*  also emitted by an export, which saves no document  */
++  if (! gimp_image_is_dirty (image))
++    g_object_set_data (G_OBJECT (image), RECOVERY_KEY, NULL);
++}
++
++/*  the copy stays on the disk until the image has been saved (by the user
++ *  or by the next autosave) or closed: a crash right after « Rouvrir »
++ *  loses nothing
++ */
++static void
++recovery_attach (GimpImage   *image,
++                 const gchar *xcf)
++{
++  g_object_set_data_full (G_OBJECT (image), RECOVERY_KEY,
++                          g_strdup (xcf), recovery_data_free);
++  g_signal_connect (image, "clean", G_CALLBACK (recovery_image_clean), NULL);
++}
++
++static void
 +recovery_open (Recovery *r)
 +{
 +  GimpContext *context = gimp_get_user_context (r->gimp);
++  GString     *failed  = g_string_new (NULL);
 +  GSList      *iter;
 +
 +  for (iter = r->files; iter; iter = iter->next)
@@ -2421,10 +2472,17 @@ index 0000000..9082789
 +      GFile             *file = g_file_new_for_path (xcf);
 +      GimpPDBStatusType  status;
 +      GimpImage         *image;
++      GError            *error = NULL;
 +
-+      image = file_open_with_display (r->gimp, context, NULL, file, TRUE, NULL, &status, NULL);
++      image = file_open_with_display (r->gimp, context, NULL, file, TRUE, NULL, &status, &error);
 +
-+      if (image && g_file_get_contents (txt, &info, NULL, NULL))
++      g_file_get_contents (txt, &info, NULL, NULL);
++
++      /*  never « Enregistrer » (Ctrl+S) into recuperation/  */
++      if (image)
++        gimp_image_set_file (image, NULL);
++
++      if (image && info)
 +        {
 +          gchar **lines = g_strsplit (info, "\n", 3);
 +
@@ -2444,12 +2502,34 @@ index 0000000..9082789
 +          g_strfreev (lines);
 +        }
 +      if (image)
-+        gimp_image_dirty (image, GIMP_DIRTY_IMAGE);
++        {
++          gimp_image_dirty (image, GIMP_DIRTY_IMAGE);
++          recovery_attach (image, xcf);
++        }
++      else
++        {
++          g_string_append_printf (failed, "  • %.*s (%s)\n    %s\n",
++                                  info ? (gint) strcspn (info, "\n") : 0, info ? info : "",
++                                  error ? error->message : "ouverture annulée", xcf);
++        }
 +
++      g_clear_error (&error);
 +      g_free (info);
 +      g_free (txt);
 +      g_object_unref (file);
 +    }
++
++  if (failed->len)
++    {
++      gchar *message = g_strdup_printf ("Ces copies n'ont pas pu être rouvertes. "
++                                        "Elles sont gardées et seront proposées de nouveau "
++                                        "au prochain démarrage :\n\n%s", failed->str);
++
++      gimp_message_literal (r->gimp, NULL, GIMP_MESSAGE_WARNING, message);
++      g_free (message);
++    }
++
++  g_string_free (failed, TRUE);
 +}
 +
 +static void
@@ -2458,14 +2538,7 @@ index 0000000..9082789
 +  GSList *iter;
 +
 +  for (iter = r->files; iter; iter = iter->next)
-+    {
-+      const gchar *xcf = iter->data;
-+      gchar       *txt = sidecar (xcf);
-+
-+      g_unlink (xcf);
-+      g_unlink (txt);
-+      g_free (txt);
-+    }
++    recovery_unlink (iter->data);
 +}
 +
 +static void
@@ -2476,7 +2549,6 @@ index 0000000..9082789
 +  if (response == GTK_RESPONSE_ACCEPT)
 +    {
 +      recovery_open (r);
-+      recovery_delete (r);
 +    }
 +  else if (response == GTK_RESPONSE_REJECT)
 +    {

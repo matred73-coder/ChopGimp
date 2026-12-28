@@ -130,6 +130,10 @@ def _period(a):
 def tile(a, scale):
     """Grain à l'échelle, MAX_GRAIN au plus ; un grain trop grand est coupé
     et ses bords sont fondus pour qu'il se raccorde."""
+    if scale > 1:
+        # seul ce qui restera après la coupe est agrandi (mémoire)
+        keep = int(math.ceil((MAX_GRAIN + 64) / scale)) + 1
+        a = a[:keep, :keep]
     h, w = a.shape
     a = resize(a, max(8, w * scale), max(8, h * scale))
     for _ in range(2):
@@ -744,11 +748,12 @@ class Writer:
 
     def add(self, b):
         tip, angle, spacing, outputs, opts = convert(b)
-        name, i = b.name, 2
-        while file_name(name).lower() in self.used:
+        name, fn, i = b.name, file_name(b.name), 2
+        while fn.lower() in self.used:
+            # le numéro après la coupe : deux noms très longs restent distincts
             name = "%s (%d)" % (b.name, i)
+            fn = "%s (%d)" % (file_name(b.name), i)
             i += 1
-        fn = file_name(name)
         self.used.add(fn.lower())
         full = "%s — %s" % (name, self.label)    # nom unique dans GIMP
 

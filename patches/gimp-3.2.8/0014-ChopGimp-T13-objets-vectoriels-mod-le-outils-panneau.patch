@@ -39,7 +39,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/path/chopgimp-vfx.h                      |  210 +
  app/path/chopgimp-vobject-ops.c              | 4911 ++++++++++
  app/path/chopgimp-vobject-ops.h              |  507 +
- app/path/chopgimp-vobject.c                  | 9048 ++++++++++++++++++
+ app/path/chopgimp-vobject.c                  | 9049 ++++++++++++++++++
  app/path/chopgimp-vobject.h                  |  776 ++
  app/path/chopgimp-vrecolor.c                 | 1444 +++
  app/path/chopgimp-vrecolor.h                 |  159 +
@@ -69,7 +69,7 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/meson.build                      |   14 +
  plug-ins/common/file-svg-vobjects.h          | 2222 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41128 insertions(+), 42 deletions(-)
+ 59 files changed, 41129 insertions(+), 42 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -14809,10 +14809,10 @@ index 0000000..1c16048
 +                                                     GimpContext *context);
 diff --git a/app/path/chopgimp-vobject.c b/app/path/chopgimp-vobject.c
 new file mode 100644
-index 0000000..bbf8de1
+index 0000000..1292ac8
 --- /dev/null
 +++ b/app/path/chopgimp-vobject.c
-@@ -0,0 +1,9048 @@
+@@ -0,0 +1,9049 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject.c — ChopGimp 3.27: vector layers with several objects
 + * (see chopgimp-vobject.h for the model and the rules)
@@ -15369,7 +15369,8 @@ index 0000000..bbf8de1
 +{
 +  guint n = ds->coords->len / 3;
 +
-+  if (n > 0 && (n > 1 || closed))
++  /*  a single open point too (one click of the Pen, kept in the file)  */
++  if (n > 0)
 +    {
 +      GimpCoords *c = (GimpCoords *) ds->coords->data;
 +      GimpStroke *stroke;

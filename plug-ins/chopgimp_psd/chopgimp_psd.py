@@ -1015,6 +1015,29 @@ def build_fill(image, L, report):
 
 # ─── objets dynamiques → calques liés ───────────────────────────────────
 
+def smart_file(folder, uid, name, data):
+    """Fichier extrait de l'objet dynamique → (chemin, créé ?). Un fichier déjà
+    là et différent a été modifié (« Modifier le contenu ») ou sert à un XCF :
+    il est gardé, l'objet du PSD va à côté, sous un autre nom."""
+    stem, ext = os.path.splitext(name)
+    i = 1
+    while True:
+        path = os.path.join(folder, "%s_%s%s%s" % (uid, stem, "" if i == 1 else "-%d" % i, ext))
+        try:
+            with open(path, "xb") as f:
+                f.write(data)
+            return path, True
+        except FileExistsError:
+            pass
+        try:
+            with open(path, "rb") as f:
+                if f.read() == data:
+                    return path, False
+        except OSError:
+            pass
+        i += 1
+
+
 def build_smart(image, L, so, files, cache_dir, report):
     entry = files.get(so["uid"])
     if entry is None:
@@ -1023,9 +1046,7 @@ def build_smart(image, L, so, files, cache_dir, report):
     fname, data = entry
     safe = re.sub(r"[^\w.\- ]", "_", fname or "objet") or "objet"
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, "%s_%s" % (re.sub(r"\W", "", so["uid"])[:12], safe))
-    with open(path, "wb") as f:
-        f.write(data)
+    path, created = smart_file(cache_dir, re.sub(r"\W", "", so["uid"])[:12], safe, data)
     try:
         ll = Gimp.LinkLayer.new(image, Gio.File.new_for_path(path))
         err = None
@@ -1033,10 +1054,11 @@ def build_smart(image, L, so, files, cache_dir, report):
         ll, err = None, e
     if ll is None:
         # pas de calque lié : le fichier extrait ne sert à rien
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        if created:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         report.ignore(L.name, "objet dynamique illisible%s" % (" (%s)" % err if err else ""))
         return None
     ll.set_name(L.name)

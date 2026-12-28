@@ -13,11 +13,11 @@ Anciens patchs : 0160, 0161, 0177.
  app/dialogs/chopgimp-brushes-panel.h |   16 +
  app/path/chopgimp-vbrush.c           | 2740 ++++++++++++++++++++++++++
  app/path/chopgimp-vbrush.h           |  228 +++
- app/path/chopgimp-vrepeat.c          |  911 +++++++++
+ app/path/chopgimp-vrepeat.c          |  982 +++++++++
  app/path/chopgimp-vrepeat.h          |  137 ++
  app/tools/chopgimp-blobtool.c        |  606 ++++++
  app/tools/chopgimp-blobtool.h        |   14 +
- 8 files changed, 5268 insertions(+)
+ 8 files changed, 5339 insertions(+)
  create mode 100644 app/dialogs/chopgimp-brushes-panel.c
  create mode 100644 app/dialogs/chopgimp-brushes-panel.h
  create mode 100644 app/path/chopgimp-vbrush.c
@@ -3653,10 +3653,10 @@ index 0000000..7cbf793
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vrepeat.c b/app/path/chopgimp-vrepeat.c
 new file mode 100644
-index 0000000..0928eb7
+index 0000000..3da6ce5
 --- /dev/null
 +++ b/app/path/chopgimp-vrepeat.c
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,982 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vrepeat.c — ChopGimp 3.30.0: « Répétition » (radial, grid,
 + * mirror), see chopgimp-vrepeat.h. Built like the Transition of
@@ -3777,7 +3777,7 @@ index 0000000..0928eb7
 +}
 +
 +static gboolean
-+source_box (GimpVectorLayer *layer,
++object_box (GimpVectorLayer *layer,
 +            ChopGimpVObject *src,
 +            ChopGimpVObject *g,
 +            gdouble          b[4])
@@ -3793,6 +3793,75 @@ index 0000000..0928eb7
 +  g_object_unref (p);
 +
 +  return ok;
++}
++
++/*  the objects repeated: every child that is not an instance (one, plus
++ *  those drawn or moved into the group since)
++ */
++static GPtrArray *
++repeat_sources (ChopGimpVObject *g)
++{
++  GPtrArray *srcs = g_ptr_array_new ();
++
++  for (guint i = 0; i < g->children->len; i++)
++    if (! is_instance (g_ptr_array_index (g->children, i)))
++      g_ptr_array_add (srcs, g_ptr_array_index (g->children, i));
++
++  return srcs;
++}
++
++/*  the box of all of them; FALSE when empty  */
++static gboolean
++source_box (GimpVectorLayer *layer,
++            ChopGimpVObject *g,
++            gdouble          b[4])
++{
++  GPtrArray *srcs = repeat_sources (g);
++  gboolean   any  = FALSE;
++
++  for (guint i = 0; i < srcs->len; i++)
++    {
++      gdouble c[4] = { 0.0, };
++
++      if (! object_box (layer, g_ptr_array_index (srcs, i), g, c))
++        continue;
++
++      b[0] = any ? MIN (b[0], c[0]) : c[0];
++      b[1] = any ? MIN (b[1], c[1]) : c[1];
++      b[2] = any ? MAX (b[2], c[2]) : c[2];
++      b[3] = any ? MAX (b[3], c[3]) : c[3];
++      any  = TRUE;
++    }
++
++  g_ptr_array_free (srcs, TRUE);
++
++  return any;
++}
++
++/*  the same as chopgimp_spec_signature() with one source  */
++static gchar *
++sources_signature (ChopGimpVObject *g,
++                   GPtrArray       *srcs)
++{
++  GString *all;
++  gchar   *sig;
++
++  if (srcs->len == 1)
++    return chopgimp_spec_signature (g, g_ptr_array_index (srcs, 0));
++
++  all = g_string_new (NULL);
++  for (guint i = 0; i < srcs->len; i++)
++    {
++      gchar *one = chopgimp_spec_signature (g, g_ptr_array_index (srcs, i));
++
++      g_string_append (all, one);
++      g_free (one);
++    }
++
++  sig = g_compute_checksum_for_string (G_CHECKSUM_MD5, all->str, -1);
++  g_string_free (all, TRUE);
++
++  return sig;
 +}
 +
 +/*  a copy is a snapshot: the dynamic specs of the groups inside it are
@@ -4017,55 +4086,57 @@ index 0000000..0928eb7
 +              gboolean         force)
 +{
 +  GimpImage            *image = gimp_item_get_image (GIMP_ITEM (layer));
-+  ChopGimpVObject      *src   = NULL;
++  GPtrArray            *srcs  = repeat_sources (g);
 +  ChopGimpRepeatOptions opts;
 +  GPtrArray            *made;
 +  gchar                *sig, *old;
 +  gdouble               b[4];
 +
-+  for (guint i = 0; i < g->children->len && ! src; i++)
-+    if (! is_instance (g_ptr_array_index (g->children, i)))
-+      src = g_ptr_array_index (g->children, i);
-+
-+  if (! src)
-+    return FALSE;
++  if (srcs->len == 0)
++    {
++      g_ptr_array_free (srcs, TRUE);
++      return FALSE;
++    }
 +
 +  spec_get (g->blend, &opts);
 +
-+  sig = chopgimp_spec_signature (g, src);
++  sig = sources_signature (g, srcs);
 +  old = chopgimp_spec_word (g->blend, "sig");
 +
 +  if (! force && ! g_strcmp0 (sig, old))
 +    {
 +      g_free (sig);
 +      g_free (old);
++      g_ptr_array_free (srcs, TRUE);
 +      return FALSE;
 +    }
 +
 +  g_free (old);
 +
 +  made = g_ptr_array_new ();
-+  g_ptr_array_add (made, chopgimp_vobject_ref (src));
++  for (guint i = 0; i < srcs->len; i++)
++    g_ptr_array_add (made, chopgimp_vobject_ref (g_ptr_array_index (srcs, i)));
 +
-+  if (source_box (layer, src, g, b))
++  if (source_box (layer, g, b))
 +    {
 +      GArray *ms = instance_matrices (&opts, b);
 +
 +      for (guint k = 0; k < ms->len; k++)
-+        {
-+          ChopGimpVObject *c    = chopgimp_vobject_copy (src, image);
-+          gchar           *name = g_strdup_printf (_("Instance %d"), k + 2);
++        for (guint i = 0; i < srcs->len; i++)
++          {
++            ChopGimpVObject *c    = chopgimp_vobject_copy (g_ptr_array_index (srcs, i), image);
++            gchar           *name = g_strdup_printf (_("Instance %d"), k + 2);
 +
-+          strip_specs (c);
-+          g_free (c->blend);
-+          c->blend  = g_strdup (INSTANCE);
-+          c->locked = TRUE;
-+          g_free (c->name);
-+          c->name   = name;
-+          gimp_matrix3_mult (&g_array_index (ms, GimpMatrix3, k), &c->transform);
++            strip_specs (c);
++            g_free (c->blend);
++            c->blend  = g_strdup (INSTANCE);
++            c->locked = TRUE;
++            g_free (c->name);
++            c->name   = name;
++            gimp_matrix3_mult (&g_array_index (ms, GimpMatrix3, k), &c->transform);
 +
-+          g_ptr_array_add (made, c);
-+        }
++            g_ptr_array_add (made, c);
++          }
 +
 +      g_array_free (ms, TRUE);
 +    }
@@ -4084,6 +4155,7 @@ index 0000000..0928eb7
 +    }
 +
 +  g_ptr_array_free (made, TRUE);
++  g_ptr_array_free (srcs, TRUE);
 +
 +  /*  the signature of what was just made (the spec without it is the same)  */
 +  spec_set (g, &opts, sig);
@@ -4197,7 +4269,7 @@ index 0000000..0928eb7
 +        }
 +      else
 +        {
-+          source_box (layer, src, g, b);
++          source_box (layer, g, b);
 +          chopgimp_vrepeat_default_options (type, b[2] - b[0], b[3] - b[1], &opts);
 +        }
 +
@@ -4344,16 +4416,6 @@ index 0000000..0928eb7
 +  return o;
 +}
 +
-+static ChopGimpVObject *
-+source_of (ChopGimpVObject *g)
-+{
-+  for (guint i = 0; i < g->children->len; i++)
-+    if (! is_instance (g_ptr_array_index (g->children, i)))
-+      return g_ptr_array_index (g->children, i);
-+
-+  return NULL;
-+}
-+
 +static void
 +add_handle (ChopGimpRepeatWidgets *w,
 +            const GimpMatrix3     *m,
@@ -4374,14 +4436,13 @@ index 0000000..0928eb7
 +                              ChopGimpRepeatWidgets *w)
 +{
 +  ChopGimpVObject      *g = selected_repeat (layer);
-+  ChopGimpVObject      *src;
 +  ChopGimpRepeatOptions o;
 +  GimpMatrix3           m;
 +  gdouble               b[4], cx, cy, wd, ht;
 +
 +  memset (w, 0, sizeof (*w));
 +
-+  if (! g || ! (src = source_of (g)) || ! source_box (layer, src, g, b))
++  if (! g || ! source_box (layer, g, b))
 +    return FALSE;
 +
 +  spec_get (g->blend, &o);
@@ -4451,13 +4512,12 @@ index 0000000..0928eb7
 +                              gdouble          y)
 +{
 +  ChopGimpVObject      *g = selected_repeat (layer);
-+  ChopGimpVObject      *src;
 +  ChopGimpRepeatOptions o;
 +  GimpMatrix3           m, inv;
 +  gdouble               b[4], cx, cy, px, py, wd, ht;
 +  gdouble               move_x = 0.0, move_y = 0.0;
 +
-+  if (! g || ! (src = source_of (g)) || ! source_box (layer, src, g, b))
++  if (! g || ! source_box (layer, g, b))
 +    return FALSE;
 +
 +  spec_get (g->blend, &o);
@@ -4558,7 +4618,18 @@ index 0000000..0928eb7
 +      gimp_matrix3_transform_point (&m, move_x, move_y, &ix1, &iy1);
 +
 +      /*  the repeat is made again by the change hook (new spec, moved source)  */
-+      chopgimp_vlayer_translate (layer, &src->id, 1, ix1 - ix0, iy1 - iy0, FALSE);
++      {
++        GPtrArray *srcs = repeat_sources (g);
++        GArray    *ids  = g_array_new (FALSE, FALSE, sizeof (guint));
++
++        for (guint i = 0; i < srcs->len; i++)
++          g_array_append_val (ids, ((ChopGimpVObject *) g_ptr_array_index (srcs, i))->id);
++
++        chopgimp_vlayer_translate (layer, (const guint *) ids->data, ids->len,
++                                   ix1 - ix0, iy1 - iy0, FALSE);
++        g_array_free (ids, TRUE);
++        g_ptr_array_free (srcs, TRUE);
++      }
 +    }
 +  else
 +    {
