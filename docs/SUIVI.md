@@ -2010,6 +2010,16 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
 
+## 4.5.13 — Importer des brosses Photoshop et Procreate
+
+- Liste « Brosse » (et menu Édition) > **Importer des brosses…** : greffon `plug-ins/chopgimp_brosses/` (`.abr`, `.brush`, `.brushset`, `.gbr`, `.gih`, `.vbr`, `.myb`, `.zip`). Chaque brosse Photoshop ou Procreate devient une pointe (`.vbr` si elle est ronde, `.gbr` sinon), une dynamique, un motif et un préréglage du Pinceau dans `<config>/{brushes,dynamics,patterns,tool-presets}/<pack>/`. Rien n'est écrasé ; un rapport donne les réglages sans équivalent (double forme, bords humides, variation de couleur…).
+- Liste « Brosse » (`gimpoptionsbar.c`, T04) : une catégorie par pack importé ; « Mes brosses » contient aussi les `.abr` et `.myb` de l'utilisateur (GIMP ne les marque jamais modifiables).
+- PDB `chopgimp-tool-presets-refresh` (`chopgimp-cmds.c`, T12) : préréglages relus sans redémarrer.
+- **Texture de papier ignorée par les brosses en image** (`gimpbrushcore.c`, T21) : leur masque est en 8 bits, le code n'acceptait que le flottant des brosses générées. Converti maintenant.
+- **Trames régulières floutées** (T21) : le lissage des jointures de la 4.5.6 prenait chaque rangée de points ou de lignes pour une jointure (dont « ChopGimp trame »). Au-delà de max(8, longueur / 40) jointures, le motif est laissé tel quel (vrais raccords : 6 au plus dans les motifs fournis ; trames : 10 et plus).
+- Tests : `smoke_test.py` avec `tools/fixtures/make_brushes.py` ; essai avec un pack du commerce : 59 brosses Photoshop et 58 Procreate.
+- Limites : taille et échelle du grain de Procreate approchées ; formes et grains de la bibliothèque de Procreate absents des fichiers.
+
 ## 4.5.12 — Icônes manquantes avec les packs d'origine
 
 - Avec les packs d'icônes Default et Legacy, 37 icônes propres à ChopGimp manquaient (boutons vides) : pression pour la taille et pour l'opacité, nœuds, Pathfinder, distorsions, répétitions, magnétisme, symboles, plans de travail… Elles n'existaient que dans PS-Line ; `tools/install_data.sh` ne copiait dans le thème de secours (`hicolor`) que celles des panneaux, des docks et des outils. Toutes les icônes `chopgimp-*` et `photogimp-*` y sont maintenant.
