@@ -2010,6 +2010,12 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 - Contenu identique à la 4.5.4 (aplatissement des affiches PDF).
 - CI Windows : `win_flex_bison` est installé avant `1_build-deps-msys2.ps1` avec le jeton du workflow ; l'appel anonyme à l'API GitHub du script échouait (« API rate limit exceeded ») et faisait tomber la release v4.5.4 (Windows).
 
+## 4.5.12 — Icônes manquantes avec les packs d'origine
+
+- Avec les packs d'icônes Default et Legacy, 37 icônes propres à ChopGimp manquaient (boutons vides) : pression pour la taille et pour l'opacité, nœuds, Pathfinder, distorsions, répétitions, magnétisme, symboles, plans de travail… Elles n'existaient que dans PS-Line ; `tools/install_data.sh` ne copiait dans le thème de secours (`hicolor`) que celles des panneaux, des docks et des outils. Toutes les icônes `chopgimp-*` et `photogimp-*` y sont maintenant.
+- Tests : `smoke_test.py` (chaque icône propre à ChopGimp existe dans `hicolor`) ; recherche GTK hors de l'application : 31 / 68 icônes trouvées avant, 68 / 68 après, avec Default et Legacy.
+- Limite : ces icônes gardent leur dessin gris clair, différent des icônes en couleur de Legacy.
+
 ## 4.5.11 — Un seul Pinceau, une seule liste de brosses, pack Encres et grains
 
 Demande de l'utilisateur : passer du Pinceau classique (brosses de GIMP) au Pinceau MyPaint (mélange) est pénible, il y a trop de brosses (252) et les deux bibliothèques sont séparées. Plan validé point par point, sélection des brosses faite sur planche de tracés (`Downloads\ChopGimp-planches`).

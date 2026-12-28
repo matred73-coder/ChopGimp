@@ -46,9 +46,10 @@ sed -i -e 's/^Name=.*/Name=PS-Line/' -e '/^Hidden=/d' \
 mkdir -p "$DATA/icons/hicolor/scalable/actions"
 #     3.32.0 (lot D) : aussi les outils propres à ChopGimp et les alias
 #     gimp-tool-hand / rotate-view / shape (absents du thème Default)
-for i in "$SRC/icons/PS-Line/overlay/scalable/apps/"chopgimp-panel-*.svg \
-         "$SRC/icons/PS-Line/overlay/scalable/apps/"chopgimp-dock-*.svg \
-         "$SRC/icons/PS-Line/overlay/scalable/apps/"chopgimp-tool-*.svg \
+#     Toutes les icônes propres à ChopGimp (pression, nœuds, Pathfinder,
+#     distorsion, aimant…) : sans elles, boutons vides avec Default et Legacy
+for i in "$SRC/icons/PS-Line/overlay/scalable/apps/"chopgimp-*.svg \
+         "$SRC/icons/PS-Line/overlay/scalable/apps/"photogimp-*.svg \
          "$SRC/icons/PS-Line/overlay/scalable/apps/"gimp-tool-hand.svg \
          "$SRC/icons/PS-Line/overlay/scalable/apps/"gimp-tool-hand-symbolic.svg \
          "$SRC/icons/PS-Line/overlay/scalable/apps/"gimp-tool-rotate-view*.svg \

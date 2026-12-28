@@ -4849,6 +4849,16 @@ try:
                         ("Options d'outils d'usine", os.path.join(sysconf, "tool-options", "gimp-move-tool"))]:
         report(os.path.exists(path), label, path)
 
+    # 4.5.12 : icônes propres à ChopGimp : présentes dans le thème de secours, donc
+    # avec tous les packs d'icônes (Default, Legacy…)
+    icons = os.path.join(data, "icons")
+    own = [f for _d, _s, fs in os.walk(os.path.join(icons, "PS-Line")) for f in fs
+           if f.startswith(("chopgimp-", "photogimp-")) and f.endswith(".svg")]
+    lost = [f for f in own
+            if not os.path.exists(os.path.join(icons, "hicolor", "scalable", "actions", f))]
+    report(own and not lost, "Icônes de ChopGimp avec tous les packs d'icônes (%d)" % len(own),
+           "manquent : %s" % sorted(lost)[:8] if lost else "")
+
     # 4.5.11 : bibliothèque de brosses unique — chaque brosse des
     # « Essentielles » existe (classiques : PDB ; MyPaint : fichier .myb ;
     # préréglages : fichier .gtp de ChopGimp), motifs du pack chargés
