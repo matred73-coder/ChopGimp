@@ -12,14 +12,14 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
  app/path/chopgimp-geom.h                 |  220 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
- app/pdb/chopgimp-cmds.c                  | 3481 ++++++++++++++++++
+ app/pdb/chopgimp-cmds.c                  | 3534 ++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
  app/tools/chopgimp-shapebuildertool.c    |  939 +++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
  app/tools/chopgimp-shapetool.c           | 1296 +++++++
  app/tools/chopgimp-shapetool.h           |   85 +
  app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11492 insertions(+)
+ 13 files changed, 11545 insertions(+)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -5748,10 +5748,10 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..69b1593
+index 0000000..447437d
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
-@@ -0,0 +1,3481 @@
+@@ -0,0 +1,3534 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5830,6 +5830,10 @@ index 0000000..69b1593
 +#include "core/gimplayer.h"
 +#include "config/gimpcoreconfig.h"
 +#include "core/gimp.h"
++#include "core/gimp-gui.h"
++#include "core/gimptooloptions.h"
++#include "core/gimptoolinfo.h"
++#include "core/gimplist.h"
 +
 +#include "file/chopgimp-file-artboards.h"
 +
@@ -8788,18 +8792,66 @@ index 0000000..69b1593
 +  return return_vals;
 +}
 +
-+/*  the tool presets read again from disk (GIMP has the same for the
-+ *  brushes, dynamics and patterns): « Importer des brosses »
++/*  4.5.13: the brushes, dynamics, patterns and tool presets read again from
++ *  the user's folders (« Importer des brosses »), the brush in use and its
++ *  settings kept
 + */
 +static GimpValueArray *
-+tool_presets_refresh_invoker (GimpProcedure         *procedure,
-+                              Gimp                  *gimp,
-+                              GimpContext           *context,
-+                              GimpProgress          *progress,
-+                              const GimpValueArray  *args,
-+                              GError               **error)
++brushes_refresh_invoker (GimpProcedure         *procedure,
++                         Gimp                  *gimp,
++                         GimpContext           *context,
++                         GimpProgress          *progress,
++                         const GimpValueArray  *args,
++                         GError               **error)
 +{
-+  gimp_data_factory_data_refresh (gimp->tool_preset_factory, context);
++  GimpContext *user  = gimp_get_user_context (gimp);
++  gboolean     none  = ! gimp_context_get_tool_preset (user);
++  GList       *modes = NULL;
++  GList       *iter;
++
++  /*  a reload empties the lists, and the contexts then take their brush
++   *  again: out of the GUI mode, the tool options do not go back to the
++   *  size, angle… of the brush
++   */
++  for (iter = GIMP_LIST (gimp->tool_info_list)->queue->head; iter; iter = iter->next)
++    {
++      GimpToolOptions *options = GIMP_TOOL_INFO (iter->data)->tool_options;
++
++      if (options && gimp_tool_options_get_gui_mode (options))
++        {
++          gimp_tool_options_set_gui_mode (options, FALSE);
++          modes = g_list_prepend (modes, g_object_ref (options));
++        }
++    }
++
++  /*  … and a preset, the first one if there was none: while busy, the tool
++   *  manager does not apply it
++   */
++  gimp_set_busy (gimp);
++
++  /*  the presets last: they look for their brush, dynamics and pattern  */
++  gimp_data_factory_data_refresh (gimp->brush_factory, context);
++  gimp_data_factory_data_refresh (gimp->dynamics_factory, context);
++  gimp_data_factory_data_refresh (gimp->pattern_factory, context);
++
++  /*  without an interface there are no tools: GIMP does not load the
++   *  presets either (gimp_data_factories_load ()), their options would
++   *  have no tool
++   */
++  if (! gimp->no_interface)
++    {
++      gimp_data_factory_data_refresh (gimp->tool_preset_factory, context);
++
++      if (none)
++        gimp_context_set_tool_preset (user, NULL);
++    }
++
++  gimp_unset_busy (gimp);
++
++  for (iter = modes; iter; iter = iter->next)
++    gimp_tool_options_set_gui_mode (iter->data, TRUE);
++
++  g_list_free_full (modes, g_object_unref);
 +
 +  return gimp_procedure_get_return_values (procedure, TRUE, NULL);
 +}
@@ -8850,9 +8902,10 @@ index 0000000..69b1593
 +{
 +  GimpProcedure *p;
 +
-+  p = chopgimp_procedure (pdb, tool_presets_refresh_invoker,
-+                          "chopgimp-tool-presets-refresh",
-+                          "Reads the tool presets again from the user's folders.");
++  p = chopgimp_procedure (pdb, brushes_refresh_invoker,
++                          "chopgimp-brushes-refresh",
++                          "Reads the brushes, dynamics, patterns and tool presets again "
++                          "from the user's folders; the brush in use is kept.");
 +  gimp_pdb_register_procedure (pdb, p);
 +  g_object_unref (p);
 +

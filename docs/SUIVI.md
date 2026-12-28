@@ -2014,7 +2014,7 @@ Réorganisation des menus (`tools/build_menus.py`), option « regrouper et allé
 
 - Liste « Brosse » (et menu Édition) > **Importer des brosses…** : greffon `plug-ins/chopgimp_brosses/` (`.abr`, `.brush`, `.brushset`, `.gbr`, `.gih`, `.vbr`, `.myb`, `.zip`). Chaque brosse Photoshop ou Procreate devient une pointe (`.vbr` si elle est ronde, `.gbr` sinon), une dynamique, un motif et un préréglage du Pinceau dans `<config>/{brushes,dynamics,patterns,tool-presets}/<pack>/`. Rien n'est écrasé ; un rapport donne les réglages sans équivalent (double forme, bords humides, variation de couleur…).
 - Liste « Brosse » (`gimpoptionsbar.c`, T04) : une catégorie par pack importé ; « Mes brosses » contient aussi les `.abr` et `.myb` de l'utilisateur (GIMP ne les marque jamais modifiables).
-- PDB `chopgimp-tool-presets-refresh` (`chopgimp-cmds.c`, T12) : préréglages relus sans redémarrer.
+- PDB `chopgimp-brushes-refresh` (`chopgimp-cmds.c`, T12) : brosses, dynamiques, motifs et préréglages relus sans redémarrer ; la brosse en cours et sa taille ne changent pas.
 - **Texture de papier ignorée par les brosses en image** (`gimpbrushcore.c`, T21) : leur masque est en 8 bits, le code n'acceptait que le flottant des brosses générées. Converti maintenant.
 - **Trames régulières floutées** (T21) : le lissage des jointures de la 4.5.6 prenait chaque rangée de points ou de lignes pour une jointure (dont « ChopGimp trame »). Au-delà de max(8, longueur / 40) jointures, le motif est laissé tel quel (vrais raccords : 6 au plus dans les motifs fournis ; trames : 10 et plus).
 - Tests : `smoke_test.py` avec `tools/fixtures/make_brushes.py` ; essai avec un pack du commerce : 59 brosses Photoshop et 58 Procreate.

@@ -54,8 +54,9 @@ def abr():
         struct.pack(">iiiihB", 0, 0, h, w, 8, 0) + tip
     samp = struct.pack(">I", len(body)) + body + b"\0" * (-len(body) % 4)
     # motif 16 × 16 : moitié gauche blanche, moitié droite noire
-    n = 16
-    pix = (b"\xff" * 8 + b"\0" * 8) * n
+    # assez de bords pour être une trame, pas les jointures d'une photo répétée
+    n = 128
+    pix = (b"\xff" * 8 + b"\0" * 8) * (n // 16) * n
     pid = "00000000-0000-0000-0000-000000000002"
     chan = struct.pack(">IiiiiHB", 8, 0, 0, n, n, 8, 0) + pix
     vma = struct.pack(">iiiiI", 0, 0, n, n, 24) + struct.pack(">II", 1, len(chan)) + chan

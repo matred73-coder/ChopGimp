@@ -4956,7 +4956,7 @@ try:
         light, dark = sum(v > 230 for v in px) / len(px), sum(v < 25 for v in px) / len(px)
         report(light > 0.3 and dark > 0.3, "Texture de papier : brosse en image, trame nette",
                "clair %.0f %%, foncé %.0f %%" % (light * 100, dark * 100))
-        report(pdb.procedure_exists("chopgimp-tool-presets-refresh"),
+        report(pdb.procedure_exists("chopgimp-brushes-refresh"),
                "Préréglages d'outils relus sans redémarrer")
         for k, d in made:
             shutil.rmtree(os.path.join(Gimp.directory(), k, d), ignore_errors=True)

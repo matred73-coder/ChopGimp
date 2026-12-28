@@ -183,13 +183,13 @@ def do_import(paths):
             one(p, label, res)
     if plain:
         copy_plain(plain, "Brosses importées", res)
-    # l'ordre compte : un préréglage cherche sa brosse, sa dynamique, son motif
-    for proc in ("gimp-brushes-refresh", "gimp-dynamics-refresh", "gimp-patterns-refresh"):
-        pdb_run(proc)
-    # absente avant la version qui apporte « Importer des brosses… » à la liste
-    res.reloaded = Gimp.get_pdb().procedure_exists("chopgimp-tool-presets-refresh")
+    # relit tout en gardant la brosse en cours et sa taille ; absente avant la 4.5.13
+    res.reloaded = Gimp.get_pdb().procedure_exists("chopgimp-brushes-refresh")
     if res.reloaded:
-        pdb_run("chopgimp-tool-presets-refresh")
+        pdb_run("chopgimp-brushes-refresh")
+    else:
+        for proc in ("gimp-brushes-refresh", "gimp-dynamics-refresh", "gimp-patterns-refresh"):
+            pdb_run(proc)
     Gimp.progress_end()
     return res
 
