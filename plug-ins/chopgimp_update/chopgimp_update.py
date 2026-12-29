@@ -8,12 +8,15 @@ Aide > Rechercher une mise à jour…
     (Releases de matred73-coder/ChopGimp). Si une nouvelle version existe :
     notes de version, puis « Mettre à jour » télécharge le paquet du
     système (Linux : ChopGimp-<version>.flatpak, Windows :
-    chopgimp-<version>-setup.exe), vérifie son empreinte SHA-256 quand la
-    Release la donne, et l'installe :
+    chopgimp-<version>-setup.exe, macOS : chopgimp-<version>-macos-arm64.dmg),
+    vérifie son empreinte SHA-256 (fichier SHA256SUMS de la Release, sinon
+    celle de GitHub ; sans empreinte, rien n'est installé), et l'installe :
       - Linux (Flatpak) : « flatpak install --bundle » sur le système
         (flatpak-spawn --host) ; à défaut, le paquet est ouvert par le
         gestionnaire de logiciels ;
-      - Windows : l'installateur est lancé.
+      - Windows : l'installateur est lancé ;
+      - macOS : l'image disque est ouverte (ChopGimp à glisser dans
+        Applications).
     ChopGimp doit ensuite être relancé.
 
 Au démarrage (appelé par ChopGimp, mode automatique) : au plus une fois par
@@ -26,6 +29,7 @@ Seule la page publique des Releases est lue : aucune donnée n'est envoyée.
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -99,20 +103,28 @@ def vtuple(v):
 
 
 def fetch_latest(timeout):
-    """La dernière Release : (version, notes, assets {nom: url}, page)."""
+    """La dernière Release : (version, notes, assets {nom: url}, page,
+    empreintes données par GitHub {nom: sha256})."""
     req = urllib.request.Request(API, headers={"User-Agent": UA,
                                                "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read().decode("utf-8"))
     assets = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
     return (data.get("tag_name", "").lstrip("v"), data.get("body") or "",
-            assets, data.get("html_url") or PAGE)
+            assets, data.get("html_url") or PAGE,
+            {a["name"]: a["digest"][7:].lower() for a in data.get("assets", [])
+             if (a.get("digest") or "").startswith("sha256:")})
 
 
 def platform_asset(assets, version):
     """Le paquet du système et le fichier d'empreintes qui va avec."""
     if sys.platform.startswith("win"):
         names = [n for n in assets if n.lower().endswith("-setup.exe")]
+        sums = [n for n in assets if n.upper().startswith("SHA256SUMS") and "flatpak" not in n.lower()]
+    elif sys.platform == "darwin":
+        # l'app est faite pour les puces Apple : pas de paquet pour un Mac Intel
+        names = [n for n in assets if n.lower().endswith(".dmg") and
+                 ("arm64" not in n.lower() or platform.machine() == "arm64")]
         sums = [n for n in assets if n.upper().startswith("SHA256SUMS") and "flatpak" not in n.lower()]
     else:
         names = [n for n in assets if n.lower().endswith(".flatpak")]
@@ -126,12 +138,14 @@ def in_flatpak():
 
 
 def flatpak_installation():
-    """« --user » ou « --system », selon l'installation de ChopGimp."""
+    """« --user » ou « --system », selon l'installation de ChopGimp (et pas
+    celle de l'environnement GNOME, souvent sur le système)."""
     try:
         with open("/.flatpak-info", encoding="utf-8") as f:
-            info = f.read()
-        if "/var/lib/flatpak" in info:
-            return "--system"
+            for line in f:
+                if line.startswith("app-path="):
+                    path = line.partition("=")[2].strip()
+                    return "--system" if path.startswith("/var/lib/flatpak/") else "--user"
     except OSError:
         pass
     return "--user"
@@ -145,9 +159,11 @@ def _pump():
 
 
 class UpdateDialog:
-    def __init__(self, current, latest=None, notes="", assets=None, page=PAGE, error=None):
+    def __init__(self, current, latest=None, notes="", assets=None, page=PAGE, error=None,
+                 digests=None):
         GimpUi.init(PROC)
         self.current, self.latest, self.assets, self.page = current, latest, assets or {}, page
+        self.digests = digests or {}
         self.kf = _load_settings()
 
         self.dialog = GimpUi.Dialog(title="Mise à jour de ChopGimp", role=PROC)
@@ -254,18 +270,20 @@ class UpdateDialog:
         os.replace(dest + ".part", dest)
 
     def check_sum(self, path, sums_name):
-        if not sums_name:
-            return True
-        req = urllib.request.Request(self.assets[sums_name], headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            sums = r.read().decode("utf-8", "replace")
+        """Vrai / faux ; None : aucune empreinte pour ce fichier."""
+        sums = ""
+        if sums_name:
+            req = urllib.request.Request(self.assets[sums_name], headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                sums = r.read().decode("utf-8", "replace")
         want = None
         for line in sums.splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[-1].lstrip("*") == os.path.basename(path):
                 want = parts[0].lower()
+        want = want or self.digests.get(os.path.basename(path))
         if not want:
-            return True
+            return None
         h = hashlib.sha256()
         with open(path, "rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):
@@ -281,11 +299,22 @@ class UpdateDialog:
             self._say("Téléchargement de %s…" % name)
             self.download(self.assets[name], path)
             self._say("Vérification du fichier…")
-            if not self.check_sum(path, sums):
+            good = self.check_sum(path, sums)
+            if good is None:
+                os.remove(path)
+                self._say("Cette version ne donne pas l'empreinte SHA-256 de %s : le fichier ne peut "
+                          "pas être vérifié, il n'est pas installé. Utilisez « Voir la page »." % name)
+                return False
+            if not good:
                 os.remove(path)
                 self._say("Le fichier téléchargé est abîmé (empreinte différente) : réessayez.")
                 return False
         except Exception as e:                       # réseau, disque
+            for rest in (path, path + ".part"):      # jamais de paquet non vérifié gardé
+                try:
+                    os.remove(rest)
+                except OSError:
+                    pass
             self._say("Le téléchargement a échoué : %s" % e)
             return False
 
@@ -298,6 +327,16 @@ class UpdateDialog:
                 return True
             except OSError as e:
                 self._say("Impossible de lancer l'installateur : %s\n%s" % (e, path))
+                return False
+
+        if sys.platform == "darwin":
+            try:
+                subprocess.run(["open", path], check=True, timeout=60)
+                self._say("L'image disque est ouverte : fermez ChopGimp, puis glissez-le dans "
+                          "Applications pour remplacer l'ancienne version.")
+                return True
+            except (OSError, subprocess.SubprocessError) as e:
+                self._say("Impossible d'ouvrir l'image disque : %s\n%s" % (e, path))
                 return False
 
         if in_flatpak():
@@ -322,7 +361,8 @@ class UpdateDialog:
                 return True
             except GLib.Error:
                 pass
-            self._say("Installez le paquet téléchargé avec :\nflatpak install --user %s" % path)
+            self._say("Installez le paquet téléchargé avec :\nflatpak install %s %s"
+                      % (flatpak_installation(), path))
             return False
 
         self._say("Paquet téléchargé : %s" % path)
@@ -344,20 +384,20 @@ def check(automatic):
         kf.set_int64("update", "last-check", now)
         _save(kf)
         try:
-            latest, notes, assets, page = fetch_latest(timeout=6)
+            latest, notes, assets, page, digests = fetch_latest(timeout=6)
         except Exception:
             return                                   # hors ligne : rien à dire
         if vtuple(latest) <= vtuple(current):
             return
-        UpdateDialog(current, latest, notes, assets, page).run()
+        UpdateDialog(current, latest, notes, assets, page, digests=digests).run()
         return
 
     try:
-        latest, notes, assets, page = fetch_latest(timeout=15)
+        latest, notes, assets, page, digests = fetch_latest(timeout=15)
     except Exception as e:
         UpdateDialog(current, error=str(e)).run()
         return
-    UpdateDialog(current, latest, notes, assets, page).run()
+    UpdateDialog(current, latest, notes, assets, page, digests=digests).run()
 
 
 class ChopGimpUpdate(Gimp.PlugIn):

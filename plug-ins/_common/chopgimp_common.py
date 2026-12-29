@@ -15,8 +15,13 @@ plug-in étant dans sys.path quand GIMP le lance, on l'importe simplement :
   parasite_*                parasites (texte, JSON) lus et écrits
   copy_vector_style         style complet d'un calque vectoriel
   remove_layer_and_paths    retirer un calque sans laisser de chemin orphelin
+  vobjects_edit_paths       refaire les tracés d'un calque à plusieurs objets
+  no_leftovers              rien d'ajouté ne reste si le bloc échoue
+  free_path                 nom de fichier libre dans un dossier d'export
 """
+import contextlib
 import json
+import os
 
 import gi
 gi.require_version("Gimp", "3.0")
@@ -93,7 +98,162 @@ def vobjects_query(image, layer, query):
     return None if res is None else res.index(1)
 
 
+def _mat_mul(a, b):
+    """b puis a (matrices « a b c d e f » du SVG)."""
+    return (a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
+            a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
+            a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5])
+
+
+def _mat_points(m, pts):
+    out = []
+    for x, y in zip(pts[0::2], pts[1::2]):
+        out += [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
+    return out
+
+
+def _d_strokes(d):
+    """« d » du XML des objets (M, C et Z absolus) → [(points de contrôle
+    entrée-ancre-sortie, fermé)]. ValueError : autre forme."""
+    out = []
+    for sub in d.split("M")[1:]:
+        closed = sub.rstrip().endswith("Z")
+        v = [float(t) for t in sub.replace("Z", " ").replace("C", " ").split()]
+        if len(v) < 2 or (len(v) - 2) % 6:
+            raise ValueError("tracé inattendu")
+        pts = v[:2] + v
+        if closed and len(v) > 2:       # la dernière courbe revient au départ
+            pts = pts[-4:-2] + pts[2:-4]
+        else:
+            pts = pts + v[-2:]
+        out.append((pts, closed))
+    return out
+
+
+def _strokes_d(strokes):
+    out = []
+    for pts, closed in strokes:
+        num = ["%.9g" % v for v in pts]
+        n = len(num) // 6
+        s = "M %s %s" % tuple(num[2:4])
+        for k in range(1, n):
+            s += " C " + " ".join(num[6 * k - 2:6 * k + 4])
+        if closed:
+            s += " C %s Z" % " ".join(num[-2:] + num[:4])
+        out.append(s)
+    return " ".join(out)
+
+
+def vobjects_edit_paths(image, layer, func, local=False):
+    """Refait les tracés d'un calque à plusieurs objets, sur place : chaque
+    objet garde son style, ses effets et son nom.
+    func(chemin inséré, élément XML, forme de découpe ?) → chemin résultat
+    (pas inséré), le même chemin (inchangé) ou None (tracé vide : objet
+    retiré). Coordonnées de l'image, ou de l'objet avec local.
+    → None : calque à un seul objet simple (l'appelant fait comme avant),
+    sinon le nombre d'objets restants (0 : rien n'est changé)."""
+    import xml.etree.ElementTree as ET
+    res = pdb_call("chopgimp-vobjects-get-xml", layer=layer)
+    try:
+        root = ET.fromstring(res.index(1))
+        top = root.find("group")
+        paths = list(top.iter("path"))
+        if len(paths) < 2 and not any(e.tag in ("lpe", "rfx", "group") or
+                                      e.get("type", "color") not in ("color", "none")
+                                      for e in top.iter() if e is not top) and \
+                all(len(p.findall(k)) < 2 for p in paths for k in ("fill", "stroke")):
+            return None
+        strokes = {p: _d_strokes(p.get("d") or "") for p in paths}
+    except Exception:           # objets indisponibles
+        return None
+    left = 0
+
+    def edit(parent, m):
+        nonlocal left
+        kids = parent.findall("path") + parent.findall("group")
+        last = [e for e in parent if e.tag in ("path", "group")][-1:]
+        for e in kids:
+            t = e.get("transform")
+            wm = _mat_mul(m, tuple(float(v) for v in t.split())) if t else m
+            if e.tag == "group":
+                edit(e, wm)
+                continue
+            clip = parent.get("clip") == "1" and e is last[0]
+            k = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if local else wm
+            det = k[0] * k[3] - k[1] * k[2]
+            if abs(det) < 1e-12 or not strokes[e]:
+                left += 1
+                continue
+            src = Gimp.Path.new(image, e.get("name") or "Tracé")
+            for pts, closed in strokes[e]:
+                src.stroke_new_from_points(Gimp.PathStrokeType.BEZIER, _mat_points(k, pts), closed)
+            image.insert_path(src, None, -1)
+            new = None
+            try:
+                new = func(src, e, clip)
+                if new is not None and new is not src:
+                    image.insert_path(new, None, -1)
+                    inv = (k[3] / det, -k[1] / det, -k[2] / det, k[0] / det,
+                           (k[2] * k[5] - k[3] * k[4]) / det, (k[1] * k[4] - k[0] * k[5]) / det)
+                    done = []
+                    for sid in new.get_strokes():
+                        _t, pts, closed = new.stroke_get_points(sid)
+                        done.append((_mat_points(inv, pts), closed))
+                    e.set("d", _strokes_d(done))
+            finally:
+                image.remove_path(src)
+                if new is not None and new is not src:
+                    image.remove_path(new)
+            if new is None or not e.get("d"):
+                if clip:                # sans sa découpe, le groupe montrerait tout
+                    e.set("d", _strokes_d(strokes[e]))
+                else:
+                    parent.remove(e)
+                    continue
+            e.attrib.pop("d-effective", None)
+            left += 1
+
+    edit(top, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+    if left:
+        for g in top.iter("group"):     # une occurrence modifiée n'en est plus une
+            g.attrib.pop("symbol", None)
+        res = pdb_call("chopgimp-vobjects-set-xml", layer=layer,
+                       xml=ET.tostring(root, encoding="unicode"))
+        if res is None or not res.index(1):
+            raise RuntimeError("les objets vectoriels n'ont pas pu être remplacés")
+    return left
+
+
+# ─── fichiers ───────────────────────────────────────────────────────────
+
+def free_path(folder, stem, ext):
+    """Chemin qui n'existe pas encore : un original n'est jamais écrasé."""
+    path, i = os.path.join(folder, "%s.%s" % (stem, ext)), 2
+    while os.path.lexists(path):
+        path = os.path.join(folder, "%s (%d).%s" % (stem, i, ext))
+        i += 1
+    return path
+
+
 # ─── calques ────────────────────────────────────────────────────────────
+
+@contextlib.contextmanager
+def no_leftovers(image):
+    """Si le bloc échoue, retire les calques et tracés qu'il a ajoutés. Les
+    originaux ne doivent être retirés qu'à la fin du bloc."""
+    layers = {l.get_id() for l in walk_layers(image.get_layers())}
+    paths = {p.get_id() for p in image.get_paths()}
+    try:
+        yield
+    except Exception:
+        for l in list(walk_layers(image.get_layers())):
+            if l.get_id() not in layers and l.is_valid():
+                image.remove_layer(l)
+        for p in image.get_paths():
+            if p.get_id() not in paths:
+                image.remove_path(p)
+        raise
+
 
 def walk_layers(layers):
     """Chaque calque, puis le contenu des groupes (profondeur d'abord)."""

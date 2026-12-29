@@ -7,111 +7,116 @@ gi.require_version('Gimp', '3.0')
 from gi.repository import Gimp
 gi.require_version('GimpUi', '3.0')
 from gi.repository import GimpUi
+gi.require_version('Gegl', '0.4')
+from gi.repository import Gegl
 from gi.repository import GObject, GLib
-import sys, os, tempfile, subprocess
+import sys, os
+
+MAX_PAGES = 350   # limite de file-pdf-export-multi
+
+
+def free_path(path):
+    """Chemin libre : « nom (2).ext » si le fichier existe (jamais écrasé)."""
+    base, ext = os.path.splitext(path)
+    i = 2
+    while os.path.lexists(path):
+        path = "%s (%d)%s" % (base, i, ext)
+        i += 1
+    return path
+
+
+def _failure(procedure, status, message):
+    return procedure.new_return_values(status, GLib.Error(message))
+
+
+def build_pages(image):
+    """Une image aplatie sur fond blanc par calque racine visible, du bas vers le haut.
+
+    → (pages, noms des calques en échec) ; l'appelant supprime les pages."""
+    pages, failed = [], []
+    layers = image.get_layers()
+    for i in reversed(range(len(layers))):
+        if not layers[i].get_visible():
+            continue
+        page = image.duplicate()
+        try:
+            # par position : deux calques peuvent porter le même nom
+            for j, layer in enumerate(page.get_layers()):
+                layer.set_visible(j == i)
+            if page.flatten() is None:
+                raise RuntimeError("aplatissement impossible")
+            pages.append(page)
+        except Exception:
+            page.delete()
+            failed.append(layers[i].get_name())
+    return pages, failed
+
+
+def write_pdf(pages, path):
+    """Écrit les pages dans un seul PDF → None, ou le message d'erreur."""
+    pdb = Gimp.get_pdb()
+    proc = pdb.lookup_procedure("file-pdf-export-multi")
+    if proc is None:
+        return "l'export PDF de GIMP est absent"
+    cfg = proc.create_config()
+    cfg.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
+    cfg.set_core_object_array("images", pages)
+    cfg.set_property("uri", GLib.filename_to_uri(path, None))
+    result = proc.run(cfg)
+    error = None
+    if result.index(0) != Gimp.PDBStatusType.SUCCESS:
+        error = pdb.get_last_error() or "erreur inconnue"
+    elif not os.path.isfile(path) or os.path.getsize(path) == 0:
+        error = "aucun fichier écrit"
+    if error and os.path.isfile(path):
+        os.unlink(path)   # chemin libre avant l'export : c'est notre fichier incomplet
+    return error
 
 
 def pdf_export_run(procedure, run_mode, image, drawables, config, data):
     if run_mode == Gimp.RunMode.INTERACTIVE:
         GimpUi.init("multi_page_pdf")
-        dialog = GimpUi.ProcedureDialog.new(procedure, config, "Export Multi-Page PDF")
+        dialog = GimpUi.ProcedureDialog.new(procedure, config, "Exporter un PDF multi-pages")
         dialog.fill(None)
         if not dialog.run():
             dialog.destroy()
             return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
         dialog.destroy()
 
-    output_path = config.get_property("output-file")
-    if not output_path:
-        output_path = os.path.expanduser("~/output.pdf")
+    output_path = (config.get_property("output-file") or "").strip() or "~/output.pdf"
+    output_path = os.path.abspath(os.path.expanduser(output_path))
+    if not os.path.isdir(os.path.dirname(output_path)):
+        return _failure(procedure, Gimp.PDBStatusType.EXECUTION_ERROR,
+                        f"Le dossier n'existe pas : {os.path.dirname(output_path)}")
 
+    n_pages = sum(1 for layer in image.get_layers() if layer.get_visible())
+    if n_pages == 0:
+        return _failure(procedure, Gimp.PDBStatusType.EXECUTION_ERROR,
+                        "Aucun calque visible à exporter.")
+    if n_pages > MAX_PAGES:
+        return _failure(procedure, Gimp.PDBStatusType.EXECUTION_ERROR,
+                        f"Trop de pages : {n_pages} calques visibles, {MAX_PAGES} au plus.")
+
+    pages = []
     Gimp.context_push()
-    image.undo_group_start()
-
-    pdb = Gimp.get_pdb()
-    layers = image.get_layers()
-
-    if not layers:
-        Gimp.message("No layers found.")
-        image.undo_group_end()
+    try:
+        Gimp.context_set_background(Gegl.Color.new("white"))
+        pages, failed = build_pages(image)
+        output_path = free_path(output_path)
+        error = write_pdf(pages, output_path) if pages else "aucune page n'a pu être préparée"
+    finally:
+        for page in pages:
+            page.delete()
         Gimp.context_pop()
-        return procedure.new_return_values(Gimp.PDBStatusType.CALLING_ERROR, GLib.Error())
 
-    # Export each top-level layer as a temporary image then combine
-    temp_dir = tempfile.mkdtemp(prefix="photogimp_pdf_")
-    page_files = []
+    if error:
+        return _failure(procedure, Gimp.PDBStatusType.EXECUTION_ERROR,
+                        f"PDF non exporté : {error}")
 
-    for i, layer in enumerate(reversed(layers)):  # bottom to top = page order
-        if not layer.get_visible():
-            continue
-
-        # Duplicate image, flatten to this layer only
-        temp_image = image.duplicate()
-        # Hide all layers except current one
-        for tl in temp_image.get_layers():
-            tl.set_visible(tl.get_name() == layer.get_name())
-
-        temp_image.flatten()
-        flat_layer = temp_image.get_active_drawable()
-
-        # Export as temporary PDF page
-        page_path = os.path.join(temp_dir, f"page_{i:04d}.pdf")
-        pdb.run_procedure("file-pdf-export", [
-            GObject.Value(Gimp.RunMode, Gimp.RunMode.NONINTERACTIVE),
-            GObject.Value(Gimp.Image, temp_image),
-            GObject.Value(GObject.TYPE_INT, 1),
-            GObject.Value(Gimp.ObjectArray, [flat_layer]),
-            GObject.Value(GLib.File, GLib.File.new_for_path(page_path)),
-        ])
-        page_files.append(page_path)
-        temp_image.delete()
-
-    # Try to merge PDFs
-    if page_files:
-        merged = False
-
-        # Try pdfunite (poppler)
-        try:
-            subprocess.run(["pdfunite"] + page_files + [output_path],
-                          check=True, capture_output=True)
-            merged = True
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            pass
-
-        # Try qpdf
-        if not merged:
-            try:
-                subprocess.run(["qpdf", "--empty", "--pages"] + page_files + ["--", output_path],
-                              check=True, capture_output=True)
-                merged = True
-            except (FileNotFoundError, subprocess.CalledProcessError):
-                pass
-
-        if not merged and len(page_files) == 1:
-            import shutil
-            shutil.copy2(page_files[0], output_path)
-            merged = True
-
-        # Cleanup temp files
-        for f in page_files:
-            try:
-                os.unlink(f)
-            except OSError:
-                pass
-        try:
-            os.rmdir(temp_dir)
-        except OSError:
-            pass
-
-        if merged:
-            Gimp.message(f"PDF exported: {output_path}\n({len(page_files)} pages)")
-        else:
-            Gimp.message(f"Individual pages saved in {temp_dir}\n"
-                        f"Install 'pdfunite' or 'qpdf' to merge automatically.\n"
-                        f"  sudo apt install poppler-utils")
-
-    image.undo_group_end()
-    Gimp.context_pop()
+    message = f"PDF exporté : {output_path}\n({len(pages)} page(s))"
+    if failed:
+        message += "\nCalques non exportés : " + ", ".join(failed)
+    Gimp.message(message)
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 
@@ -123,6 +128,7 @@ class MultiPagePdf(Gimp.PlugIn):
         return False
 
     def do_create_procedure(self, name):
+        Gegl.init(None)
         procedure = Gimp.ImageProcedure.new(self, name, Gimp.PDBProcType.PLUGIN, pdf_export_run, None)
         procedure.set_menu_label("Exporter PDF multi-pages...")
         procedure.set_icon_name("document-save")

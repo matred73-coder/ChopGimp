@@ -24,7 +24,8 @@ from gi.repository import Gimp, GimpUi, GLib, GObject, Gtk
 
 from chopgimp_common import (ok, fail, pdb_call as call, copy_vector_style,
                              get_parasite_text, set_parasite_text, walk_layers, dialog_box, vbox,
-                             spin_scale, form_grid, vobjects_command, vobjects_query)
+                             spin_scale, form_grid, vobjects_command, vobjects_query,
+                             vobjects_edit_paths, no_leftovers)
 
 AUTHOR = "ChopGimp"
 YEAR = "2026"
@@ -101,6 +102,11 @@ PF_OPS = {"chopgimp-pathfinder-union": 0, "chopgimp-pathfinder-minus": 1,
 
 
 def pathfinder(image, drawables, op):
+    with no_leftovers(image):
+        return _pathfinder(image, drawables, op)
+
+
+def _pathfinder(image, drawables, op):
     # ChopGimp 3.27 (lot V2) : sur les objets sélectionnés d'un calque
     # vectoriel à plusieurs objets (procédure de GIMP, une étape d'annulation)
     res = call("chopgimp-vobjects-pathfinder", image=image, operation=op)
@@ -193,6 +199,52 @@ def replace_layer_path(image, layer, path, name=None):
     return nl
 
 
+def contour_objects(image, layer, name, A):
+    """Contours sur un calque à plusieurs objets : chacun garde son style.
+    → None (un seul objet simple : comme avant), sinon le nombre d'objets."""
+    def one(path, e, clip):
+        if name == "chopgimp-contour-close":
+            newp = Gimp.Path.new(image, path.get_name())
+            for sid in path.get_strokes():
+                t, pts, _closed = path.stroke_get_points(sid)
+                newp.stroke_new_from_points(t, pts, True)
+            return newp
+        if name == "chopgimp-contour-outline":
+            if clip:
+                return path
+            strokes = [s for s in e.findall("stroke") if s.get("type") != "none"]
+            width = max(float(s.get("width", "1")) for s in strokes) if strokes else A("width")
+            res = call("chopgimp-path-outline", path=path, width=width, join=int(A("join")),
+                       cap=int(A("cap")))
+            if res and res.index(1) and strokes:
+                # le contour devient une forme pleine de sa couleur
+                fill = {k: v for k, v in strokes[-1].attrib.items()
+                        if k not in ("width", "follow-fill", "align", "cap", "join", "miter", "dash", "dash-offset",
+                                     "profile", "stroke-gradient") and not k.startswith("arrow")}
+                kids = list(strokes[-1])
+                pos = list(e).index((e.findall("fill") + e.findall("stroke"))[0])
+                for old in e.findall("fill") + e.findall("stroke"):
+                    e.remove(old)
+                new = e.makeelement("fill", fill)
+                new.extend(kids)
+                e.insert(pos, new)
+                e.set("fill-rule", "nonzero")
+        elif name == "chopgimp-contour-offset":
+            res = call("chopgimp-path-offset", path=path, distance=A("distance"), join=int(A("join")))
+        elif name == "chopgimp-contour-simplify":
+            res = call("chopgimp-path-simplify", path=path, tolerance=A("tolerance"))
+        elif name == "chopgimp-contour-round":
+            res = call("chopgimp-path-round-corners", path=path, radius=A("radius"),
+                       **{"selected-only": False})
+        else:
+            res = call("chopgimp-path-reverse", path=path)
+        if res is None:
+            raise RuntimeError("le calcul a échoué pour « %s »" % path.get_name())
+        return res.index(1)
+    # l'épaisseur d'un contour suit la transformation de son objet
+    return vobjects_edit_paths(image, layer, one, local=name == "chopgimp-contour-outline")
+
+
 def contour(image, drawables, name, A):
     layers = vector_layers(drawables)
     if not layers:
@@ -205,6 +257,16 @@ def contour(image, drawables, name, A):
 
     results, report = [], []
     for path, layer in items:
+        if layer:
+            try:
+                n = contour_objects(image, layer, name, A)
+            except RuntimeError as e:
+                return "Contours : %s." % e
+            if n == 0:
+                return "Le résultat est vide."
+            if n:
+                results.append(layer)
+                continue
         if name == "chopgimp-contour-offset":
             res = call("chopgimp-path-offset", path=path, distance=A("distance"), join=int(A("join")))
         elif name == "chopgimp-contour-outline":
@@ -328,6 +390,13 @@ EFFECTS = [
     ("round", "Coins arrondis", [("radius", "Rayon", 0, 1000, 12)], False),
 ]
 EFFECT_BY_KEY = {e[0]: e for e in EFFECTS}
+# faits ailleurs (Objet > Distorsion, poignées d'angle) : gardés tels quels,
+# sans réglages ici
+OTHER_EFFECTS = {"distort": "Distorsion", "corners": "Angles dynamiques"}
+
+
+def effect_def(key):
+    return EFFECT_BY_KEY.get(key) or (key, OTHER_EFFECTS.get(key, key), [], False)
 
 
 # 4.5.0 : les effets vivants sont ceux des OBJETS sélectionnés (tous les
@@ -364,7 +433,7 @@ def read_lpe(layer, image=None):
     groups = sorted(kf.get_groups()[0], key=lambda g: int(g) if g.isdigit() else 0)
     for g in groups:
         e = {k: kf.get_value(g, k) for k in kf.get_keys(g)[0]}
-        if "type" in e and e["type"] in EFFECT_BY_KEY:
+        if "type" in e:
             out.append(e)
     return out
 
@@ -389,9 +458,23 @@ def write_lpe(layer, effects, image=None):
     Gimp.displays_flush()
 
 
+def restore_lpe(layer, original, before, image):
+    """« Annuler » : rien si rien n'a changé, sinon l'état d'ouverture."""
+    if before:
+        now = call("chopgimp-vobjects-get-xml", layer=layer)
+        if now is not None and now.index(1) != before:
+            call("chopgimp-vobjects-set-xml", layer=layer, xml=before)
+            Gimp.displays_flush()
+    elif read_lpe(layer, image) != original:
+        write_lpe(layer, original, image)
+
+
 def effects_dialog(image, layer):
     GimpUi.init("chopgimp_vector")
     objects = objects_mode(image, layer)
+    # les objets tels quels : « Annuler » rend à chacun ses propres effets
+    before = call("chopgimp-vobjects-get-xml", layer=layer) if objects else None
+    before = before.index(1) if before is not None else None
     original = read_lpe(layer, image)
     effects = [dict(e) for e in original]
     # réglages de fond / contour que « Ajouter l'effet » peut modifier
@@ -445,7 +528,7 @@ def effects_dialog(image, layer):
         for child in listbox.get_children():
             listbox.remove(child)
         for idx, e in enumerate(effects):
-            key, label, params, _ = EFFECT_BY_KEY[e["type"]]
+            key, label, params, _ = effect_def(e["type"])
             # cadre GIMP : titre = case « effet actif » + boutons d'ordre
             inner = vbox()
             on = Gtk.CheckButton()
@@ -547,8 +630,11 @@ def effects_dialog(image, layer):
         layer.set_enable_fill(style[0])
         layer.set_fill_color(style[1])
         layer.set_enable_stroke(style[2])
-    # (avec les objets, Annuler : l'étape d'annulation de la fenêtre défait tout)
-    write_lpe(layer, effects if resp == Gtk.ResponseType.OK else original, image)
+    if resp == Gtk.ResponseType.OK:
+        if read_lpe(layer, image) != effects:
+            write_lpe(layer, effects, image)
+    else:
+        restore_lpe(layer, original, before, image)
     dialog.destroy()
 
 

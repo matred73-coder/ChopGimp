@@ -28,6 +28,7 @@ Limites du lecteur (le PDF vient toujours de cairo) : table xref classique
 intermédiaire est restreint à 1.4), filtres FlateDecode ou aucun.
 """
 import json
+import os
 import re
 import zlib
 
@@ -547,6 +548,13 @@ def make_layers(src_bytes, spec):
 def make_layers_file(src_path, dst_path, spec):
     with open(src_path, "rb") as f:
         data = make_layers(f.read(), spec)
-    with open(dst_path, "wb") as f:
-        f.write(data)
+    part = dst_path + ".part"           # disque plein : pas de PDF tronqué
+    try:
+        with open(part, "wb") as f:
+            f.write(data)
+        os.replace(part, dst_path)
+    except OSError:
+        if os.path.exists(part):
+            os.unlink(part)
+        raise
     return True

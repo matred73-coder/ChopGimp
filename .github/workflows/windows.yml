@@ -132,16 +132,26 @@ jobs:
         run: |
           Start-Transcript -Append -Path "$env:RUNNER_TEMP\steps.log" | Out-Null
           Set-Location $env:ROOT
+          # 4.5.13 : une étiquette peut être déplacée : révision attendue vérifiée
+          function verify ($repo, $commit) {
+            $head = git -C $repo rev-parse HEAD
+            if ($head -ne $commit) { Write-Host "::error::$repo : révision $head au lieu de $commit"; exit 1 }
+          }
           function apply_dir ($repo, $dir) {
             foreach ($p in Get-ChildItem "$env:GITHUB_WORKSPACE\patches\$dir\*.patch" -ErrorAction SilentlyContinue | Sort-Object Name) {
               git -C $repo apply -v $p.FullName; if ($LASTEXITCODE) { exit 1 }
             }
           }
           git clone --depth 1 --branch BABL_0_1_128 https://gitlab.gnome.org/GNOME/babl.git; if ($LASTEXITCODE) { exit 1 }
+          verify babl '4abcea43550699e0c93e6f154c44d68822e62753'
           apply_dir babl babl-0.1.128
           git clone --depth 1 --branch GEGL_0_4_72 https://gitlab.gnome.org/GNOME/gegl.git; if ($LASTEXITCODE) { exit 1 }
+          verify gegl '02096df3c53f95970c4347a57b43ee571c78a968'
           apply_dir gegl gegl-0.4.72
+          # 4.5.13 : gegl:paint-select, sans quoi l'outil Sélection rapide n'existe pas
+          python "$env:GITHUB_WORKSPACE\tools\gegl_paint_select.py" gegl; if ($LASTEXITCODE) { exit 1 }
           git clone --depth 1 --branch GIMP_3_2_8 --recurse-submodules https://gitlab.gnome.org/GNOME/gimp.git; if ($LASTEXITCODE) { exit 1 }
+          verify gimp '7addd2b77efb798bbdc4d2fb082e786a48478ced'
           # comme le Flatpak : gimp-data est un sous-module, « git am » n'y
           # applique pas gimp.ico (patch 0045) — windows_branding.py ico le refait
           $patches = Get-ChildItem "$env:GITHUB_WORKSPACE\patches\gimp-3.2.8\*.patch" | Sort-Object Name | ForEach-Object FullName
@@ -150,18 +160,19 @@ jobs:
 
       # 4.5.4 : 1_build-deps-msys2.ps1 interroge l'API GitHub sans jeton pour
       # trouver win_flex_bison ; sur les machines partagées, le quota anonyme est
-      # souvent épuisé (« API rate limit exceeded »). On l'installe avant, avec
-      # le jeton du workflow : le script le trouve et ne fait plus l'appel.
-      - name: win_flex_bison (API GitHub authentifiée)
+      # souvent épuisé (« API rate limit exceeded »). On l'installe avant : le
+      # script le trouve et ne fait plus l'appel. 4.5.13 : version et empreinte
+      # fixées.
+      - name: win_flex_bison 2.5.25
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           Start-Transcript -Append -Path "$env:RUNNER_TEMP\steps.log" | Out-Null
-          $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $tag = (Invoke-RestMethod -Headers $h 'https://api.github.com/repos/lexxmark/winflexbison/releases/latest').tag_name -replace 'v',''
+          $tag = '2.5.25'
           $zip = "$env:RUNNER_TEMP\winflexbison.zip"
           Invoke-WebRequest "https://github.com/lexxmark/winflexbison/releases/download/v$tag/win_flex_bison-$tag.zip" -UseBasicParsing -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '8d324b62be33604b2c45ad1dd34ab93d722534448f55a16ca7292de32b6ac135') {
+            Write-Host '::error::win_flex_bison : empreinte inattendue'; exit 1
+          }
           Expand-Archive $zip "$env:ROOT\winflexbison" -Force
           "$env:ROOT\winflexbison" >> $env:GITHUB_PATH
           Write-Host "win_flex_bison $tag"
@@ -177,6 +188,9 @@ jobs:
           Set-Location "$env:ROOT\gimp"
           .\build\windows\1_build-deps-msys2.ps1
           if (-not $?) { exit 1 }
+          if (-not (Test-Path "$env:ROOT\_install\lib\gegl-0.4\paint-select.dll")) {
+            Write-Host '::error::GEGL sans paint-select (outil Sélection rapide)'; exit 1
+          }
           if (Test-Path "$env:ROOT\winflexbison") { "$env:ROOT\winflexbison" >> $env:GITHUB_PATH }
 
       # ── Annexe « moteur vectoriel d'Inkscape » du guide (même commit que le Flatpak)
@@ -289,6 +303,8 @@ jobs:
           export PYTHONUTF8=1
           cd "$(cygpath -u "$GITHUB_WORKSPACE")"
           sh tools/install_data.sh /c/gimpshop/gimp/gimp-clang64
+          # 4.5.13 : profil CMJN, polices BD et brosses libres, comme le Flatpak
+          python tools/install_extras.py "$(cygpath -m /c/gimpshop/gimp/gimp-clang64)"
 
       # ── Commit 0373a10 (autre session) : DLL chargées à l'exécution
       - name: Compléments du dossier autonome (windows_bundle_extras.py)
@@ -401,4 +417,20 @@ jobs:
         with:
           files: C:/gimpshop/out/*
           fail_on_unmatched_files: true
-          make_latest: true
+          make_latest: false
+
+      # 4.5.13 : « Latest » seulement quand le Flatpak ET Windows sont là : la
+      # mise à jour intégrée ne voit pas une Release à moitié publiée. La
+      # dernière des deux chaînes à finir la marque.
+      - name: Marquer la Release « Latest » si elle est complète
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          echo "$names"
+          for p in '\.flatpak$' '-setup\.exe$' '\.zip$' '^SHA256SUMS-flatpak\.txt$' '^SHA256SUMS\.txt$'; do
+            grep -qE -- "$p" <<< "$names" || { echo "pas encore complète ($p absent)"; exit 0; }
+          done
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest

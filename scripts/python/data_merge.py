@@ -16,7 +16,10 @@ from gi.repository import GObject
 from gi.repository import GLib
 from gi.repository import Gio
 import csv
+import html
+import io
 import os
+import re
 import sys
 
 def N_(message): return message
@@ -24,7 +27,7 @@ def _(message): return GLib.dgettext(None, message)
 
 
 def _find_text_layers(image, layer=None):
-    """Recursively find all text layers in the image, return dict {name: layer}."""
+    """Recursively find all text layers in the image, return dict {name: [layers]}."""
     result = {}
     if layer is None:
         children = image.get_layers()
@@ -36,10 +39,83 @@ def _find_text_layers(image, layer=None):
 
     for child in children:
         if child.is_group():
-            result.update(_find_text_layers(image, child))
+            for name, layers in _find_text_layers(image, child).items():
+                result.setdefault(name, []).extend(layers)
         elif child.is_text_layer():
-            result[child.get_name()] = child
+            result.setdefault(child.get_name(), []).append(child)
     return result
+
+
+def free_path(path):
+    """Chemin libre : « nom (2).ext » si le fichier existe (jamais écrasé)."""
+    base, ext = os.path.splitext(path)
+    i = 2
+    while os.path.lexists(path):
+        path = "%s (%d)%s" % (base, i, ext)
+        i += 1
+    return path
+
+
+def read_csv(path):
+    """→ (en-têtes, lignes). Virgule, point-virgule (Excel français) ou tabulation ;
+    UTF-8, sinon Windows-1252."""
+    with open(path, 'rb') as f:
+        raw = f.read()
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = raw.decode('cp1252', errors='replace')
+    first_line = text.split('\n', 1)[0]
+    delimiter = max(',;\t', key=first_line.count)
+    reader = csv.DictReader(io.StringIO(text, newline=''), delimiter=delimiter)
+    headers = [(h or '').strip() for h in reader.fieldnames or []]
+    reader.fieldnames = headers
+    rows = [row for row in reader
+            if any(isinstance(v, str) and v.strip() for v in row.values())]
+    return [h for h in headers if h], rows
+
+
+def replace_text(layer, value):
+    """Remplace le texte ; un style posé sur tout le texte est gardé."""
+    markup = layer.get_markup()
+    styled = re.fullmatch(r'<markup>((?:<[^/][^>]*>)+)[^<]*((?:</[^>]+>)+)</markup>',
+                          (markup or '').strip())
+    if styled and value:
+        ok = layer.set_markup('<markup>%s%s%s</markup>'
+                              % (styled[1], html.escape(value, quote=False), styled[2]))
+    else:
+        ok = layer.set_text(value)
+    if not ok:
+        raise RuntimeError(f"texte du calque « {layer.get_name()} » non modifiable")
+
+
+def export_row(image, headers, row, out_path, name, fmt, jpeg_quality):
+    """Exporte une ligne du CSV → le chemin écrit ; lève une exception en cas d'échec."""
+    export_img = image.duplicate()
+    try:
+        text_layers = _find_text_layers(export_img)
+        for header in headers:
+            for layer in text_layers[header]:
+                replace_text(layer, row.get(header) or '')
+        if export_img.flatten() is None:
+            raise RuntimeError("aplatissement impossible")
+
+        ext = "png" if fmt == "png" else "jpg"
+        fpath = free_path(os.path.join(out_path, f"{name}.{ext}"))
+        pdb = Gimp.get_pdb()
+        proc = pdb.lookup_procedure('file-png-export' if fmt == "png" else 'file-jpeg-export')
+        pconfig = proc.create_config()
+        pconfig.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)
+        pconfig.set_property('image', export_img)
+        pconfig.set_property('file', Gio.File.new_for_path(fpath))
+        if fmt != "png":
+            pconfig.set_property('quality', jpeg_quality / 100.0)
+        result = proc.run(pconfig)
+        if result.index(0) != Gimp.PDBStatusType.SUCCESS or not os.path.isfile(fpath):
+            raise RuntimeError(pdb.get_last_error() or "export impossible")
+        return fpath
+    finally:
+        export_img.delete()
 
 
 def data_merge(procedure, run_mode, image, drawables, config, data):
@@ -85,10 +161,7 @@ def data_merge(procedure, run_mode, image, drawables, config, data):
 
     # Read CSV
     try:
-        with open(csv_path, 'r', encoding='utf-8-sig') as f:
-            reader = csv.DictReader(f)
-            headers = reader.fieldnames
-            rows = list(reader)
+        headers, rows = read_csv(csv_path)
     except Exception as e:
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
@@ -111,68 +184,27 @@ def data_merge(procedure, run_mode, image, drawables, config, data):
                 f"En-tetes CSV : {', '.join(headers)}\n"
                 f"Calques texte : {', '.join(text_layers.keys()) if text_layers else '(aucun)'}"))
 
-    pdb = Gimp.get_pdb()
-    Gimp.context_push()
+    prefix = (prefix or '').replace('/', '_').replace('\\', '_')
+    written, failed = [], []
+    for row_idx, row in enumerate(rows, 1):
+        # First column value as part of the name if available
+        value = row.get(headers[0]) or ''
+        safe_name = "".join(c if c.isalnum() or c in '-_ ' else '_' for c in value)[:60].strip()
+        row_name = f"{prefix}{safe_name}_{row_idx}" if safe_name else f"{prefix}{row_idx:04d}"
+        try:
+            written.append(export_row(image, matching_headers, row, out_path,
+                                      row_name, fmt, jpeg_quality))
+        except Exception as e:
+            failed.append(f"ligne {row_idx} ({row_name}) : {getattr(e, 'message', None) or e}")
 
-    # Store original text for restoration
-    original_texts = {}
-    for header in matching_headers:
-        layer = text_layers[header]
-        original_texts[header] = layer.get_text()
+    if not written:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error("Fusion de données : aucune image exportée.\n" + "\n".join(failed)))
 
-    for row_idx, row in enumerate(rows):
-        # Duplicate image for this row
-        export_img = image.duplicate()
-        export_text_layers = _find_text_layers(export_img)
-
-        # Replace text in matching layers
-        for header in matching_headers:
-            if header in export_text_layers:
-                layer = export_text_layers[header]
-                value = row.get(header, '')
-                layer.set_text(str(value))
-
-        # Flatten for export
-        export_img.flatten()
-        export_drawable = export_img.get_selected_drawables()[0]
-
-        # Build filename
-        row_name = prefix + str(row_idx + 1).zfill(4)
-        # Use first column value as part of name if available
-        first_col = headers[0]
-        if row.get(first_col):
-            safe_name = "".join(c if c.isalnum() or c in '-_ ' else '_'
-                                for c in str(row[first_col]))
-            row_name = f"{prefix}{safe_name}_{row_idx + 1}"
-
-        if fmt == "png":
-            fpath = os.path.join(out_path, f"{row_name}.png")
-            gfile = Gio.File.new_for_path(fpath)
-            proc = pdb.lookup_procedure('file-png-export')
-            pconfig = proc.create_config()
-            pconfig.set_property('image', export_img)
-            pconfig.set_property('file', gfile)
-            pconfig.set_property('drawables',
-                                 Gimp.ObjectArray.new(Gimp.Drawable, [export_drawable], False))
-            proc.run(pconfig)
-        else:
-            fpath = os.path.join(out_path, f"{row_name}.jpg")
-            gfile = Gio.File.new_for_path(fpath)
-            proc = pdb.lookup_procedure('file-jpeg-export')
-            pconfig = proc.create_config()
-            pconfig.set_property('image', export_img)
-            pconfig.set_property('file', gfile)
-            pconfig.set_property('drawables',
-                                 Gimp.ObjectArray.new(Gimp.Drawable, [export_drawable], False))
-            pconfig.set_property('quality', jpeg_quality / 100.0)
-            proc.run(pconfig)
-
-        export_img.delete()
-
-    Gimp.context_pop()
-    Gimp.displays_flush()
-
-    Gimp.message(f"Fusion de donnees terminee : {len(rows)} images exportees dans {out_path}")
+    details = "\nÉchecs :\n" + "\n".join(failed) if failed else ""
+    Gimp.message(f"Fusion de données terminée : {len(written)} image(s) sur {len(rows)} "
+                 f"exportée(s) dans {out_path}{details}")
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 

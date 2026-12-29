@@ -14,6 +14,11 @@ timeout 600 flatpak run --env=GIMP3_DIRECTORY=$D/cfg --env=SMOKE_OUT=$D/out.txt 
   --filesystem=$D --filesystem=$ROOT:ro \
   --command=gimp-console-3.2 $REF -i --batch-interpreter=python-fu-eval \
   -b "exec(open('$ROOT/tools/smoke_test.py').read())" > $D/log.txt 2>&1
+RC=$?
+# 4.5.13 : un plantage ou un arrêt au milieu n'est plus une réussite
+[ -f "$D/out.txt" ] || touch "$D/out.txt"
+[ "$RC" = 0 ] || echo "ÉCHEC  Suite de tests  ChopGimp s'est arrêté avec le code $RC (voir $D/log.txt)" >> $D/out.txt
+grep -aq "^FIN" $D/out.txt || echo "ÉCHEC  Suite de tests  interrompue avant la fin" >> $D/out.txt
 # 4.5.9 : arrêt de l'interface complète avec une image orpheline (banc sans écran)
 if [ -f "$D/tmp/orphelin-multi.xcf" ]; then
   QUIT_LOG=$D/quit.log bash "$ROOT/tools/dev/quit-test.sh" "$D/tmp/orphelin-multi.xcf" "$REF" >> $D/out.txt
@@ -34,5 +39,5 @@ if [ -f "$D/tmp/psd-tools.psd" ] && "$V/bin/python" -c "import psd_tools" 2>/dev
 else
   echo "ÉCHEC  psd-tools  lecteur indépendant indisponible ou PSD absent" >> $D/out.txt
 fi
-grep "^ÉCHEC" $D/out.txt; echo "OK: $(grep -c '^OK' $D/out.txt)  ÉCHEC: $(grep -c '^ÉCHEC' $D/out.txt)"
-[ "$(grep -c "^ÉCHEC" $D/out.txt)" = "0" ] && [ "$(grep -c "^OK" $D/out.txt)" -gt 0 ]
+grep -a "^ÉCHEC" $D/out.txt; echo "OK: $(grep -ac '^OK' $D/out.txt)  ÉCHEC: $(grep -ac '^ÉCHEC' $D/out.txt)"
+[ "$(grep -ac "^ÉCHEC" $D/out.txt)" = "0" ] && [ "$(grep -ac "^OK" $D/out.txt)" -gt 0 ]

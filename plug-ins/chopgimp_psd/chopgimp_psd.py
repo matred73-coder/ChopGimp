@@ -18,6 +18,7 @@ Remplace l'ouverture des .psd / .psb (priorité plus forte que file-psd-load) :
 5. un rapport liste ce qui est repris, approximé ou ignoré ; les polices
    absentes peuvent être remplacées (correspondance mémorisée).
 """
+import collections
 import hashlib
 import json
 import math
@@ -32,7 +33,7 @@ gi.require_version("Gimp", "3.0")
 gi.require_version("GimpUi", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gegl", "0.4")
-from gi.repository import Gimp, GimpUi, Gio, GLib, GObject, Gtk
+from gi.repository import Gegl, Gimp, GimpUi, Gio, GLib, GObject, Gtk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -89,6 +90,46 @@ def fx_module():
 def gegl_color(rgb, a=1.0):
     """Couleur Photoshop (r, g, b[, a ignoré]) 0..1, sRGB → Gegl.Color."""
     return srgb(rgb[0], rgb[1], rgb[2], a)
+
+
+def cmyk_converter(psd):
+    """Conversion CMJN → sRGB des couleurs du fichier : par le profil du
+    document, sinon (document RVB) par le profil CMJN de ChopGimp ; un
+    document CMJN sans profil garde la formule simple, comme ses pixels."""
+    profile = None
+    try:
+        icc = psd.resources.get(1039)
+        if psd.mode == 4:
+            if icc:
+                profile = Gimp.ColorProfile.new_from_icc_profile(icc)
+        else:
+            res = pdb_run("chopgimp-cmyk-command", image=None, command="list")
+            paths = (res.index(2) or "").splitlines() if res is not None and res.length() > 2 else []
+            if paths:
+                profile = Gimp.ColorProfile.new_from_file(Gio.File.new_for_path(paths[0]))
+        if profile is None or not profile.is_cmyk():
+            return psdparse.cmyk_naive
+        space = profile.get_space(Gimp.ColorRenderingIntent.RELATIVE_COLORIMETRIC)
+    except Exception:           # profil illisible
+        return psdparse.cmyk_naive
+
+    def convert_color(c, m, y, k):
+        col = Gegl.Color.new("black")
+        col.set_cmyk(c, m, y, k, 1.0, space)
+        return tuple(min(1.0, max(0.0, v)) for v in col.get_rgba_with_space(None)[:3])
+    return convert_color
+
+
+def pixel_color(drawable):
+    """Couleur la plus présente du calque (r, g, b sRGB), ou None : celle des
+    couleurs de nuancier (Pantone…), dont le fichier ne donne que le nom."""
+    w, h = drawable.get_width(), drawable.get_height()
+    scale = min(1.0, 256.0 / max(w, h))
+    sw, sh = max(1, int(w * scale)), max(1, int(h * scale))
+    px = bytes(drawable.get_buffer().get(Gegl.Rectangle.new(0, 0, sw, sh), scale, "R'G'B'A u8",
+                                         Gegl.AbyssPolicy.NONE))
+    counts = collections.Counter(px[i:i + 3] for i in range(0, len(px), 4) if px[i + 3] > 250)
+    return tuple(v / 255.0 for v in counts.most_common(1)[0][0]) if counts else None
 
 
 # ─── polices ────────────────────────────────────────────────────────────
@@ -338,12 +379,25 @@ CAPS = {"butt": Gimp.CapStyle.BUTT, "round": Gimp.CapStyle.ROUND, "square": Gimp
 JOINS = {"miter": Gimp.JoinStyle.MITER, "round": Gimp.JoinStyle.ROUND, "bevel": Gimp.JoinStyle.BEVEL}
 
 
+def known_color(L, name, report):
+    """Couleur de nuancier d'un fond : lue dans les pixels du calque."""
+    rgb = pixel_color(L.gimp)
+    report.approximate(L.name, "couleur « %s » %s" % (name or "inconnue", "lue dans les pixels du calque"
+                                                     if rgb else "sans valeurs dans le fichier : noir"))
+    return rgb or (0.0, 0.0, 0.0)
+
+
 def build_shape(image, L, sh, report):
+    if not sh.paths:                    # « Tout masquer » : rien à dessiner
+        apply_vector_mask(image, L, sh, report)
+        return None
     if sh.fill_kind in ("gradient", "pattern") and not (sh.stroke and sh.stroke["enabled"]):
         make_path(image, L.name, sh.paths)
         report.approximate(L.name, "forme à fond %s : pixels gardés, chemin ajouté"
                            % ("dégradé" if sh.fill_kind == "gradient" else "motif"))
         return None
+    if sh.fill_kind == "solid" and sh.fill is None:
+        sh.fill = known_color(L, sh.unknown_color, report)
     path = make_path(image, L.name, sh.paths)
     vl = Gimp.VectorLayer.new(image, path)
     vl.set_name(L.name)
@@ -366,7 +420,9 @@ def build_shape(image, L, sh, report):
     else:
         vl.set_enable_stroke(False)
         if st and st["enabled"]:
-            report.approximate(L.name, "contour en dégradé ou motif ignoré")
+            report.approximate(L.name, "contour en dégradé ou motif ignoré" if not st.get("unknown_color")
+                               else "contour ignoré : couleur « %s » sans valeurs dans le fichier"
+                               % st["unknown_color"])
     if sh.fill_kind in ("gradient", "pattern"):
         report.approximate(L.name, "fond en dégradé ou motif remplacé par aucun fond")
     image.insert_layer(vl, L.gimp.get_parent(), image.get_item_position(L.gimp))
@@ -377,6 +433,12 @@ def build_shape(image, L, sh, report):
 
 def apply_vector_mask(image, L, sh, report):
     """Masque vectoriel d'un calque de pixels → masque de calque."""
+    if sh.disabled:
+        make_path(image, "Masque vectoriel — " + L.name, sh.paths)
+        report.approximate(L.name, "masque vectoriel désactivé : chemin gardé, sans masque")
+        return
+    if not sh.paths and sh.full != sh.inverted:     # « Tout faire apparaître »
+        return
     layer = L.gimp
     path = make_path(image, "Masque vectoriel — " + L.name, sh.paths)
     mask = layer.get_mask()
@@ -528,6 +590,9 @@ def lfx2_filters(layer, fx, psd, scale, report, lname):
 
     def color(e, key="Clr ", default=(0, 0, 0)):
         c = psdparse._color({"Clr ": e[key]}) if isinstance(e.get(key), dict) else None
+        if c is None and isinstance(e.get(key), dict):
+            report.approximate(lname, "effet : couleur « %s » sans valeurs dans le fichier, remplacée"
+                               % psdparse.color_name(e[key]))
         return gegl_color(c or default)
 
     def blend(e, key="Md  ", default="Nrml"):
@@ -662,7 +727,7 @@ def inner_filters(layer, fx, psd, scale, report, lname):
         pt = e.get("Ptrn") if isinstance(e.get("Ptrn"), dict) else {}
         pat = psd.chopgimp_patterns.get(str(pt.get("Idnt", "")))
         if pat is None:
-            report.ignore(lname, "incrustation de motif (motif « %s » absent du fichier)"
+            report.ignore(lname, "incrustation de motif (motif « %s » absent du fichier ou trop grand)"
                           % pt.get("Nm  ", "?"))
         else:
             ph = e.get("phase") if isinstance(e.get("phase"), dict) else {}
@@ -807,6 +872,8 @@ def build_cgtx(image, L, data):
 
 def build_cgvx(image, L, sh, xml):
     """Calque vectoriel refait avec ses objets (chopgimp-vobjects-set-xml)."""
+    if sh is None or not sh.paths:
+        return None                     # un calque vectoriel vide n'est pas sûr
     path = make_path(image, L.name, sh.paths if sh else [])
     vl = Gimp.VectorLayer.new(image, path)
     image.insert_layer(vl, L.gimp.get_parent(), image.get_item_position(L.gimp))
@@ -982,20 +1049,19 @@ def build_adjustment(image, L, adj, report):
 # ─── calque de remplissage couleur → calque vectoriel ───────────────────
 
 def build_fill(image, L, report):
-    sh = L.shape()
-    if sh is not None and sh.paths:
-        return None                     # forme : traitée par build_shape
     data = L.blocks.get("SoCo")
     if data is None:
         report.approximate(L.name, "remplissage %s : pixels gardés"
                            % ("dégradé" if "GdFl" in L.blocks else "motif"))
         return None
     try:
-        rgb = psdparse._color(psdparse.descriptor_block(data, 0))
+        desc = psdparse.descriptor_block(data, 0)
+        rgb = psdparse._color(desc)
     except psdparse.PARSE_ERRORS:
-        rgb = None
-    if rgb is None:
+        report.ignore(L.name, "couleur de remplissage illisible (pixels gardés)")
         return None
+    if rgb is None:
+        rgb = known_color(L, psdparse.color_name(desc), report)
     w, h = image.get_width(), image.get_height()
     path = Gimp.Path.new(image, L.name)
     path.stroke_new_from_points(Gimp.PathStrokeType.BEZIER,
@@ -1152,8 +1218,33 @@ def unwrap_gimp_group(image, group):
     image.remove_layer(group)
 
 
+def group_effects(L, fx, psd, report):
+    """Effets d'un groupe Photoshop → filtres du groupe."""
+    group = L.gimp
+    if not isinstance(group, Gimp.GroupLayer):
+        report.ignore(L.name, "effets du groupe (groupe introuvable)")
+        return
+    if group.get_mode() == Gimp.LayerMode.PASS_THROUGH:
+        # un groupe « Transfert » n'a pas de rendu à lui : ses filtres
+        # seraient sans effet
+        group.set_mode(Gimp.LayerMode.NORMAL)
+        report.approximate(L.name, "groupe passé du mode Transfert au mode Normal pour ses effets")
+    if "cgFX" in L.blocks:
+        report.ok(L.name, "%d filtre(s) ChopGimp du groupe repris tels quels"
+                  % apply_cgfx(group, L.blocks["cgFX"]))
+        return
+    if not fx.get("masterFXSwitch", True):
+        return
+    made = lfx2_filters(group, fx, psd, float(fx.get("Scl ", 100.0)) / 100.0, report, L.name)
+    if made:
+        report.ok(L.name, "effets du groupe : " + ", ".join(made))
+    if _first(fx, "GrFl", "gradientFillMulti")[0]:
+        report.ignore(L.name, "incrustation de dégradé du groupe")
+
+
 def convert(image, path, run_mode, report):
     psd = psdparse.parse(path)
+    psdparse.cmyk_to_rgb = cmyk_converter(psd)
     # identifiant Photoshop → calque GIMP ; l'import de GIMP donne parfois
     # le même identifiant au groupe d'écrêtage qu'il crée : le vrai calque
     # l'emporte sur le groupe
@@ -1165,8 +1256,13 @@ def convert(image, path, run_mode, report):
             by_id[t] = lay
 
     res = image.get_resolution()[2] if hasattr(image, "get_resolution") else 72.0
-    todo, adjustments = [], []
+    todo, adjustments, groups = [], [], []
     for L in psd.layers:
+        if L.section in (1, 2) and L.id in by_id:       # effets d'un groupe
+            fx = L.effects()
+            if fx or "cgFX" in L.blocks:
+                L.gimp = by_id[L.id]
+                groups.append((L, fx))
         if L.section in (1, 2, 3) or L.id not in by_id:
             continue
         L.gimp = by_id[L.id]
@@ -1177,6 +1273,11 @@ def convert(image, path, run_mode, report):
                 continue
             t = L.text() if "TySh" in L.blocks else None
             sh = L.shape() if ("vmsk" in L.blocks or "vsms" in L.blocks) else None
+            if sh and sh.is_shape and sh.disabled:
+                report.approximate(L.name, "masque vectoriel désactivé : non repris")
+                sh = None
+            elif sh and sh.is_shape and not sh.paths and sh.full != sh.inverted:
+                sh = None           # « Tout faire apparaître » : remplissage entier
             so = L.smart_object()
             fill = any(k in L.blocks for k in ("SoCo", "GdFl", "PtFl")) and not (sh and sh.is_shape)
             fx = L.effects()
@@ -1187,7 +1288,7 @@ def convert(image, path, run_mode, report):
             continue
         if t or sh or fx or so or fill or cg:
             todo.append((L, t, sh, fx, so, fill, cg))
-    if not todo and not adjustments:
+    if not todo and not adjustments and not groups:
         return psd
 
     settings = settings_load()
@@ -1236,6 +1337,8 @@ def convert(image, path, run_mode, report):
             continue
         new = None
         exact = False
+        parent, pos = L.gimp.get_parent(), image.get_item_position(L.gimp)
+        had_paths = {p.get_id() for p in image.get_paths()}
         try:
             if "cgTX" in cg:
                 new = build_cgtx(image, L, cg["cgTX"])
@@ -1261,6 +1364,13 @@ def convert(image, path, run_mode, report):
                 apply_vector_mask(image, L, sh, report)
         except Exception as e:      # un calque raté ne bloque pas les autres
             report.ignore(L.name, "conversion impossible (%s)" % e)
+            # calque commencé (inséré juste au-dessus) et chemin : retirés
+            sibs = parent.get_children() if parent else image.get_layers()
+            for lay in list(sibs)[pos:image.get_item_position(L.gimp)]:
+                image.remove_layer(lay)
+            for p in image.get_paths():
+                if p.get_id() not in had_paths:
+                    image.remove_path(p)
             new = None
             exact = False
         target = new or L.gimp
@@ -1307,6 +1417,12 @@ def convert(image, path, run_mode, report):
             report.ok(B.name, "calque d'origine et ses filtres repris (pixels fusionnés retirés)")
         except Exception as e:
             report.ignore(B.name, "original (%s)" % e)
+
+    for L, fx in groups:
+        try:
+            group_effects(L, fx, psd, report)
+        except Exception as e:
+            report.ignore(L.name, "effets du groupe (%s)" % e)
 
     # réglages en dernier, du bas vers le haut : chacun regroupe ce qui est
     # en dessous de lui (y compris les réglages déjà convertis)

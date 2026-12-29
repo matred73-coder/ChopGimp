@@ -37,15 +37,15 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/path/chopgimp-vcolors.h                  |  101 +
  app/path/chopgimp-vfx.c                      | 2210 +++++
  app/path/chopgimp-vfx.h                      |  210 +
- app/path/chopgimp-vobject-ops.c              | 4911 ++++++++++
+ app/path/chopgimp-vobject-ops.c              | 4947 ++++++++++
  app/path/chopgimp-vobject-ops.h              |  507 +
- app/path/chopgimp-vobject.c                  | 9049 ++++++++++++++++++
- app/path/chopgimp-vobject.h                  |  776 ++
+ app/path/chopgimp-vobject.c                  | 9222 ++++++++++++++++++
+ app/path/chopgimp-vobject.h                  |  777 ++
  app/path/chopgimp-vrecolor.c                 | 1444 +++
  app/path/chopgimp-vrecolor.h                 |  159 +
  app/path/chopgimp-vrfx.c                     |  610 ++
  app/path/chopgimp-vrfx.h                     |   42 +
- app/path/gimpvectorlayer.c                   |  174 +-
+ app/path/gimpvectorlayer.c                   |  182 +-
  app/path/gimpvectorlayer.h                   |    3 +
  app/tools/chopgimp-vobjecttool.c             | 2172 +++++
  app/tools/chopgimp-vobjecttool.h             |  105 +
@@ -67,9 +67,9 @@ Anciens patchs : 0118, 0119, 0120, 0121, 0122, 0123, 0124, 0125, 0126, 0144, 015
  app/widgets/chopgimp-objects-strip.h         |   54 +
  app/widgets/gimphelp-ids.h                   |    1 +
  app/widgets/meson.build                      |   14 +
- plug-ins/common/file-svg-vobjects.h          | 2222 +++++
+ plug-ins/common/file-svg-vobjects.h          | 2239 +++++
  plug-ins/common/file-svg.c                   |  165 +-
- 59 files changed, 41129 insertions(+), 42 deletions(-)
+ 59 files changed, 41362 insertions(+), 44 deletions(-)
  create mode 100644 app/actions/vector-objects-commands.c
  create mode 100644 app/actions/vector-objects-commands.h
  create mode 100644 app/dialogs/chopgimp-recolor-dialog.c
@@ -9379,10 +9379,10 @@ index 0000000..59bd185
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vobject-ops.c b/app/path/chopgimp-vobject-ops.c
 new file mode 100644
-index 0000000..a190b5c
+index 0000000..9dba0c9
 --- /dev/null
 +++ b/app/path/chopgimp-vobject-ops.c
-@@ -0,0 +1,4911 @@
+@@ -0,0 +1,4947 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject-ops.c — ChopGimp 3.27 (lot V2): commands on the
 + * selected objects of a vector layer. See chopgimp-vobject-ops.h.
@@ -9754,6 +9754,31 @@ index 0000000..a190b5c
 +  return objs;
 +}
 +
++/*  the same, without the objects inside another selected one: moving the
++ *  group moves them already
++ */
++static GPtrArray *
++selected_sorted_tops (GimpVectorLayer *layer)
++{
++  GPtrArray *all  = selected_sorted (layer);
++  GPtrArray *tops = g_ptr_array_new ();
++
++  for (guint i = 0; i < all->len; i++)
++    {
++      gboolean inside = FALSE;
++
++      for (guint k = 0; k < all->len && ! inside; k++)
++        inside = (k != i && chopgimp_vobject_is_ancestor (all->pdata[k], all->pdata[i]));
++
++      if (! inside)
++        g_ptr_array_add (tops, all->pdata[i]);
++    }
++
++  g_ptr_array_free (all, TRUE);
++
++  return tops;
++}
++
 +static gboolean
 +same_parent (GPtrArray *objs)
 +{
@@ -9922,7 +9947,8 @@ index 0000000..a190b5c
 +gboolean
 +chopgimp_vobjects_delete_selection (GimpVectorLayer *layer)
 +{
-+  GPtrArray *objs = selected_sorted (layer);
++  /*  4.5.13: not those inside another selected group, freed with it  */
++  GPtrArray *objs = chopgimp_vlayer_stack_objects (layer, NULL, 0);
 +  gboolean   r;
 +
 +  if (multi_run (layer, _("Supprimer les objets"), chopgimp_vobjects_delete_selection, &r))
@@ -10339,7 +10365,7 @@ index 0000000..a190b5c
 +      return r;
 +    }
 +
-+  objs = selected_sorted (layer);
++  objs = selected_sorted_tops (layer);
 +
 +  for (guint i = 0; i < objs->len; i++)
 +    {
@@ -10611,6 +10637,8 @@ index 0000000..a190b5c
 +  GPtrArray       *result;
 +  ChopGimpVObject *top, *parent;
 +  gint             position;
++  gchar           *layer_lpe;
++  gboolean         effects;
 +  static const gchar *const descs[] =
 +  {
 +    N_("Pathfinder : réunir"), N_("Pathfinder : soustraire"),
@@ -10624,10 +10652,17 @@ index 0000000..a190b5c
 +      return FALSE;
 +    }
 +
++  /*  the shapes as they are seen, live effects included; not those of the
++   *  whole layer, which the result still follows
++   */
++  layer_lpe = chopgimp_vlayer_get_layer_lpe (layer);
++  effects   = ! (layer_lpe && *layer_lpe);
++  g_free (layer_lpe);
++
 +  worlds = g_ptr_array_new_with_free_func (g_object_unref);
 +  for (guint i = 0; i < inputs->len; i++)
 +    {
-+      GimpPath *w = chopgimp_vobject_get_world_path (layer, inputs->pdata[i], FALSE);
++      GimpPath *w = chopgimp_vobject_get_world_path (layer, inputs->pdata[i], effects);
 +
 +      g_object_ref_sink (w);
 +      g_ptr_array_add (worlds, w);
@@ -12094,7 +12129,8 @@ index 0000000..a190b5c
 +  if (! vclip_xml)
 +    return FALSE;
 +
-+  objs = selected_sorted (layer);
++  /*  4.5.13: not those inside another selected group, freed with it  */
++  objs = chopgimp_vlayer_stack_objects (layer, NULL, 0);
 +
 +  begin (layer, _("Couper les objets"));
 +
@@ -13015,7 +13051,7 @@ index 0000000..a190b5c
 +
 +  for (GList *l = layers; l; l = l->next)
 +    {
-+      GPtrArray *objs = selected_sorted (l->data);
++      GPtrArray *objs = selected_sorted_tops (l->data);
 +
 +      for (guint i = 0; i < objs->len; i++)
 +        {
@@ -14809,10 +14845,10 @@ index 0000000..1c16048
 +                                                     GimpContext *context);
 diff --git a/app/path/chopgimp-vobject.c b/app/path/chopgimp-vobject.c
 new file mode 100644
-index 0000000..1292ac8
+index 0000000..05285ef
 --- /dev/null
 +++ b/app/path/chopgimp-vobject.c
-@@ -0,0 +1,9049 @@
+@@ -0,0 +1,9222 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject.c — ChopGimp 3.27: vector layers with several objects
 + * (see chopgimp-vobject.h for the model and the rules)
@@ -14901,7 +14937,13 @@ index 0000000..1292ac8
 +
 +
 +#define PARASITE_NAME     "chopgimp-vobjects"
++
++/*  groups inside groups, at most (loading)  */
++#define MAX_NESTING 256
 +#define CACHE_MAX_PIXELS  (16 * 1024 * 1024)
++/*  4.5.13: cairo makes no image surface above 32767 pixels a side  */
++#define SURFACE_MAX_SIDE  32767
++#define TILE_MAX_SIDE     16384
 +#define BAND_MAX_PIXELS   (4 * 1024 * 1024)
 +#define LAYOUT_HISTORY    8
 +#define GEOM_TOLERANCE    1e-3
@@ -14940,6 +14982,8 @@ index 0000000..1292ac8
 +  /*  3.29.2: interactive gesture (chopgimp_vlayer_begin_interactive)  */
 +  gint             interactive;
 +  gboolean         legacy_dirty;  /* legacy path to rewrite at the end    */
++  GPtrArray       *stale;         /* 4.5.13: its strokes (held) when it was
++                                   * left to be rewritten after an undo   */
 +  gboolean         sig_pending;   /* "objects-changed" to send at the end */
 +  gboolean         sig_all;
 +  GeglRectangle    sig_rect;
@@ -15695,7 +15739,7 @@ index 0000000..1292ac8
 +  if (! paint->stops)
 +    paint->stops = g_array_new (FALSE, TRUE, sizeof (ChopGimpGradientStop));
 +
-+  st.offset = CLAMP (offset, 0.0, 1.0);
++  st.offset = isfinite (offset) ? CLAMP (offset, 0.0, 1.0) : 0.0;
 +  st.color  = color ? gegl_color_duplicate (color) : gegl_color_new ("black");
 +
 +  for (i = 0; i < paint->stops->len; i++)
@@ -16894,6 +16938,7 @@ index 0000000..1292ac8
 +  g_ptr_array_unref (vl->layouts);
 +  g_free (vl->opt_sig);
 +  g_free (vl->layer_lpe);
++  g_clear_pointer (&vl->stale, g_ptr_array_unref);
 +  if (vl->moved)
 +    g_hash_table_unref (vl->moved);
 +  sprite_free (vl);
@@ -17130,7 +17175,20 @@ index 0000000..1292ac8
 +{
 +  gchar *v = g_markup_escape_text (value, -1);
 +
-+  g_string_append_printf (s, " %s=\"%s\"", key, v);
++  /*  4.5.13: a line break in an attribute is read as a space (the effects
++   *  of the objects of a pattern are key files): written as references
++   */
++  g_string_append_printf (s, " %s=\"", key);
++
++  for (const gchar *c = v; *c; c++)
++    {
++      if (*c == '\n' || *c == '\t' || *c == '\r')
++        g_string_append_printf (s, "&#%d;", *c);
++      else
++        g_string_append_c (s, *c);
++    }
++
++  g_string_append_c (s, '"');
 +  g_free (v);
 +}
 +
@@ -17592,6 +17650,16 @@ index 0000000..1292ac8
 +                                                                    pd->stack->len - 1)
 +                                               : NULL;
 +      const gchar     *v;
++
++      /*  the objects are walked recursively: a forged file must not
++       *  exhaust the stack
++       */
++      if (pd->stack->len >= MAX_NESTING)
++        {
++          g_set_error (error, G_MARKUP_ERROR, G_MARKUP_ERROR_INVALID_CONTENT,
++                       "groups nested too deeply");
++          return;
++        }
 +
 +      if (! parent && group)
 +        {
@@ -19014,7 +19082,8 @@ index 0000000..1292ac8
 +  if (o->cache)
 +    return o->cache;
 +
-+  if ((gint64) ib->width * ib->height > CACHE_MAX_PIXELS)
++  if ((gint64) ib->width * ib->height > CACHE_MAX_PIXELS ||
++      ib->width > SURFACE_MAX_SIDE || ib->height > SURFACE_MAX_SIDE)
 +    return NULL;
 +
 +  {
@@ -19208,6 +19277,7 @@ index 0000000..1292ac8
 +      if (o->cache || ! leaf_ibounds (job->layer, o, &ib) ||
 +          ! gegl_rectangle_intersect (NULL, &ib, region) ||
 +          (gint64) ib.width * ib.height > CACHE_MAX_PIXELS ||
++          ib.width > SURFACE_MAX_SIDE || ib.height > SURFACE_MAX_SIDE ||
 +          o->rfx ||
 +          ! leaf_par_safe (o, job->ext))
 +        return;
@@ -19697,18 +19767,22 @@ index 0000000..1292ac8
 +             const Babl          *space)
 +{
 +  ChopGimpVLayer *vl = layer->vobjects;
++  gint            band_w;
 +  gint            band_h;
 +
 +  if (rect->width <= 0 || rect->height <= 0)
 +    return;
 +
-+  band_h = MAX (1, MIN (rect->height, BAND_MAX_PIXELS / MAX (1, rect->width)));
++  band_w = MIN (rect->width, TILE_MAX_SIDE);
++  band_h = CLAMP (BAND_MAX_PIXELS / band_w, 1, MIN (rect->height, TILE_MAX_SIDE));
 +
 +  cache_leaves_parallel (layer, vl->root, rect, space);
 +
 +  for (gint y = rect->y; y < rect->y + rect->height; y += band_h)
++   for (gint x = rect->x; x < rect->x + rect->width; x += band_w)
 +    {
-+      GeglRectangle    band = { rect->x, y, rect->width,
++      GeglRectangle    band = { x, y,
++                                MIN (band_w, rect->x + rect->width - x),
 +                                MIN (band_h, rect->y + rect->height - y) };
 +      cairo_surface_t *surf = cairo_image_surface_create (CAIRO_FORMAT_ARGB32,
 +                                                          band.width, band.height);
@@ -19767,6 +19841,10 @@ index 0000000..1292ac8
 +      else
 +        u = *GEGL_RECTANGLE (0, 0, 1, 1);
 +    }
++
++  /*  4.5.13: a layer without surface cannot be duplicated (crash)  */
++  u.width  = MAX (1, u.width);
++  u.height = MAX (1, u.height);
 +
 +  full = (! dirty || ! gegl_rectangle_equal (&u, &cur));
 +
@@ -19966,8 +20044,29 @@ index 0000000..1292ac8
 +  vl->syncing--;
 +}
 +
-+/*  legacy path → objects: each sub-path goes back to its object  */
 +static void vlayer_flush_legacy (GimpVectorLayer *layer);
++
++/*  4.5.13: the legacy path holds other strokes than when its rewriting was
++ *  left for later: another undo step of the same jump put them there
++ */
++static gboolean
++legacy_replaced (ChopGimpVLayer *vl,
++                 GimpPath       *u)
++{
++  guint i = 0;
++
++  if (! vl->legacy_dirty || ! vl->stale)
++    return FALSE;
++
++  for (GimpStroke *s = gimp_path_stroke_get_next (u, NULL); s;
++       s = gimp_path_stroke_get_next (u, s), i++)
++    if (i >= vl->stale->len || vl->stale->pdata[i] != s)
++      return TRUE;
++
++  return i != vl->stale->len;
++}
++
++/*  legacy path → objects: each sub-path goes back to its object  */
 +
 +static void
 +vlayer_pull_legacy_path (GimpVectorLayer *layer)
@@ -19986,9 +20085,31 @@ index 0000000..1292ac8
 +    return;
 +
 +  /*  3.29.6: a rewrite left for later (after an undo) is made first, so
-+   *  that the map of the sub-paths is the objects' one
++   *  that the map of the sub-paths is the objects' one; 4.5.13: strokes
++   *  put there since then are the ones to read, they come back after it
 +   */
-+  vlayer_flush_legacy (layer);
++  if (legacy_replaced (vl, u))
++    {
++      GimpPath *keep = GIMP_PATH (gimp_item_duplicate (GIMP_ITEM (u),
++                                                       G_TYPE_FROM_INSTANCE (u)));
++
++      vlayer_flush_legacy (layer);
++
++      vl->syncing++;
++      gimp_path_freeze (u);
++      gimp_path_copy_strokes (keep, u);
++      gimp_path_thaw (u);
++      vl->syncing--;
++
++      /*  their ids mean nothing here: the known layouts are searched  */
++      g_hash_table_remove_all (vl->stroke_map);
++
++      g_object_unref (keep);
++    }
++  else
++    {
++      vlayer_flush_legacy (layer);
++    }
 +
 +  leaves  = chopgimp_vobjects_leaves_of (vl->root);
 +  strokes = g_ptr_array_new ();
@@ -20573,6 +20694,7 @@ index 0000000..1292ac8
 +  gchar                  *state;
 +  ChopGimpVLayer         *snap;     /* 3.29.2: the state as objects       */
 +  GimpVectorLayerOptions *options;
++  gchar                  *symbols;   /* 4.5.13: the symbols of the image   */
 +} ChopGimpVObjectsUndo;
 +
 +typedef struct
@@ -20974,7 +21096,10 @@ index 0000000..1292ac8
 +  layer = GIMP_VECTOR_LAYER (GIMP_ITEM_UNDO (undo)->item);
 +
 +  if (layer->vobjects)
-+    undo->snap = vlayer_snapshot (layer);
++    {
++      undo->snap    = vlayer_snapshot (layer);
++      undo->symbols = chopgimp_vsymbols_undo_state (layer);
++    }
 +
 +  if (layer->options)
 +    undo->options = gimp_config_duplicate (GIMP_CONFIG (layer->options));
@@ -21026,6 +21151,7 @@ index 0000000..1292ac8
 +    {
 +      vlayer_write_legacy (layer, TRUE, FALSE);
 +      vl->legacy_dirty = FALSE;
++      g_clear_pointer (&vl->stale, g_ptr_array_unref);
 +    }
 +}
 +
@@ -21053,6 +21179,15 @@ index 0000000..1292ac8
 +    }
 +
 +  vl->legacy_dirty = TRUE;
++
++  if (! vl->stale)
++    vl->stale = g_ptr_array_new_with_free_func (g_object_unref);
++  g_ptr_array_set_size (vl->stale, 0);
++
++  if (layer->options && layer->options->path)
++    for (GimpStroke *s = gimp_path_stroke_get_next (layer->options->path, NULL); s;
++         s = gimp_path_stroke_get_next (layer->options->path, s))
++      g_ptr_array_add (vl->stale, g_object_ref (s));
 +
 +  if (! g_object_get_data (G_OBJECT (layer), LEGACY_IDLE_KEY))
 +    {
@@ -21135,6 +21270,11 @@ index 0000000..1292ac8
 +      gimp_vector_layer_refresh (layer);
 +    }
 +
++  /*  4.5.13: « Modifier le symbole » changed the symbol and the other
++   *  layers with it: they come back too
++   */
++  chopgimp_vsymbols_undo_swap (layer, &vundo->symbols);
++
 +  g_signal_emit_by_name (layer, "objects-changed", NULL);
 +  g_signal_emit_by_name (layer, "object-selection-changed");
 +}
@@ -21146,6 +21286,7 @@ index 0000000..1292ac8
 +  ChopGimpVObjectsUndo *vundo = CHOPGIMP_VOBJECTS_UNDO (undo);
 +
 +  g_clear_pointer (&vundo->state, g_free);
++  g_clear_pointer (&vundo->symbols, g_free);
 +  g_clear_pointer (&vundo->snap, chopgimp_vlayer_free);
 +  g_clear_object (&vundo->options);
 +
@@ -21158,6 +21299,9 @@ index 0000000..1292ac8
 +{
 +  ChopGimpVObjectsUndo *vundo = CHOPGIMP_VOBJECTS_UNDO (object);
 +  gint64                size  = vundo->state ? strlen (vundo->state) + 1 : 0;
++
++  if (vundo->symbols)
++    size += strlen (vundo->symbols) + 1;
 +
 +  if (vundo->snap && vundo->snap->root)
 +    size += vobj_memsize (vundo->snap->root);
@@ -21235,6 +21379,21 @@ index 0000000..1292ac8
 +  g_ptr_array_insert (parent->children, position, o);
 +}
 +
++/*  4.5.13: @o and its children leave the index at once: while the layer
++ *  is frozen it is not made again, and would keep freed objects
++ */
++static void
++forget_ids (ChopGimpVLayer  *vl,
++            ChopGimpVObject *o)
++{
++  if (g_hash_table_lookup (vl->by_id, GUINT_TO_POINTER (o->id)) == o)
++    g_hash_table_remove (vl->by_id, GUINT_TO_POINTER (o->id));
++
++  if (o->children)
++    for (guint i = 0; i < o->children->len; i++)
++      forget_ids (vl, g_ptr_array_index (o->children, i));
++}
++
 +/*  detaches @o from its parent and returns the reference it held  */
 +static ChopGimpVObject *
 +detach_child (ChopGimpVObject *o)
@@ -21289,6 +21448,7 @@ index 0000000..1292ac8
 +  if (! vlayer_begin (layer, "Supprimer un objet", push_undo))
 +    return;
 +
++  forget_ids (layer->vobjects, o);
 +  chopgimp_vobject_unref (detach_child (o));
 +
 +  vlayer_commit (layer, CHANGE_STRUCTURE, NULL);
@@ -21934,7 +22094,9 @@ index 0000000..1292ac8
 +  vl->rest_r.height = gimp_item_get_height (item);
 +
 +  if ((gint64) vl->rest_r.width * vl->rest_r.height > 64 * 1024 * 1024 ||
-+      (gint64) r.width * r.height > 64 * 1024 * 1024)
++      (gint64) r.width * r.height > 64 * 1024 * 1024 ||
++      MAX (vl->rest_r.width, vl->rest_r.height) > SURFACE_MAX_SIDE ||
++      MAX (r.width, r.height) > SURFACE_MAX_SIDE)
 +    {
 +      g_hash_table_unref (set);
 +      return FALSE;
@@ -22038,21 +22200,29 @@ index 0000000..1292ac8
 +  if (! gegl_rectangle_intersect (&d, &d, &cur))
 +    return;
 +
-+  surf = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, d.width, d.height);
-+  cr   = cairo_create (surf);
-+  cairo_translate (cr, -d.x, -d.y);
-+  cairo_set_source_surface (cr, vl->rest, vl->rest_r.x, vl->rest_r.y);
-+  cairo_paint (cr);
-+  cairo_set_source_surface (cr, vl->sprite, now.x, now.y);
-+  cairo_paint (cr);
-+  cairo_destroy (cr);
-+  cairo_surface_flush (surf);
++  /*  4.5.13: in tiles, the old and the new place may be far apart  */
++  for (gint y = d.y; y < d.y + d.height; y += TILE_MAX_SIDE)
++    for (gint x = d.x; x < d.x + d.width; x += TILE_MAX_SIDE)
++      {
++        gint w = MIN (TILE_MAX_SIDE, d.x + d.width  - x);
++        gint h = MIN (TILE_MAX_SIDE, d.y + d.height - y);
 +
-+  put_argb32 (gimp_drawable_get_buffer (drawable),
-+              GEGL_RECTANGLE (d.x - cur.x, d.y - cur.y, d.width, d.height),
-+              space, cairo_image_surface_get_data (surf),
-+              cairo_image_surface_get_stride (surf));
-+  cairo_surface_destroy (surf);
++        surf = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, w, h);
++        cr   = cairo_create (surf);
++        cairo_translate (cr, -x, -y);
++        cairo_set_source_surface (cr, vl->rest, vl->rest_r.x, vl->rest_r.y);
++        cairo_paint (cr);
++        cairo_set_source_surface (cr, vl->sprite, now.x, now.y);
++        cairo_paint (cr);
++        cairo_destroy (cr);
++        cairo_surface_flush (surf);
++
++        put_argb32 (gimp_drawable_get_buffer (drawable),
++                    GEGL_RECTANGLE (x - cur.x, y - cur.y, w, h),
++                    space, cairo_image_surface_get_data (surf),
++                    cairo_image_surface_get_stride (surf));
++        cairo_surface_destroy (surf);
++      }
 +
 +  gimp_drawable_update (drawable, d.x - cur.x, d.y - cur.y, d.width, d.height);
 +
@@ -22526,6 +22696,9 @@ index 0000000..1292ac8
 +
 +/*  ─── commands ──────────────────────────────────────────────────────── */
 +
++static void send_bake_layer_lpe (GimpVectorLayer *layer,
++                                 ChopGimpVObject *copy);
++
 +static gboolean
 +layer_mode_is_normal (GimpLayer *layer)
 +{
@@ -22603,6 +22776,16 @@ index 0000000..1292ac8
 +  target->vobjects->legacy = FALSE;
 +  chopgimp_vlayer_freeze (target);
 +
++  /*  the live effects of each layer go to its own objects: those of the
++   *  topmost one must not apply to the others
++   */
++  if (gimp_item_parasite_find (GIMP_ITEM (target), "chopgimp-lpe"))
++    {
++      send_bake_layer_lpe (target, troot);
++      gimp_item_parasite_detach (GIMP_ITEM (target), "chopgimp-lpe", TRUE);
++      vlayer_check_layer_lpe (target);
++    }
++
 +  /*  the topmost layer's own opacity and mode go to its objects  */
 +  if (gimp_layer_get_opacity (GIMP_LAYER (target)) < 1.0 ||
 +      ! layer_mode_is_normal (GIMP_LAYER (target)))
@@ -22660,6 +22843,8 @@ index 0000000..1292ac8
 +
 +      obj->visible = obj->visible && visible;
 +
++      send_bake_layer_lpe (src, obj);
++
 +      insert_child (troot, obj, pos++);
 +      assign_ids (target->vobjects, obj);
 +    }
@@ -22693,7 +22878,9 @@ index 0000000..1292ac8
 +    {
 +      ChopGimpVObject *only = g_ptr_array_index (root->children, 0);
 +
-+      if (only->kind == CHOPGIMP_VOBJECT_GROUP && only->children->len >= 2)
++      /*  (a group with a mask is one thing: opened, its mask is lost)  */
++      if (only->kind == CHOPGIMP_VOBJECT_GROUP && only->children->len >= 2 &&
++          ! only->clip && ! only->opmask)
 +        {
 +          for (guint i = 0; i < only->children->len; i++)
 +            g_ptr_array_add (items, g_ptr_array_index (only->children, i));
@@ -22782,6 +22969,8 @@ index 0000000..1292ac8
 +        }
 +
 +      copy->opacity *= opacity;
++
++      send_bake_layer_lpe (layer, copy);
 +
 +      vl = vlayer_new ();
 +      insert_child (vl->root, copy, -1);
@@ -23499,6 +23688,13 @@ index 0000000..1292ac8
 +    }
 +}
 +
++/*  4.5.13: the legacy path is about to be changed in place  */
++void
++chopgimp_vlayer_sync_legacy (GimpVectorLayer *layer)
++{
++  vlayer_flush_legacy (layer);
++}
++
 +void
 +chopgimp_vlayer_xcf_save_prepare (GimpVectorLayer *layer)
 +{
@@ -23515,7 +23711,9 @@ index 0000000..1292ac8
 +
 +  if (! layer->vobjects || layer->vobjects->legacy)
 +    {
-+      if (gimp_parasite_list_find (parasites, PARASITE_NAME))
++      /*  (objects which could not be read are kept as they are)  */
++      if (gimp_parasite_list_find (parasites, PARASITE_NAME) &&
++          ! g_object_get_data (G_OBJECT (layer), "chopgimp-vobjects-unread"))
 +        gimp_parasite_list_remove (parasites, PARASITE_NAME);
 +      return;
 +    }
@@ -23563,7 +23761,18 @@ index 0000000..1292ac8
 +
 +  vl = vlayer_parse (gimp_item_get_image (GIMP_ITEM (layer)), data, size, NULL);
 +  if (! vl)
-+    return;
++    {
++      GimpImage *image = gimp_item_get_image (GIMP_ITEM (layer));
++
++      g_object_set_data (G_OBJECT (layer), "chopgimp-vobjects-unread",
++                         GINT_TO_POINTER (TRUE));
++      gimp_message (image->gimp, NULL, GIMP_MESSAGE_WARNING,
++                    _("Les objets du calque vectoriel « %s » sont illisibles : seul son "
++                      "tracé simple est affiché. Ils restent dans le fichier tant que "
++                      "le calque n'est pas modifié."),
++                    gimp_object_get_name (layer));
++      return;
++    }
 +
 +  vl->legacy = FALSE;
 +  vl->entered = 0;   /*  3.28.2: the selection is kept (checked below)  */
@@ -23864,10 +24073,10 @@ index 0000000..1292ac8
 +}
 diff --git a/app/path/chopgimp-vobject.h b/app/path/chopgimp-vobject.h
 new file mode 100644
-index 0000000..2588861
+index 0000000..015c0e9
 --- /dev/null
 +++ b/app/path/chopgimp-vobject.h
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,777 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vobject.h — ChopGimp 3.27: vector layers with several objects
 + *
@@ -24641,6 +24850,7 @@ index 0000000..2588861
 +void              chopgimp_vlayer_convert          (GimpVectorLayer  *layer,
 +                                                    GimpImage        *dest_image);
 +void              chopgimp_vlayer_xcf_save_prepare (GimpVectorLayer  *layer);
++void              chopgimp_vlayer_sync_legacy      (GimpVectorLayer  *layer);
 +void              chopgimp_vlayer_xcf_load         (GimpVectorLayer  *layer);
 +
 +G_END_DECLS
@@ -26924,7 +27134,7 @@ index 0000000..08e8a66
 +
 +G_END_DECLS
 diff --git a/app/path/gimpvectorlayer.c b/app/path/gimpvectorlayer.c
-index c9ad78e..c613d4e 100644
+index c9ad78e..62352dc 100644
 --- a/app/path/gimpvectorlayer.c
 +++ b/app/path/gimpvectorlayer.c
 @@ -45,6 +45,8 @@
@@ -27083,7 +27293,15 @@ index c9ad78e..c613d4e 100644
          }
  
        if (gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (vector_layer)))
-@@ -801,7 +847,21 @@ void
+@@ -476,6 +522,7 @@ gimp_vector_layer_translate (GimpLayer *layer,
+ 
+   if (gimp_item_is_vector_layer (GIMP_ITEM (layer)))
+     {
++      chopgimp_vlayer_sync_legacy (vector_layer);
+       gimp_item_translate (GIMP_ITEM (vector_layer->options->path),
+                            offset_x, offset_y, FALSE);
+     }
+@@ -801,7 +848,21 @@ void
  gimp_vector_layer_refresh (GimpVectorLayer *layer)
  {
    if (layer->options)
@@ -27106,7 +27324,7 @@ index c9ad78e..c613d4e 100644
  }
  
  gboolean
-@@ -828,17 +888,27 @@ gimp_vector_layer_render (GimpVectorLayer *layer)
+@@ -828,21 +889,34 @@ gimp_vector_layer_render (GimpVectorLayer *layer)
    gint          width    = gimp_image_get_width (image);
    gint          height   = gimp_image_get_height (image);
    gdouble       stroke   = 0;
@@ -27133,9 +27351,18 @@ index c9ad78e..c613d4e 100644
 +  gimp_item_bounds (GIMP_ITEM (effective ? effective : layer->options->path),
 +                    &x, &y, &width, &height);
  
++  /*  ChopGimp 4.5.13: an empty path or a straight line without stroke has
++   *  no width or height: a layer of size 0 could not be duplicated (crash)
++   */
    buffer = gegl_buffer_new (GEGL_RECTANGLE (0, 0,
-                                             (gint) ceil (width + stroke),
-@@ -855,15 +925,69 @@ gimp_vector_layer_render (GimpVectorLayer *layer)
+-                                            (gint) ceil (width + stroke),
+-                                            (gint) ceil (height + stroke)),
++                                            MAX (1, (gint) ceil (width + stroke)),
++                                            MAX (1, (gint) ceil (height + stroke))),
+                             gimp_drawable_get_format (drawable));
+   gimp_drawable_set_buffer (drawable, FALSE, NULL, buffer);
+   g_object_unref (buffer);
+@@ -855,15 +929,69 @@ gimp_vector_layer_render (GimpVectorLayer *layer)
                        GIMP_FILL_TRANSPARENT);
  
    /* render path to the layer */
@@ -27207,7 +27434,7 @@ index c9ad78e..c613d4e 100644
  {
    GimpImage              *image     = gimp_item_get_image (GIMP_ITEM (layer));
    GimpVectorLayerOptions *options   = layer->options;
-@@ -875,6 +999,9 @@ gimp_vector_layer_render_path (GimpVectorLayer *layer)
+@@ -875,6 +1003,9 @@ gimp_vector_layer_render_path (GimpVectorLayer *layer)
    if (options)
      path = options->path;
  
@@ -27217,7 +27444,7 @@ index c9ad78e..c613d4e 100644
    /* Don't mask these fill/stroke operations  */
    gimp_selection_suspend (GIMP_SELECTION (selection));
  
-@@ -906,7 +1033,10 @@ gimp_vector_layer_render_path (GimpVectorLayer *layer)
+@@ -906,7 +1037,10 @@ gimp_vector_layer_render_path (GimpVectorLayer *layer)
  
    drawables = g_list_prepend (NULL, GIMP_DRAWABLE (layer));
    /* stroke the path object onto the layer */
@@ -27229,7 +27456,7 @@ index c9ad78e..c613d4e 100644
      gimp_item_stroke (GIMP_ITEM (path), drawables,
                        gimp_get_user_context (image->gimp),
                        options->stroke_options,
-@@ -926,6 +1056,22 @@ gimp_vector_layer_changed_options (GimpVectorLayer *layer)
+@@ -926,6 +1060,22 @@ gimp_vector_layer_changed_options (GimpVectorLayer *layer)
    if (layer->options && ! layer->options->path)
      gimp_rasterizable_rasterize (GIMP_RASTERIZABLE (layer), TRUE);
    else if (gimp_item_is_attached (item) &&
@@ -39980,10 +40207,10 @@ index d51b375..c6fcc02 100644
    'gimpviewrenderergradient.c',
 diff --git a/plug-ins/common/file-svg-vobjects.h b/plug-ins/common/file-svg-vobjects.h
 new file mode 100644
-index 0000000..7a496d9
+index 0000000..1c0b6e4
 --- /dev/null
 +++ b/plug-ins/common/file-svg-vobjects.h
-@@ -0,0 +1,2222 @@
+@@ -0,0 +1,2239 @@
 +/* GIMP - The GNU Image Manipulation Program
 + *
 + * file-svg-vobjects.h — ChopGimp 3.27.2 (lot V4): SVG export of the
@@ -40101,6 +40328,7 @@ index 0000000..7a496d9
 +  gchar     *dynamic;       /* 3.30.0: the spec of a dynamic group
 +                             * (repeat, brush, blend), for the way back */
 +  gchar     *d;
++  gboolean   effective;     /* @d is the path with its live effects */
 +  gboolean   nonzero;
 +  GPtrArray *entries;       /* SvgVEntry *, bottom → top (path) */
 +  GPtrArray *children;      /* SvgVNode * (group) */
@@ -40315,6 +40543,7 @@ index 0000000..7a496d9
 +      n->d       = g_strdup (svg_vattr (names, values, "d-effective") ?
 +                             svg_vattr (names, values, "d-effective") :
 +                             svg_vattr (names, values, "d"));
++      n->effective = ! n->group && svg_vattr (names, values, "d-effective");
 +      n->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) svg_ventry_free);
 +
 +      if ((v = svg_vattr (names, values, "transform")))
@@ -40693,6 +40922,8 @@ index 0000000..7a496d9
 +  SvgVNode    *root;
 +  GString     *body;
 +  GString     *cell;
++  const gchar *prefix;
++  gchar       *tile_prefix;
 +  gint         n;
 +
 +  if (! bar)
@@ -40756,14 +40987,23 @@ index 0000000..7a496d9
 +  /*  the objects once, then <use> of them at each copy and its
 +   *  neighbours (a tile larger than its cell overflows into them)
 +   */
-+  body    = w->body;
-+  w->body = g_string_new (NULL);
++  n = ++w->n_gradients;
++
++  /*  the objects of the pattern have ids of their own: theirs start at 1
++   *  too, as those of the layer
++   */
++  prefix      = w->prefix;
++  tile_prefix = g_strdup_printf ("%s-p%d", prefix, n);
++
++  body      = w->body;
++  w->body   = g_string_new (NULL);
++  w->prefix = tile_prefix;
 +  for (guint i = 0; root->children && i < root->children->len; i++)
 +    svg_vput_node (w, g_ptr_array_index (root->children, i), "  ");
-+  cell    = w->body;
-+  w->body = body;
-+
-+  n = ++w->n_gradients;
++  cell      = w->body;
++  w->body   = body;
++  w->prefix = prefix;
++  g_free (tile_prefix);
 +
 +  g_string_append_printf (w->defs,
 +                          "<pattern id=\"%s-p%d\" patternUnits=\"userSpaceOnUse\""
@@ -40901,7 +41141,7 @@ index 0000000..7a496d9
 +  id = ++w->n_gradients;
 +
 +  g_string_append_printf (w->defs,
-+                          "<meshgradient id=\"%s-m%d\" gradientUnits=\"objectBoundingBox\""
++                          "<meshgradient id=\"%s-mesh%d\" gradientUnits=\"objectBoundingBox\""
 +                          " x=\"", w->prefix, id);
 +  svg_vput_num (w->defs, nodes[0].x);
 +  g_string_append (w->defs, "\" y=\"");
@@ -41053,7 +41293,7 @@ index 0000000..7a496d9
 +           (n_pat = svg_vput_mesh (w, p->material + 5)) > 0)
 +    {
 +      /*  3.29.3: the mesh, its main color as the fallback  */
-+      g_string_append_printf (style, "%s:url(#%s-m%d) ", prop, w->prefix, n_pat);
++      g_string_append_printf (style, "%s:url(#%s-mesh%d) ", prop, w->prefix, n_pat);
 +      svg_vput_color (style, p->rgba);
 +      if (p->rgba[3] * alpha < 1.0)
 +        {
@@ -41605,7 +41845,7 @@ index 0000000..7a496d9
 +      return id;
 +    }
 +
-+  new_id = g_strdup_printf ("%s-m%u", w->prefix, g_hash_table_size (w->markers) + 1);
++  new_id = g_strdup_printf ("%s-a%u", w->prefix, g_hash_table_size (w->markers) + 1);
 +  g_hash_table_insert (w->markers, g_string_free (key, FALSE), new_id);
 +
 +  m = w->defs;
@@ -42069,7 +42309,7 @@ index 0000000..7a496d9
 +/*  TRUE when the objects say more than GIMP's own vector layer export
 + *  (one <path> with the layer's fill and stroke): several objects, a
 + *  group, a gradient, an object of its own (name, transformation,
-+ *  opacity, mode, visibility, stroke alignment), an « Aspect » of version
++ *  opacity, mode, visibility, stroke alignment, live effects), an « Aspect » of version
 + *  2 (hidden fill / stroke, global color, arrowheads, width profile)
 + */
 +static gboolean
@@ -42086,6 +42326,10 @@ index 0000000..7a496d9
 +
 +  o = g_ptr_array_index (root->children, 0);
 +
++  /*  the live effects are in the path of the object only  */
++  if (o->effective)
++    return TRUE;
++
 +  if (o->group || o->has_transform || o->opacity < 1.0 || ! o->visible ||
 +      g_strcmp0 (o->mode, "normal") || g_strcmp0 (o->name, layer_name))
 +    return TRUE;
@@ -42098,7 +42342,7 @@ index 0000000..7a496d9
 +      {
 +        const SvgVEntry *e = g_ptr_array_index (painted, i);
 +
-+        rich = (svg_vpaint_is_gradient (&e->paint) || e->opacity < 1.0 || e->global ||
++        rich = (svg_vpaint_is_gradient (&e->paint) || e->paint.material || e->opacity < 1.0 || e->global ||
 +                (e->stroke && (g_strcmp0 (e->align, "center") || svg_vhas_arrows (e))));
 +      }
 +

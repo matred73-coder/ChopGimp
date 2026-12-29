@@ -198,9 +198,14 @@ class Out:
         trailer = {"Size": size, "Root": root, "Info": info, "ID": [idh, idh]}
         out += b"trailer\n%s\nstartxref\n%d\n%%%%EOF\n" % (ser(trailer), xref)
         tmp = path + ".part"
-        with open(tmp, "wb") as f:
-            f.write(bytes(out))
-        os.replace(tmp, path)
+        try:
+            with open(tmp, "wb") as f:
+                f.write(bytes(out))
+            os.replace(tmp, path)
+        except OSError:                 # disque plein : pas de reste
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
 
 def pdf_date(t):

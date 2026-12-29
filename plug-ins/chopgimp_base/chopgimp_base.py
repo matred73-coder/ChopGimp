@@ -125,6 +125,7 @@ def perspective_crop(image):
     H = homography([tl, tr, br, bl], [(0, 0), (w, 0), (w, h), (0, h)])
     if H is None:
         return "Les 4 points sont alignés."
+    Gimp.Selection.none(image)      # sinon seule la partie sélectionnée serait transformée
     Gimp.context_push()
     try:
         Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
@@ -172,6 +173,7 @@ def straighten(image):
         return None
     w, h = image.get_width(), image.get_height()
     cx, cy = w / 2.0, h / 2.0
+    Gimp.Selection.none(image)      # sinon seule la partie sélectionnée serait tournée
     Gimp.context_push()
     try:
         Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)

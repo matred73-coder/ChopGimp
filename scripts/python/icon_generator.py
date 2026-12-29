@@ -48,38 +48,81 @@ ANDROID_DENSITY = {
 }
 
 
-def export_icon_size(image, size, filepath, pdb):
-    """Duplicate image, scale to size x size, export as PNG."""
+def free_path(path):
+    """Chemin libre : « nom (2).ext » si le fichier existe (jamais écrasé)."""
+    base, ext = os.path.splitext(path)
+    i = 2
+    while os.path.lexists(path):
+        path = "%s (%d)%s" % (base, i, ext)
+        i += 1
+    return path
+
+
+def collect_tasks(out_dir, presets, custom_sizes="", custom_prefix="icon"):
+    """→ (liste de (taille, chemin), tailles personnalisées refusées)."""
+    tasks, rejected = [], []
+    for preset_name in presets:
+        prefix = ICON_PRESETS[preset_name]["prefix"]
+        sub_dir = os.path.join(out_dir, preset_name.lower())
+        for size in ICON_PRESETS[preset_name]["sizes"]:
+            if preset_name == "Android" and size in ANDROID_DENSITY:
+                fname = f"{prefix}-{ANDROID_DENSITY[size]}-{size}x{size}.png"
+            else:
+                fname = f"{prefix}-{size}x{size}.png"
+            tasks.append((size, os.path.join(sub_dir, fname)))
+
+    prefix = custom_prefix.strip().replace("/", "_").replace("\\", "_") or "icon"
+    seen = set()
+    for part in custom_sizes.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.isdecimal() or not 1 <= int(part) <= 4096:
+            rejected.append(part)
+        elif int(part) not in seen:
+            size = int(part)
+            seen.add(size)
+            tasks.append((size, os.path.join(out_dir, "custom", f"{prefix}-{size}x{size}.png")))
+    return tasks, rejected
+
+
+def export_icon_size(image, size, filepath):
+    """Exporte l'image réduite à size x size en PNG (transparence gardée).
+
+    → le chemin écrit ; lève une exception en cas d'échec."""
+    filepath = free_path(filepath)
     dup = image.duplicate()
-
-    # Scale with cubic interpolation
-    dup.scale_full(size, size, Gimp.InterpolationType.CUBIC)
-
-    # Flatten
-    merged = dup.flatten()
-
-    # Exporter en PNG
-    gfile = Gio.File.new_for_path(filepath)
+    Gimp.context_push()
     try:
-        pdb.run_procedure("file-png-save", [
-            dup, [merged], gfile,
-            0,   # interlace
-            9,   # compression
-            1,   # save background
-            1,   # save gamma
-            1,   # save offset
-            1,   # save resolution
-            1,   # save creation time
-            0,   # save color profile
-        ])
-    except Exception:
-        # Fallback to generic save
-        try:
-            Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, dup, [merged], gfile)
-        except Exception:
-            pass
+        if dup.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            dup.convert_rgb()   # une image indexée serait réduite sans lissage
+        if dup.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE) is None:
+            raise RuntimeError("aucun calque visible")
+        Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+        if not dup.scale(size, size):
+            raise RuntimeError("redimensionnement impossible")
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+        if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, dup,
+                              Gio.File.new_for_path(filepath), None) \
+           or not os.path.isfile(filepath):
+            raise RuntimeError("export PNG impossible")
+    finally:
+        Gimp.context_pop()
+        dup.delete()
+    return filepath
 
-    dup.delete()
+
+def generate_icons(image, tasks, progress=None):
+    """→ (chemins écrits, « fichier : erreur » des échecs)."""
+    written, failed = [], []
+    for i, (size, filepath) in enumerate(tasks):
+        if progress:
+            progress(i, len(tasks), size)
+        try:
+            written.append(export_icon_size(image, size, filepath))
+        except Exception as e:
+            failed.append(f"{os.path.basename(filepath)} : {getattr(e, 'message', None) or e}")
+    return written, failed
 
 
 def run_icon_generator(procedure, run_mode, image, drawables, config, data):
@@ -177,59 +220,41 @@ def run_icon_generator(procedure, run_mode, image, drawables, config, data):
             out_dir = folder_chooser.get_filename()
             if not out_dir:
                 out_dir = os.path.expanduser("~/Pictures/icons")
-            os.makedirs(out_dir, exist_ok=True)
 
-            pdb = Gimp.get_pdb()
+            tasks, rejected = collect_tasks(
+                out_dir,
+                [name for name, chk in chk_presets.items() if chk.get_active()],
+                custom_entry.get_text() if chk_custom.get_active() else "",
+                prefix_entry.get_text())
 
-            # Collect all sizes to generate
-            tasks = []  # list of (size, filepath)
-
-            for preset_name, chk in chk_presets.items():
-                if not chk.get_active():
-                    continue
-                preset = ICON_PRESETS[preset_name]
-                prefix = preset["prefix"]
-                sub_dir = os.path.join(out_dir, preset_name.lower())
-                os.makedirs(sub_dir, exist_ok=True)
-
-                for size in preset["sizes"]:
-                    if preset_name == "Android" and size in ANDROID_DENSITY:
-                        fname = f"{prefix}-{ANDROID_DENSITY[size]}-{size}x{size}.png"
-                    else:
-                        fname = f"{prefix}-{size}x{size}.png"
-                    tasks.append((size, os.path.join(sub_dir, fname)))
-
-            # Custom sizes
-            if chk_custom.get_active():
-                raw = custom_entry.get_text().strip()
-                prefix = prefix_entry.get_text().strip() or "icon"
-                sub_dir = os.path.join(out_dir, "custom")
-                os.makedirs(sub_dir, exist_ok=True)
-                for part in raw.split(","):
-                    part = part.strip()
-                    try:
-                        size = int(part)
-                        if 1 <= size <= 4096:
-                            fname = f"{prefix}-{size}x{size}.png"
-                            tasks.append((size, os.path.join(sub_dir, fname)))
-                    except ValueError:
-                        pass
-
-            dialog.destroy()
-
-            # Generate icons
-            total = len(tasks)
-            for i, (size, filepath) in enumerate(tasks):
-                progress.set_text(f"Generating {size}x{size}... ({i+1}/{total})")
-                progress.set_fraction((i + 0.5) / max(total, 1))
+            def show_progress(i, total, size):
+                progress.set_text(f"Génération {size}x{size}... ({i+1}/{total})")
+                progress.set_fraction((i + 0.5) / total)
                 while Gtk.events_pending():
                     Gtk.main_iteration()
 
-                export_icon_size(image, size, filepath, pdb)
+            for button in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.OK):
+                dialog.set_response_sensitive(button, False)
+            written, failed = generate_icons(image, tasks, show_progress)
+            dialog.destroy()
 
-            Gimp.message(f"{total} icone(s) generee(s) dans {out_dir}")
+            details = ""
+            if failed:
+                details += "\nÉchecs :\n" + "\n".join(failed)
+            if rejected:
+                details += "\nTailles ignorées (1 à 4096) : " + ", ".join(rejected)
+            if not written:
+                return procedure.new_return_values(
+                    Gimp.PDBStatusType.EXECUTION_ERROR,
+                    GLib.Error("Aucune icône générée." + (details or "\nAucune taille choisie.")))
+            Gimp.message(f"{len(written)} icône(s) générée(s) dans {out_dir}" + details)
         else:
             dialog.destroy()
+            return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+    else:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.CALLING_ERROR,
+            GLib.Error("Le générateur d'icônes ne fonctionne qu'avec sa fenêtre."))
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 

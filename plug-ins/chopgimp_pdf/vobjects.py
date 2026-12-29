@@ -33,6 +33,7 @@ import base64
 import math
 import os
 import re
+import stat
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import quoteattr
 
@@ -886,6 +887,10 @@ def is_layer(el):
     return local(el.tag) == "g" and el.get(INK_NS + "groupmode") == "layer"
 
 
+class TooManyObjects(Exception):
+    """Document démesuré : importé en image."""
+
+
 class SvgImport:
     """Lecture d'un document SVG en plan d'import :
 
@@ -920,6 +925,9 @@ class SvgImport:
                       "patterns": 0, "patterns_approx": 0, "masks": 0, "masks_clip": 0, "filters": 0, "images": 0, "texts": 0,
                       "lost_clips": 0, "markers": 0, "unknown": {}}
         self._use_depth = 0
+        # des <use> imbriqués se multiplient (10 × 10 × 10…) : plafond commun
+        self.max_objects = 50000
+        self._use_nodes = 0
 
     # ── CSS ──
     def _read_css(self):
@@ -1284,6 +1292,11 @@ class SvgImport:
         """Un élément de dessin (forme, <g> sans texte ni image, <use>) →
         VNode ou None."""
         tag = local(el.tag)
+        if self._use_depth:
+            self._use_nodes += 1
+            if self._use_nodes > self.max_objects:
+                raise TooManyObjects("plus de %d objets par les clones (<use>) imbriqués"
+                                     % self.max_objects)
         st = self.style(el, parent_st)
         if tag in SHAPES:
             subs = self.geometry(el)
@@ -1698,8 +1711,12 @@ def image_corners(item):
     return corners
 
 
+MAX_IMAGE_FILE = 256 << 20       # une image liée plus lourde n'est pas lue
+
+
 def image_bytes(href, base_dir):
-    """Contenu d'une image (data: ou fichier) → octets, ou None."""
+    """Contenu d'une image (data: ou fichier) → octets, ou None.
+    ValueError : fichier refusé (trop lourd, ou pas un vrai fichier)."""
     if href.startswith("data:"):
         head, _, data = href.partition(",")
         try:
@@ -1712,10 +1729,16 @@ def image_bytes(href, base_dir):
     if not os.path.isabs(path):
         path = os.path.join(base_dir or ".", path)
     try:
+        # un tube ou /dev/zero ne finirait jamais
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise ValueError("pas un fichier ordinaire")
         with open(path, "rb") as f:
-            return f.read()
+            data = f.read(MAX_IMAGE_FILE + 1)
     except OSError:
         return None
+    if len(data) > MAX_IMAGE_FILE:
+        raise ValueError("plus de %d Mo" % (MAX_IMAGE_FILE >> 20))
+    return data
 
 
 def count_plan(items):

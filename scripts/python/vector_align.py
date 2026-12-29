@@ -21,9 +21,32 @@ def N_(message): return message
 def _(message): return GLib.dgettext(None, message)
 
 
-def _get_all_layers(image):
-    """Return all top-level layers in the image."""
-    return image.get_layers()
+def _selected_layers(drawables):
+    """Calques sélectionnés seulement (jamais le fond d'office) ; un calque dont
+    un groupe parent est aussi sélectionné suit déjà ce groupe."""
+    layers = [Gimp.Layer.from_mask(d) if isinstance(d, Gimp.LayerMask) else d for d in drawables]
+    layers = [d for d in layers if isinstance(d, Gimp.Layer)]
+    ids = {layer.get_id() for layer in layers}
+    result = []
+    for layer in layers:
+        parent = layer.get_parent()
+        while parent is not None and parent.get_id() not in ids:
+            parent = parent.get_parent()
+        if parent is None:
+            result.append(layer)
+    return result
+
+
+def _error(procedure, message):
+    return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, GLib.Error(message))
+
+
+def _result(procedure, failed):
+    """Succès, ou erreur nommant les calques que GIMP a refusé de déplacer."""
+    if failed:
+        return _error(procedure, "Calques non déplacés (position verrouillée ?) : "
+                      + ", ".join(failed))
+    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 
 def _get_layer_bounds(layer):
@@ -49,10 +72,14 @@ def align_left(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         target_x = 0.0
@@ -67,12 +94,13 @@ def align_left(procedure, run_mode, image, drawables, config, data):
         target_x = 0.0
 
     for layer in layers:
-        layer.set_offsets(int(target_x), layer.get_offsets().offset_y)
+        if not layer.set_offsets(int(target_x), layer.get_offsets().offset_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
@@ -92,10 +120,14 @@ def align_center_h(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         center_x = image.get_width() / 2.0
@@ -112,12 +144,13 @@ def align_center_h(procedure, run_mode, image, drawables, config, data):
 
     for layer in layers:
         new_x = int(center_x - layer.get_width() / 2.0)
-        layer.set_offsets(new_x, layer.get_offsets().offset_y)
+        if not layer.set_offsets(new_x, layer.get_offsets().offset_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
@@ -137,10 +170,14 @@ def align_right(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         right_edge = float(image.get_width())
@@ -156,12 +193,13 @@ def align_right(procedure, run_mode, image, drawables, config, data):
 
     for layer in layers:
         new_x = int(right_edge - layer.get_width())
-        layer.set_offsets(new_x, layer.get_offsets().offset_y)
+        if not layer.set_offsets(new_x, layer.get_offsets().offset_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
@@ -181,10 +219,14 @@ def align_top(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         target_y = 0.0
@@ -199,12 +241,13 @@ def align_top(procedure, run_mode, image, drawables, config, data):
         target_y = 0.0
 
     for layer in layers:
-        layer.set_offsets(layer.get_offsets().offset_x, int(target_y))
+        if not layer.set_offsets(layer.get_offsets().offset_x, int(target_y)):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
@@ -224,10 +267,14 @@ def align_middle(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         center_y = image.get_height() / 2.0
@@ -244,12 +291,13 @@ def align_middle(procedure, run_mode, image, drawables, config, data):
 
     for layer in layers:
         new_y = int(center_y - layer.get_height() / 2.0)
-        layer.set_offsets(layer.get_offsets().offset_x, new_y)
+        if not layer.set_offsets(layer.get_offsets().offset_x, new_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
@@ -269,10 +317,14 @@ def align_bottom(procedure, run_mode, image, drawables, config, data):
 
     ref = config.get_property('reference')
 
+    layers = _selected_layers(drawables)
+    if not layers:
+        return _error(procedure, "Sélectionnez au moins un calque à aligner.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
+    failed = []
 
     if ref == "canvas":
         bottom_edge = float(image.get_height())
@@ -288,29 +340,27 @@ def align_bottom(procedure, run_mode, image, drawables, config, data):
 
     for layer in layers:
         new_y = int(bottom_edge - layer.get_height())
-        layer.set_offsets(layer.get_offsets().offset_x, new_y)
+        if not layer.set_offsets(layer.get_offsets().offset_x, new_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
 # Distribuer horizontalement
 # ---------------------------------------------------------------------------
 def distribute_h(procedure, run_mode, image, drawables, config, data):
+    layers = _selected_layers(drawables)
+    if len(layers) < 3:
+        return _error(procedure, "Sélectionnez au moins trois calques à distribuer.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
-
-    if len(layers) < 3:
-        # Need at least 3 layers to distribute meaningfully
-        # With 2, just leave them as-is
-        image.undo_group_end()
-        Gimp.context_pop()
-        return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    failed = []
 
     # Sort layers by their current X position
     layer_info = []
@@ -330,27 +380,27 @@ def distribute_h(procedure, run_mode, image, drawables, config, data):
 
     for i, (orig_x, layer, w) in enumerate(layer_info):
         new_x = int(first_x + step * i)
-        layer.set_offsets(new_x, layer.get_offsets().offset_y)
+        if not layer.set_offsets(new_x, layer.get_offsets().offset_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ---------------------------------------------------------------------------
 # Distribuer verticalement
 # ---------------------------------------------------------------------------
 def distribute_v(procedure, run_mode, image, drawables, config, data):
+    layers = _selected_layers(drawables)
+    if len(layers) < 3:
+        return _error(procedure, "Sélectionnez au moins trois calques à distribuer.")
+
     Gimp.context_push()
     image.undo_group_start()
 
-    layers = drawables if len(drawables) > 1 else _get_all_layers(image)
-
-    if len(layers) < 3:
-        image.undo_group_end()
-        Gimp.context_pop()
-        return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    failed = []
 
     # Sort layers by their current Y position
     layer_info = []
@@ -368,12 +418,13 @@ def distribute_v(procedure, run_mode, image, drawables, config, data):
 
     for i, (orig_y, layer, h) in enumerate(layer_info):
         new_y = int(first_y + step * i)
-        layer.set_offsets(layer.get_offsets().offset_x, new_y)
+        if not layer.set_offsets(layer.get_offsets().offset_x, new_y):
+            failed.append(layer.get_name())
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
-    return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+    return _result(procedure, failed)
 
 
 # ===========================================================================

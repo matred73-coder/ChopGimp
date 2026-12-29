@@ -11,9 +11,9 @@ Anciens patchs : 0162, 0166, 0167, 0169.
  app/actions/view-actions.c                 |  161 +-
  app/actions/view-commands.c                |  266 +++
  app/actions/view-commands.h                |   40 +
- app/core/chopgimp-artboards.c              |  697 ++++++++
+ app/core/chopgimp-artboards.c              |  701 ++++++++
  app/core/chopgimp-artboards.h              |  146 ++
- app/core/chopgimp-pgrid.c                  | 1071 ++++++++++++
+ app/core/chopgimp-pgrid.c                  | 1090 ++++++++++++
  app/core/chopgimp-pgrid.h                  |  201 +++
  app/core/gimpimage-crop.c                  |   13 +
  app/core/gimpimage-flip.c                  |   20 +
@@ -21,7 +21,7 @@ Anciens patchs : 0162, 0166, 0167, 0169.
  app/core/gimpimage-rotate.c                |   33 +
  app/core/gimpimage-scale.c                 |   13 +
  app/core/gimpimage-transform.c             |    5 +
- app/dialogs/chopgimp-artboards-panel.c     |  754 +++++++++
+ app/dialogs/chopgimp-artboards-panel.c     |  876 ++++++++++
  app/dialogs/chopgimp-artboards-panel.h     |   23 +
  app/display/chopgimp-canvasartboards.c     |  703 ++++++++
  app/display/chopgimp-canvasartboards.h     |   48 +
@@ -34,7 +34,7 @@ Anciens patchs : 0162, 0166, 0167, 0169.
  app/tools/chopgimp-pgridtools.c            | 1788 ++++++++++++++++++++
  app/tools/chopgimp-pgridtools.h            |   16 +
  plug-ins/common/chopgimp-artboards-parse.h |  124 ++
- 29 files changed, 7799 insertions(+), 6 deletions(-)
+ 29 files changed, 7944 insertions(+), 6 deletions(-)
  create mode 100644 app/core/chopgimp-artboards.c
  create mode 100644 app/core/chopgimp-artboards.h
  create mode 100644 app/core/chopgimp-pgrid.c
@@ -773,10 +773,10 @@ index 3b835f3..e6e486b 100644
                                                       gpointer    data);
 diff --git a/app/core/chopgimp-artboards.c b/app/core/chopgimp-artboards.c
 new file mode 100644
-index 0000000..ea58e9c
+index 0000000..39f9050
 --- /dev/null
 +++ b/app/core/chopgimp-artboards.c
-@@ -0,0 +1,697 @@
+@@ -0,0 +1,701 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-artboards.c — ChopGimp 3.31.0 (lot 4a): Illustrator's
 + * artboards, kept in the image parasite « chopgimp-artboards » (see
@@ -808,6 +808,7 @@ index 0000000..ea58e9c
 +#include "gimpimage-undo-push.h"
 +#include "gimpimageundo.h"
 +
++#include "chopgimp-animation.h"
 +#include "chopgimp-artboards.h"
 +#include "chopgimp-pgrid.h"
 +
@@ -1473,6 +1474,9 @@ index 0000000..ea58e9c
 +      chopgimp_pgrid_transform (&grid, matrix);
 +      chopgimp_pgrid_set (image, &grid, _("Grille de perspective"), FALSE);
 +    }
++
++  /*  4.5.13: the motion of the layers and the camera  */
++  chopgimp_anim_image_transform (image, matrix);
 +}
 diff --git a/app/core/chopgimp-artboards.h b/app/core/chopgimp-artboards.h
 new file mode 100644
@@ -1628,10 +1632,10 @@ index 0000000..452dd7a
 +                                              const GimpMatrix3 *matrix);
 diff --git a/app/core/chopgimp-pgrid.c b/app/core/chopgimp-pgrid.c
 new file mode 100644
-index 0000000..c20f1c0
+index 0000000..b4d3219
 --- /dev/null
 +++ b/app/core/chopgimp-pgrid.c
-@@ -0,0 +1,1071 @@
+@@ -0,0 +1,1090 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-pgrid.c — ChopGimp 3.31.0 (lot 4a): Illustrator's perspective
 + * grid (see chopgimp-pgrid.h for the model)
@@ -1664,6 +1668,7 @@ index 0000000..c20f1c0
 +#include "gimpcontext.h"
 +#include "gimpdrawable.h"
 +#include "gimpitem.h"
++#include "gimplayer.h"
 +
 +#include "chopgimp-pgrid.h"
 +
@@ -2310,6 +2315,8 @@ index 0000000..c20f1c0
 +    return CHOPGIMP_PLANE_NONE;
 +
 +  text  = (gchar *) gimp_parasite_get_data (p, &size);  /* size set before g_strndup */
++  if (! text)                                           /* damaged file */
++    return CHOPGIMP_PLANE_NONE;
 +  text  = g_strndup (text, size);
 +  lines = g_strsplit (text, "\n", -1);
 +
@@ -2353,7 +2360,7 @@ index 0000000..c20f1c0
 +    {
 +      guint32  size;
 +      const gchar *data  = gimp_parasite_get_data (p, &size);  /* size set first */
-+      gchar       *text  = g_strndup (data, size);
++      gchar       *text  = data ? g_strndup (data, size) : g_strdup ("");
 +      gchar  **lines = g_strsplit (text, "\n", -1);
 +
 +      for (gint i = 0; lines[i]; i++)
@@ -2561,7 +2568,9 @@ index 0000000..c20f1c0
 +      gint   w   = atoi (f[1]), h = atoi (f[2]), ox = atoi (f[3]), oy = atoi (f[4]);
 +      gchar **m  = g_strsplit (f[6], " ", -1);
 +
-+      if (! strcmp (sum, f[7]) && g_strv_length (m) == 9 && w > 0 && h > 0)
++      /*  an unknown format ends the program in babl  */
++      if (! strcmp (sum, f[7]) && g_strv_length (m) == 9 && w > 0 && h > 0 &&
++          babl_format_exists (f[5]))
 +        {
 +          const Babl    *format = babl_format_with_space (f[5],
 +                                                          gimp_drawable_get_space (GIMP_DRAWABLE (item)));
@@ -2638,6 +2647,20 @@ index 0000000..c20f1c0
 +  GBytes      *zipped = NULL;
 +  gint         sw, sh, sx, sy;
 +  gchar       *ms, *head;
++
++  /*  the mask has no kept source: it is where the last move left it, and
++   *  « total » would transform it again from there.  Both are moved by
++   *  this step only, from what they are now
++   */
++  if (GIMP_IS_LAYER (item) && gimp_layer_get_mask (GIMP_LAYER (item)))
++    {
++      if (gimp_item_parasite_find (item, PSOURCE_PARASITE))
++        gimp_item_parasite_detach (item, PSOURCE_PARASITE, TRUE);
++
++      gimp_item_transform (item, context, matrix, GIMP_TRANSFORM_FORWARD,
++                           interpolation, GIMP_TRANSFORM_RESIZE_ADJUST, NULL);
++      return;
++    }
 +
 +  if (psource_get (item, &source, &total, &zipped))
 +    {
@@ -3136,10 +3159,10 @@ index f0a70cc..0d3c302 100644
  
 diff --git a/app/dialogs/chopgimp-artboards-panel.c b/app/dialogs/chopgimp-artboards-panel.c
 new file mode 100644
-index 0000000..99a4ee9
+index 0000000..59a7a5c
 --- /dev/null
 +++ b/app/dialogs/chopgimp-artboards-panel.c
-@@ -0,0 +1,754 @@
+@@ -0,0 +1,876 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -3615,6 +3638,100 @@ index 0000000..99a4ee9
 +  GtkWidget   *range;
 +} ExportDialog;
 +
++/*  the files that chopgimp_artboards_export() would replace (same names
++ *  as there: a number is added when two artboards have the same name)
++ */
++static GPtrArray *
++export_existing_files (GimpImage      *image,
++                       GFile          *folder,
++                       const gchar    *extension,
++                       const gchar    *prefix,
++                       const gboolean *selected)
++{
++  GPtrArray  *existing = g_ptr_array_new_with_free_func (g_free);
++  GArray     *boards   = chopgimp_artboards_get (image, NULL);
++  GHashTable *used     = g_hash_table_new_full (g_str_hash, g_str_equal,
++                                                g_free, NULL);
++
++  for (guint i = 0; i < boards->len; i++)
++    {
++      ChopGimpArtboard *b = &g_array_index (boards, ChopGimpArtboard, i);
++      GFile            *file;
++      gchar            *base, *name;
++
++      if (! selected[i])
++        continue;
++
++      base = chopgimp_artboards_file_name (b->name);
++      name = g_strdup_printf ("%s%s.%s", prefix, base, extension);
++
++      for (gint n = 2; g_hash_table_contains (used, name); n++)
++        {
++          g_free (name);
++          name = g_strdup_printf ("%s%s-%d.%s", prefix, base, n, extension);
++        }
++
++      file = g_file_get_child (folder, name);
++      if (g_file_query_exists (file, NULL))
++        g_ptr_array_add (existing, g_strdup (name));
++
++      g_hash_table_add (used, name);
++      g_object_unref (file);
++      g_free (base);
++    }
++
++  g_hash_table_unref (used);
++  chopgimp_artboards_free (boards);
++
++  return existing;
++}
++
++/*  TRUE: nothing to replace, or the user agrees  */
++static gboolean
++export_confirm_overwrite (GtkWidget *dialog,
++                          GPtrArray *existing)
++{
++  GtkWidget *box;
++  GString   *names;
++  gint       response;
++
++  if (existing->len == 0)
++    return TRUE;
++
++  names = g_string_new (NULL);
++  for (guint i = 0; i < existing->len && i < 10; i++)
++    g_string_append_printf (names, "  • %s\n",
++                            (const gchar *) g_ptr_array_index (existing, i));
++  if (existing->len > 10)
++    g_string_append (names, "  • …\n");
++
++  box = gtk_message_dialog_new (GTK_WINDOW (dialog),
++                                GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
++                                GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
++                                ngettext ("%d fichier existe déjà dans ce dossier. Le remplacer ?",
++                                          "%d fichiers existent déjà dans ce dossier. Les remplacer ?",
++                                          existing->len),
++                                existing->len);
++  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (box), "%s", names->str);
++  gtk_dialog_add_buttons (GTK_DIALOG (box),
++                          _("_Annuler"),   GTK_RESPONSE_CANCEL,
++                          _("_Remplacer"), GTK_RESPONSE_OK,
++                          NULL);
++  gtk_dialog_set_default_response (GTK_DIALOG (box), GTK_RESPONSE_CANCEL);
++
++  /*  destroyed with its parent: gtk_dialog_run() then returns
++   *  GTK_RESPONSE_NONE, and "box" is no longer valid without this
++   */
++  g_object_ref (box);
++  response = gtk_dialog_run (GTK_DIALOG (box));
++  gtk_widget_destroy (box);
++  g_object_unref (box);
++
++  g_string_free (names, TRUE);
++
++  return response == GTK_RESPONSE_OK;
++}
++
 +static void
 +export_response (GtkWidget    *dialog,
 +                 gint          response,
@@ -3627,7 +3744,12 @@ index 0000000..99a4ee9
 +      gint      n      = chopgimp_artboards_count (d->image);
 +      gboolean *sel    = g_new0 (gboolean, MAX (n, 1));
 +      GError   *error  = NULL;
-+      gint      done;
++
++      const gchar *extension;
++      gchar       *prefix;
++      GPtrArray   *existing;
++      gboolean     go;
++      gint         done;
 +
 +      if (! folder)
 +        {
@@ -3646,10 +3768,33 @@ index 0000000..99a4ee9
 +          return;
 +        }
 +
++      extension = formats[CLAMP (fmt, 0, (gint) G_N_ELEMENTS (formats) - 1)][0];
++      prefix    = g_strdup (gtk_entry_get_text (GTK_ENTRY (d->prefix)));
++      existing  = export_existing_files (d->image, folder, extension, prefix, sel);
++
++      /*  the question runs the main loop: the dialog, the image or its
++       *  artboards may be gone afterwards
++       */
++      g_object_ref (dialog);
++      go = (export_confirm_overwrite (dialog, existing) &&
++            ! gtk_widget_in_destruction (dialog)        &&
++            gtk_widget_get_visible (dialog)             &&
++            d->image                                    &&
++            chopgimp_artboards_count (d->image) == n);
++      g_object_unref (dialog);
++      g_ptr_array_unref (existing);
++
++      if (! go)
++        {
++          g_object_unref (folder);
++          g_free (prefix);
++          g_free (sel);
++          return;
++        }
++
 +      done = chopgimp_artboards_export (d->image, d->context, NULL, folder,
-+                                        formats[CLAMP (fmt, 0, 3)][0],
-+                                        gtk_entry_get_text (GTK_ENTRY (d->prefix)),
-+                                        sel, &error);
++                                        extension, prefix, sel, &error);
++      g_free (prefix);
 +
 +      if (done < 0)
 +        {

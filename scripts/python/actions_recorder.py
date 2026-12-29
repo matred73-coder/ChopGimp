@@ -40,14 +40,103 @@ def _list_actions():
     return actions
 
 
-def record_action(procedure, run_mode, image, drawables, config, data):
-    """Record an action — creates a Python script template from PDB operations.
+def _safe_name(name):
+    """Nom de fichier d'une action (pas de séparateur de dossier)."""
+    return "".join(c if c.isalnum() or c in "-_ ()." else "_" for c in name.strip()).lstrip(".")
 
-    Since GIMP 3.0 does not expose a PDB interception API, we generate a
-    template script with the most common retouching operations that the user
-    can customize.  The template captures current image state (dimensions,
-    active layer, etc.) and provides a replayable skeleton.
-    """
+
+# effets à plusieurs canaux : GIMP ne donne aux plug-ins que le canal affiché
+MULTI_CHANNEL_OPS = ("gimp:levels", "gimp:curves", "gimp:hue-saturation", "gimp:color-balance")
+
+
+def _curve_to_dict(curve):
+    if curve.get_curve_type() == Gimp.CurveType.FREE:
+        n = curve.get_n_samples()
+        return {"samples": [curve.get_sample(i / (n - 1)) for i in range(n)]}
+    points = []
+    for i in range(curve.get_n_points()):
+        point = curve.get_point(i)
+        points.append([point[0], point[1], int(curve.get_point_type(i))])
+    return {"points": points}
+
+
+def _curve_from_dict(data):
+    curve = Gimp.Curve.new()
+    if "samples" in data:
+        curve.set_curve_type(Gimp.CurveType.FREE)
+        curve.set_n_samples(len(data["samples"]))
+        for i, y in enumerate(data["samples"]):
+            curve.set_sample(i / (len(data["samples"]) - 1), y)
+        return curve
+    # une courbe neuve n'a pas de point
+    for x, y, kind in data["points"]:
+        curve.set_point_type(curve.add_point(x, y), Gimp.CurvePointType(kind))
+    return curve
+
+
+def capture_effects(layer):
+    """→ (étapes rejouables, réserves) d'après les effets du calque, du premier au dernier."""
+    steps, notes = [], []
+    for effect in reversed(list(layer.get_filters() or [])):
+        config = effect.get_config()
+        params, lost = {}, []
+        for spec in config.list_properties() if config else []:
+            value = config.get_property(spec.name)
+            if value is None or isinstance(value, (bool, int, float, str)):
+                # les énumérations de GIMP sont des entiers
+                params[spec.name] = int(value) if isinstance(value, GObject.GEnum) else value
+            elif isinstance(value, Gegl.Color):
+                params[spec.name] = {"rgba": list(value.get_rgba())}
+            elif isinstance(value, Gimp.Curve):
+                params[spec.name] = {"curve": _curve_to_dict(value)}
+            else:
+                lost.append(spec.name)
+        name = effect.get_name()
+        if lost:
+            notes.append(_("« {} » non enregistré (réglage non lisible : {})").format(
+                name, ", ".join(lost)))
+            continue
+        if effect.get_operation_name() in MULTI_CHANNEL_OPS:
+            notes.append(_("« {} » : seul le canal affiché est enregistré").format(name))
+        steps.append({
+            "effect": effect.get_operation_name(),
+            "name": name,
+            "visible": effect.get_visible(),
+            "opacity": effect.get_opacity(),
+            "blend_mode": int(effect.get_blend_mode()),
+            "params": params,
+        })
+    return steps, notes
+
+
+def apply_effect(drawable, step):
+    """Ajoute au calque un effet enregistré par capture_effects()."""
+    effect = Gimp.DrawableFilter.new(drawable, step["effect"], step.get("name") or "")
+    if effect is None:
+        raise RuntimeError(_("effet absent de cette version"))
+    config = effect.get_config()
+    for key, value in step.get("params", {}).items():
+        if isinstance(value, dict) and "curve" in value:
+            value = _curve_from_dict(value["curve"])
+        elif isinstance(value, dict):
+            color = Gegl.Color.new("black")
+            color.set_rgba(*value["rgba"])
+            value = color
+        config.set_property(key, value)
+    effect.set_opacity(step.get("opacity", 1.0))
+    effect.set_blend_mode(Gimp.LayerMode(step.get("blend_mode", int(Gimp.LayerMode.REPLACE))))
+    effect.set_visible(step.get("visible", True))
+    drawable.append_filter(effect)
+    # append_filter() ne dit rien en cas de refus
+    if effect.get_id() not in [f.get_id() for f in drawable.get_filters() or []]:
+        raise RuntimeError(_("effet refusé par le calque"))
+
+
+def record_action(procedure, run_mode, image, drawables, config, data):
+    """Enregistre les effets du calque actif (réglages compris) comme action rejouable.
+
+    GIMP ne laisse pas un plug-in suivre les commandes de l'utilisateur : ce qui
+    s'enregistre, ce sont les effets non destructifs posés sur le calque."""
     if run_mode == Gimp.RunMode.INTERACTIVE:
         gi.require_version('GimpUi', '3.0')
         from gi.repository import GimpUi
@@ -63,65 +152,47 @@ def record_action(procedure, run_mode, image, drawables, config, data):
     if not action_name or not action_name.strip():
         action_name = "action_" + time.strftime("%Y%m%d_%H%M%S")
 
-    _ensure_actions_dir()
+    drawable = drawables[0] if drawables else None
+    steps, notes = capture_effects(drawable) if drawable else ([], [])
+    if not steps:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(_("Rien à enregistrer : le calque actif n'a pas d'effet. Une action reprend "
+                         "les effets (filtres non fusionnés) du calque sélectionné.")
+                       + "".join("\n" + note for note in notes)))
 
-    # Capture current image state for the template
-    img_width = image.get_width()
-    img_height = image.get_height()
-    base_type = image.get_base_type().value_nick
-    n_layers = len(image.get_layers())
-    active_name = ""
-    active_drawables = image.get_selected_drawables()
-    if active_drawables:
-        active_name = active_drawables[0].get_name()
-
-    # Build a replayable Python script template
-    script_lines = [
-        "# PhotoGIMP Pro Action: " + action_name,
-        "# Recorded: " + time.strftime("%Y-%m-%d %H:%M:%S"),
-        "# Original image: {}x{}, {}, {} layers".format(
-            img_width, img_height, base_type, n_layers),
-        "#",
-        "# Edit the 'steps' list below to build your action.",
-        "# Each step is a dict with 'procedure' (PDB name) and 'args'.",
-        "# When played back, each procedure is called via Gimp.get_pdb().",
-        "",
-        "STEPS = [",
-        "    # Example steps — replace with your actual operations:",
-        "    # {",
-        '    #     "procedure": "gimp-drawable-brightness-contrast",',
-        '    #     "args": ["__drawable__", 0.2, 0.1]',
-        "    # },",
-        "    # {",
-        '    #     "procedure": "gimp-drawable-hue-saturation",',
-        '    #     "args": ["__drawable__", 0, 0.0, 0.0, 20.0, 0.0]',
-        "    # },",
-        "    # {",
-        '    #     "procedure": "gimp-image-flatten",',
-        '    #     "args": ["__image__"]',
-        "    # },",
-        "]",
-    ]
-
-    # Save as JSON metadata + embedded script
     action_data = {
         "name": action_name,
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),
         "source_image": {
-            "width": img_width,
-            "height": img_height,
-            "base_type": base_type,
-            "layers": n_layers,
-            "active_layer": active_name,
+            "width": image.get_width(),
+            "height": image.get_height(),
+            "base_type": image.get_base_type().value_nick,
+            "layers": len(image.get_layers()),
+            "active_layer": drawable.get_name(),
         },
-        "script": "\n".join(script_lines),
+        "steps": steps,
     }
 
-    filepath = os.path.join(ACTIONS_DIR, action_name + ".json")
-    with open(filepath, 'w', encoding='utf-8') as f:
-        json.dump(action_data, f, indent=2, ensure_ascii=False)
+    # Une action existante n'est jamais écrasée : « nom (2) »
+    base, i = _safe_name(action_name) or "action", 2
+    action_name = base
+    try:
+        _ensure_actions_dir()
+        while os.path.lexists(os.path.join(ACTIONS_DIR, action_name + ".json")):
+            action_name, i = f"{base} ({i})", i + 1
+        action_data["name"] = action_name
+        text = json.dumps(action_data, indent=2, ensure_ascii=False)
+        filepath = os.path.join(ACTIONS_DIR, action_name + ".json")
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write(text)
+    except (OSError, TypeError) as e:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(_("Action non enregistrée : {}").format(e)))
 
-    Gimp.message(_("Action '{}' enregistree dans :\n{}").format(action_name, filepath))
+    Gimp.message(_("Action « {} » enregistrée ({} effet(s)) dans :\n{}").format(
+        action_name, len(steps), filepath) + "".join("\n" + note for note in notes))
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 
@@ -142,9 +213,9 @@ def play_action(procedure, run_mode, image, drawables, config, data):
     if not action_name or not action_name.strip():
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error("No action name specified."))
+            GLib.Error(_("Indiquez le nom de l'action.")))
 
-    filepath = os.path.join(ACTIONS_DIR, action_name + ".json")
+    filepath = os.path.join(ACTIONS_DIR, _safe_name(action_name) + ".json")
     if not os.path.isfile(filepath):
         # Try exact path as fallback
         if os.path.isfile(action_name):
@@ -152,15 +223,20 @@ def play_action(procedure, run_mode, image, drawables, config, data):
         else:
             return procedure.new_return_values(
                 Gimp.PDBStatusType.EXECUTION_ERROR,
-                GLib.Error("Action file not found: " + filepath))
+                GLib.Error(_("Action introuvable : ") + filepath))
 
-    with open(filepath, 'r', encoding='utf-8') as f:
-        action_data = json.load(f)
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            action_data = json.load(f)
+        if not isinstance(action_data, dict):
+            raise ValueError(_("contenu inattendu"))
+    except (OSError, ValueError) as e:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(_("Action « {} » illisible : {}").format(action_name, e)))
 
+    # "steps" : effets enregistrés ; "script" : étapes écrites à la main (anciens fichiers)
     script_text = action_data.get("script", "")
-    if not script_text.strip():
-        Gimp.message(_("L'action '{}' n'a pas de contenu de script.").format(action_name))
-        return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
     # Execute the embedded script in a controlled namespace
     Gimp.context_push()
@@ -178,11 +254,23 @@ def play_action(procedure, run_mode, image, drawables, config, data):
         Gimp.context_pop()
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error("Script parse error: " + str(e)))
+            GLib.Error(_("Script de l'action illisible : ") + str(e)))
 
-    steps = namespace.get("STEPS", [])
+    steps = list(action_data.get("steps", [])) + list(namespace.get("STEPS", []))
     errors = []
+    done = 0
     for i, step in enumerate(steps):
+        if "effect" in step:
+            try:
+                if drawable is None:
+                    raise RuntimeError(_("aucun calque sélectionné"))
+                apply_effect(drawable, step)
+                done += 1
+            except Exception as e:
+                errors.append(_("Étape {} : {} — {}").format(
+                    i + 1, step.get("name") or step["effect"], e))
+            continue
+
         proc_name = step.get("procedure", "")
         raw_args = step.get("args", [])
 
@@ -202,7 +290,7 @@ def play_action(procedure, run_mode, image, drawables, config, data):
         try:
             pdb_proc = pdb.lookup_procedure(proc_name)
             if pdb_proc is None:
-                errors.append("Step {}: procedure '{}' not found".format(i + 1, proc_name))
+                errors.append(_("Étape {} : procédure « {} » introuvable").format(i + 1, proc_name))
                 continue
 
             pdb_config = pdb_proc.create_config()
@@ -213,22 +301,31 @@ def play_action(procedure, run_mode, image, drawables, config, data):
                     prop_name = arg_specs[j].get_name()
                     pdb_config.set_property(prop_name, arg_val)
 
-            result = pdb.run_procedure_config(proc_name, pdb_config)
+            result = pdb_proc.run(pdb_config)
             status = result.index(0)
             if status != Gimp.PDBStatusType.SUCCESS:
-                errors.append("Step {}: '{}' returned non-success".format(i + 1, proc_name))
+                errors.append(_("Étape {} : {} — {}").format(
+                    i + 1, proc_name, pdb.get_last_error()))
+            else:
+                done += 1
         except Exception as e:
-            errors.append("Step {}: {} — {}".format(i + 1, proc_name, str(e)))
+            errors.append(_("Étape {} : {} — {}").format(i + 1, proc_name, str(e)))
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
 
+    if done == 0:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(_("Action « {} » : rien n'a été appliqué.\n").format(action_name)
+                       + ("\n".join(errors) or _("L'action ne contient aucune étape."))))
+
     if errors:
-        Gimp.message(_("Action terminee avec des erreurs :\n") + "\n".join(errors))
+        Gimp.message(_("Action terminée avec des erreurs :\n") + "\n".join(errors))
     else:
-        Gimp.message(_("Action '{}' rejouee avec succes ({} etapes).").format(
-            action_data.get("name", action_name), len(steps)))
+        Gimp.message(_("Action « {} » rejouée avec succès ({} étape(s)).").format(
+            action_data.get("name", action_name), done))
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
@@ -254,7 +351,7 @@ def manage_actions(procedure, run_mode, image, drawables, config, data):
             lines.append("  - {} (error reading metadata)".format(name))
 
     lines.append("")
-    lines.append(_("Pour rejouer une action, utilisez Filtres > Flux de travail > Rejouer une action..."))
+    lines.append(_("Pour rejouer une action, utilisez Filtres > Production > Rejouer une action..."))
     lines.append(_("Les fichiers d'actions sont dans : ") + ACTIONS_DIR)
 
     Gimp.message("\n".join(lines))
@@ -284,11 +381,11 @@ class ActionsRecorder(Gimp.PlugIn):
             procedure.set_sensitivity_mask(Gimp.ProcedureSensitivityMask.DRAWABLE |
                                            Gimp.ProcedureSensitivityMask.DRAWABLES)
             procedure.set_documentation(
-                _("Enregistrer une action..."),
-                _("Create a replayable action template from current image state. "
-                  "Edit the generated JSON/script to define your macro steps."),
+                _("Enregistrer les effets du calque comme action..."),
+                _("Enregistrer les effets (filtres non fusionnés) du calque actif, avec leurs "
+                  "réglages, pour les rejouer sur un autre calque ou une autre image."),
                 name)
-            procedure.set_menu_label(_("_Enregistrer une action..."))
+            procedure.set_menu_label(_("_Enregistrer les effets du calque comme action..."))
             procedure.set_attribution("PhotoGIMP Pro", "GPL v3+", "2026")
             procedure.add_menu_path("<Image>/Filters/Production")
 

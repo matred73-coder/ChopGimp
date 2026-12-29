@@ -10,7 +10,7 @@ Content-Transfer-Encoding: 8bit
 Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
 ---
  app/actions/windows-actions.c    |  256 +++++++
- app/actions/windows-commands.c   |  434 ++++++++++++
+ app/actions/windows-commands.c   |  453 ++++++++++++
  app/actions/windows-commands.h   |   34 +
  app/dialogs/preferences-dialog.c |  145 ++++
  app/gui/themes.c                 |  159 +++++
@@ -19,7 +19,7 @@ Anciens patchs : 0063, 0064, 0071, 0072, 0112, 0168, 0171.
  app/widgets/gimpprefsbox.h       |    2 +
  libgimpwidgets/gimppropwidgets.c |   34 +
  libgimpwidgets/gimpspinscale.c   | 1104 +++++++++++++++++++++++++++++-
- 10 files changed, 2409 insertions(+), 26 deletions(-)
+ 10 files changed, 2428 insertions(+), 26 deletions(-)
 
 diff --git a/app/actions/windows-actions.c b/app/actions/windows-actions.c
 index 88d6220..1583853 100644
@@ -331,7 +331,7 @@ index 88d6220..1583853 100644
  }
  
 diff --git a/app/actions/windows-commands.c b/app/actions/windows-commands.c
-index 9bd6798..a2c9aa0 100644
+index 9bd6798..d8fd901 100644
 --- a/app/actions/windows-commands.c
 +++ b/app/actions/windows-commands.c
 @@ -22,11 +22,14 @@
@@ -369,7 +369,7 @@ index 9bd6798..a2c9aa0 100644
  
  #include "dialogs/dialogs.h"
  
-@@ -66,6 +77,282 @@ windows_hide_docks_cmd_callback (GimpAction *action,
+@@ -66,6 +77,289 @@ windows_hide_docks_cmd_callback (GimpAction *action,
                    NULL);
  }
  
@@ -539,7 +539,14 @@ index 9bd6798..a2c9aa0 100644
 +
 +      /*  the panels of now, given back when leaving  */
 +      file = chopgimp_canvas_previous_file ();
-+      chopgimp_save_layout (gimp, file, "ChopGimp — panneaux avant le mode Toile");
++      if (! chopgimp_save_layout (gimp, file, "ChopGimp — panneaux avant le mode Toile"))
++        {
++          /*  nothing to give back when leaving: the panels stay  */
++          g_object_unref (file);
++          g_object_unref (toile);
++          gimp_toggle_action_set_active (GIMP_TOGGLE_ACTION (action), FALSE);
++          return;
++        }
 +      g_object_unref (file);
 +
 +      chopgimp_show_all_panels (gimp);
@@ -652,7 +659,7 @@ index 9bd6798..a2c9aa0 100644
  void
  windows_use_single_window_mode_cmd_callback (GimpAction *action,
                                               GVariant   *value,
-@@ -232,3 +519,150 @@ windows_open_recent_cmd_callback (GimpAction *action,
+@@ -232,3 +526,162 @@ windows_open_recent_cmd_callback (GimpAction *action,
  
    g_object_unref (info);
  }
@@ -703,9 +710,21 @@ index 9bd6798..a2c9aa0 100644
 +
 +  v = CLAMP (g_variant_get_int32 (value), 0, (gint) G_N_ELEMENTS (variants) - 1);
 +
-+  /*  (the menu also sets the radio item when it updates: no change)  */
++  /*  (the menu also sets the radio item when it updates: no change; but
++   *  the variant already chosen brings back from another theme)
++   */
 +  if (! chopgimp_appearance_store ("variant", variants[v].name))
-+    return;
++    {
++      gchar    *theme = NULL;
++      gboolean  ours;
++
++      g_object_get (gimp->config, "theme", &theme, NULL);
++      ours = ! g_strcmp0 (theme, "ChopGimp");
++      g_free (theme);
++
++      if (ours)
++        return;
++    }
 +
 +  /*  the scheme (light / gray / dark) gives the base styles, the variant
 +   *  its palette; setting them notifies « theme » (re-applied)

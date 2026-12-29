@@ -5,16 +5,16 @@ Subject: [PATCH 05/25] ChopGimp T04: barre d'options
 
 Anciens patchs : 0009, 0018, 0019, 0021, 0022, 0023, 0025, 0031, 0032, 0108, 0109, 0114, 0173.
 ---
- app/display/chopgimp-brushes.c     |  727 +++++
+ app/display/chopgimp-brushes.c     |  727 ++++
  app/display/chopgimp-brushes.h     |   44 +
- app/display/gimpoptionsbar.c       | 4745 ++++++++++++++++++++++++++++
+ app/display/gimpoptionsbar.c       | 4928 ++++++++++++++++++++++++++++
  app/display/gimpoptionsbar.h       |   49 +
  app/display/meson.build            |   11 +
  app/tools/gimppathoptions.c        |  103 +-
  app/tools/gimppathoptions.h        |    3 +
- app/widgets/chopgimp-value-field.c |  975 ++++++
+ app/widgets/chopgimp-value-field.c |  978 ++++++
  app/widgets/chopgimp-value-field.h |   39 +
- 9 files changed, 6665 insertions(+), 31 deletions(-)
+ 9 files changed, 6851 insertions(+), 31 deletions(-)
  create mode 100644 app/display/chopgimp-brushes.c
  create mode 100644 app/display/chopgimp-brushes.h
  create mode 100644 app/display/gimpoptionsbar.c
@@ -807,10 +807,10 @@ index 0000000..d684b28
 +void        chopgimp_brushes_init           (Gimp         *gimp);
 diff --git a/app/display/gimpoptionsbar.c b/app/display/gimpoptionsbar.c
 new file mode 100644
-index 0000000..5190a1e
+index 0000000..6f2723b
 --- /dev/null
 +++ b/app/display/gimpoptionsbar.c
-@@ -0,0 +1,4745 @@
+@@ -0,0 +1,4928 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -884,6 +884,8 @@ index 0000000..5190a1e
 +#include "core/gimppickable-auto-shrink.h"
 +#include "core/chopgimp-alpha-bounds.h"
 +#include "core/gimpcurve.h"
++#include "core/gimpcurve-map.h"
++#include "core/gimpdashpattern.h"
 +
 +#include "tools/tools-types.h"
 +#include "tools/gimppathoptions.h"
@@ -1615,23 +1617,24 @@ index 0000000..5190a1e
 +}
 +
 +/*  ChopGimp: quick pressure curve of the current input device  */
++static const gdouble pressure_presets[][3][2] =
++{
++  { { 0.0, 0.0 }, { 0.50, 0.50 }, { 1.0, 1.0 } },   /*  linéaire  */
++  { { 0.0, 0.0 }, { 0.25, 0.50 }, { 1.0, 1.0 } },   /*  douce     */
++  { { 0.0, 0.0 }, { 0.60, 0.30 }, { 1.0, 1.0 } },   /*  ferme     */
++  { { 0.0, 0.15 }, { 0.40, 0.70 }, { 1.0, 1.0 } },  /*  légère    */
++};
++
 +static void
 +gimp_options_bar_pressure_changed (GtkComboBox *combo,
 +                                   Gimp        *gimp)
 +{
-+  static const gdouble presets[][3][2] =
-+  {
-+    { { 0.0, 0.0 }, { 0.50, 0.50 }, { 1.0, 1.0 } },   /*  linéaire  */
-+    { { 0.0, 0.0 }, { 0.25, 0.50 }, { 1.0, 1.0 } },   /*  douce     */
-+    { { 0.0, 0.0 }, { 0.60, 0.30 }, { 1.0, 1.0 } },   /*  ferme     */
-+    { { 0.0, 0.15 }, { 0.40, 0.70 }, { 1.0, 1.0 } },  /*  légère    */
-+  };
 +  GimpDeviceInfo *info;
 +  GimpCurve      *curve;
 +  gint            i = gtk_combo_box_get_active (combo);
 +  gint            k;
 +
-+  if (i < 0 || i >= (gint) G_N_ELEMENTS (presets))
++  if (i < 0 || i >= (gint) G_N_ELEMENTS (pressure_presets))
 +    return;
 +
 +  info = gimp_device_manager_get_current_device (gimp_devices_get_manager (gimp));
@@ -1642,8 +1645,57 @@ index 0000000..5190a1e
 +  gimp_curve_set_curve_type (curve, GIMP_CURVE_SMOOTH);
 +  gimp_curve_clear_points (curve);
 +  for (k = 0; k < 3; k++)
-+    gimp_curve_add_point (curve, presets[i][k][0], presets[i][k][1]);
++    gimp_curve_add_point (curve, pressure_presets[i][k][0], pressure_presets[i][k][1]);
 +  gimp_data_thaw (GIMP_DATA (curve));
++}
++
++/*  the curve the current device has; nothing shown for one set by hand  */
++static void
++gimp_options_bar_pressure_sync (GtkWidget *combo)
++{
++  Gimp           *gimp  = g_object_get_data (G_OBJECT (combo), "chopgimp-gimp");
++  GimpDeviceInfo *info;
++  GimpCurve      *curve = NULL;
++  gint            active = 0;
++
++  info = gimp_device_manager_get_current_device (gimp_devices_get_manager (gimp));
++  if (info)
++    curve = gimp_device_info_get_curve (info, GDK_AXIS_PRESSURE);
++
++  /*  gimp_curve_is_identity() says FALSE for a new, straight curve  */
++  if (curve)
++    for (gint k = 0; k <= 10 && active == 0; k++)
++      if (fabs (gimp_curve_map_value (curve, k / 10.0) - k / 10.0) > 0.01)
++        active = -1;
++
++  if (active < 0)
++    {
++      if (gimp_curve_get_curve_type (curve) == GIMP_CURVE_SMOOTH &&
++          gimp_curve_get_n_points (curve) == 3)
++        {
++          for (guint i = 0; i < G_N_ELEMENTS (pressure_presets) && active < 0; i++)
++            {
++              gboolean same = TRUE;
++
++              for (gint k = 0; k < 3; k++)
++                {
++                  gdouble x, y;
++
++                  gimp_curve_get_point (curve, k, &x, &y);
++                  if (fabs (x - pressure_presets[i][k][0]) > 0.01 ||
++                      fabs (y - pressure_presets[i][k][1]) > 0.01)
++                    same = FALSE;
++                }
++
++              if (same)
++                active = i;
++            }
++        }
++    }
++
++  g_signal_handlers_block_by_func (combo, gimp_options_bar_pressure_changed, gimp);
++  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), active);
++  g_signal_handlers_unblock_by_func (combo, gimp_options_bar_pressure_changed, gimp);
 +}
 +
 +static GtkWidget *
@@ -1655,10 +1707,14 @@ index 0000000..5190a1e
 +  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), _("Pression : douce"));
 +  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), _("Pression : ferme"));
 +  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo), _("Pression : légère"));
-+  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
 +  gimp_help_set_help_data (combo, _("Courbe de pression du stylet actif (réglage fin : "
 +                                    "Édition > Périphériques d'entrée)"), NULL);
 +  g_signal_connect (combo, "changed", G_CALLBACK (gimp_options_bar_pressure_changed), gimp);
++  g_object_set_data (G_OBJECT (combo), "chopgimp-gimp", gimp);
++  gimp_options_bar_pressure_sync (combo);
++  g_signal_connect_object (gimp_devices_get_manager (gimp), "notify::current-device",
++                           G_CALLBACK (gimp_options_bar_pressure_sync),
++                           combo, G_CONNECT_SWAPPED);
 +  gtk_widget_show (combo);
 +  return combo;
 +}
@@ -1766,16 +1822,47 @@ index 0000000..5190a1e
 +  gimp_ui_manager_activate_action (manager, "paths", "paths-to-vector-layer");
 +}
 +
++static const GimpDashPreset dash_presets[] = { GIMP_DASH_LINE, GIMP_DASH_MEDIUM_DASH,
++                                               GIMP_DASH_NORMAL_DOTS, GIMP_DASH_DASH_DOT };
++
 +static void
 +gimp_options_bar_dash_changed (GtkComboBox       *combo,
 +                               GimpStrokeOptions *stroke)
 +{
-+  static const GimpDashPreset presets[] = { GIMP_DASH_LINE, GIMP_DASH_MEDIUM_DASH,
-+                                            GIMP_DASH_NORMAL_DOTS, GIMP_DASH_DASH_DOT };
 +  gint i = gtk_combo_box_get_active (combo);
 +
-+  if (i >= 0 && i < G_N_ELEMENTS (presets))
-+    gimp_stroke_options_take_dash_pattern (stroke, presets[i], NULL);
++  if (i >= 0 && i < G_N_ELEMENTS (dash_presets))
++    gimp_stroke_options_take_dash_pattern (stroke, dash_presets[i], NULL);
++}
++
++/*  the dashes the options have; nothing shown for others than these  */
++static void
++gimp_options_bar_dash_sync (GtkWidget *combo)
++{
++  GimpStrokeOptions *stroke = g_object_get_data (G_OBJECT (combo), "chopgimp-stroke");
++  GArray            *info   = gimp_stroke_options_get_dash_info (stroke);
++  gint               active = -1;
++
++  for (guint i = 0; i < G_N_ELEMENTS (dash_presets) && active < 0; i++)
++    {
++      GArray   *preset = gimp_dash_pattern_new_from_preset (dash_presets[i]);
++      guint     n      = preset ? preset->len : 0;
++      gboolean  same   = (n == (info ? info->len : 0));
++
++      for (guint k = 0; k < n && same; k++)
++        same = fabs (g_array_index (preset, gdouble, k) -
++                     g_array_index (info,   gdouble, k)) < 1e-3;
++
++      if (same)
++        active = i;
++
++      if (preset)
++        gimp_dash_pattern_free (preset);
++    }
++
++  g_signal_handlers_block_by_func (combo, gimp_options_bar_dash_changed, stroke);
++  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), active);
++  g_signal_handlers_unblock_by_func (combo, gimp_options_bar_dash_changed, stroke);
 +}
 +
 +/*  Opacity slider bound to the fill or stroke options of the path tool
@@ -2565,6 +2652,7 @@ index 0000000..5190a1e
 +  GimpContext *context;
 +  gboolean     mybrush;
 +  gboolean     unified;   /*  4.5.11: both families (Pinceau, Pinceau MyPaint)  */
++  GimpData    *preset;    /*  compared only: brush_menu_current_preset ()  */
 +  GtkWidget   *button;
 +  GtkWidget   *image;
 +  GtkWidget   *label;
@@ -2584,6 +2672,34 @@ index 0000000..5190a1e
 +{
 +  return bm->mybrush ? GIMP_DATA (gimp_context_get_mybrush (bm->context)) :
 +                       GIMP_DATA (gimp_context_get_brush (bm->context));
++}
++
++/*  the brush of an imported pack is a tool preset: the one applied last,
++ *  as long as the tool still has its brush
++ */
++static GimpData *
++brush_menu_current_preset (BrushMenu *bm)
++{
++  GimpToolPreset *preset;
++  GimpContext    *options;
++
++  if (! bm->unified)
++    return NULL;
++
++  preset = gimp_context_get_tool_preset (gimp_get_user_context (bm->context->gimp));
++
++  if (! preset || ! preset->tool_options ||
++      preset->tool_options->tool_info != GIMP_TOOL_OPTIONS (bm->context)->tool_info)
++    return NULL;
++
++  options = GIMP_CONTEXT (preset->tool_options);
++
++  if (bm->mybrush ?
++      gimp_context_get_mybrush (options) != gimp_context_get_mybrush (bm->context) :
++      gimp_context_get_brush (options)   != gimp_context_get_brush (bm->context))
++    return NULL;
++
++  return GIMP_DATA (preset);
 +}
 +
 +/*  « acrylic 03 with water » → « Acrylic 03 with water »  */
@@ -2700,7 +2816,10 @@ index 0000000..5190a1e
 +{
 +  GimpData *data = g_object_get_data (G_OBJECT (item), "chopgimp-brush");
 +
-+  if (! data || ! gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item)))
++  /*  the current preset too: its settings may have been changed since  */
++  if (! data ||
++      (! gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item)) &&
++       ! GIMP_IS_TOOL_PRESET (data)))
 +    return;
 +
 +  /*  4.5.11: the tool of the brush's family, the size kept  */
@@ -2713,14 +2832,27 @@ index 0000000..5190a1e
 +}
 +
 +/*  4.5.11: the strokes of a menu's brushes, when it opens (once drawn,
-+ *  a stroke is kept: chopgimp_brushes_preview ())
++ *  a stroke is kept: chopgimp_brushes_preview ()); a few at a time, from
++ *  the top, so that a pack of hundreds of brushes does not freeze the menu
 + */
-+static void
-+brush_menu_draw_previews (GtkWidget *menu,
-+                          BrushMenu *bm)
++static gboolean
++brush_menu_draw_previews_idle (gpointer data)
 +{
-+  GList *children = gtk_container_get_children (GTK_CONTAINER (menu));
-+  GList *iter;
++  GtkWidget *menu  = data;
++  Gimp      *gimp  = g_object_get_data (G_OBJECT (menu), "chopgimp-gimp");
++  gint64     end   = g_get_monotonic_time () + 12 * G_TIME_SPAN_MILLISECOND;
++  gboolean   more  = FALSE;
++  GList     *children;
++  GList     *iter;
++
++  /*  closed (or destroyed): the others when it opens again  */
++  if (! gtk_widget_get_mapped (menu))
++    {
++      g_object_set_data (G_OBJECT (menu), "chopgimp-previews-running", NULL);
++      return G_SOURCE_REMOVE;
++    }
++
++  children = gtk_container_get_children (GTK_CONTAINER (menu));
 +
 +  for (iter = children; iter; iter = iter->next)
 +    {
@@ -2731,9 +2863,15 @@ index 0000000..5190a1e
 +      if (! image || ! data)
 +        continue;
 +
++      if (g_get_monotonic_time () > end)
++        {
++          more = TRUE;
++          break;
++        }
++
 +      g_object_set_data (iter->data, "chopgimp-preview-image", NULL);
 +
-+      pixbuf = chopgimp_brushes_preview (bm->context->gimp, data,
++      pixbuf = chopgimp_brushes_preview (gimp, data,
 +                                         BRUSH_MENU_PREVIEW_W, BRUSH_MENU_PREVIEW_H);
 +      if (pixbuf)
 +        gtk_image_set_from_pixbuf (GTK_IMAGE (image), pixbuf);
@@ -2741,6 +2879,28 @@ index 0000000..5190a1e
 +    }
 +
 +  g_list_free (children);
++
++  if (more)
++    return G_SOURCE_CONTINUE;
++
++  g_object_set_data (G_OBJECT (menu), "chopgimp-previews-running", NULL);
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++brush_menu_draw_previews (GtkWidget *menu,
++                          Gimp      *gimp)
++{
++  if (g_object_get_data (G_OBJECT (menu), "chopgimp-previews-running"))
++    return;
++
++  g_object_set_data (G_OBJECT (menu), "chopgimp-gimp", gimp);
++  g_object_set_data (G_OBJECT (menu), "chopgimp-previews-running",
++                     GINT_TO_POINTER (TRUE));
++
++  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, brush_menu_draw_previews_idle,
++                   g_object_ref (menu), g_object_unref);
 +}
 +
 +/*  a brush that mixes: a MyPaint brush, or a preset of the MyPaint brush  */
@@ -2766,7 +2926,8 @@ index 0000000..5190a1e
 +
 +  item = gtk_check_menu_item_new ();
 +  gtk_check_menu_item_set_draw_as_radio (GTK_CHECK_MENU_ITEM (item), TRUE);
-+  gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (item), data == current);
++  gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (item),
++                                  data == current || data == bm->preset);
 +
 +  hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
 +  gtk_container_add (GTK_CONTAINER (item), hbox);
@@ -2854,7 +3015,8 @@ index 0000000..5190a1e
 +  gtk_menu_set_reserve_toggle_size (GTK_MENU (sub), TRUE);
 +
 +  if (bm->unified)
-+    g_signal_connect (sub, "map", G_CALLBACK (brush_menu_draw_previews), bm);
++    g_signal_connect (sub, "map", G_CALLBACK (brush_menu_draw_previews),
++                      bm->context->gimp);
 +
 +  if (description)
 +    brush_menu_add_heading (sub, description);
@@ -2863,7 +3025,8 @@ index 0000000..5190a1e
 +    {
 +      gtk_menu_shell_append (GTK_MENU_SHELL (sub),
 +                             brush_menu_item (bm, iter->data, current));
-+      has_current |= (iter->data == (gpointer) current);
++      has_current |= (iter->data == (gpointer) current ||
++                      iter->data == (gpointer) bm->preset);
 +    }
 +
 +  /*  « ● » marks the category of the current brush  */
@@ -3327,6 +3490,8 @@ index 0000000..5190a1e
 +  GtkWidget *item;
 +  GimpData  *current = brush_menu_current (bm);
 +
++  bm->preset = brush_menu_current_preset (bm);
++
 +  menu = gtk_menu_new ();
 +  gtk_menu_set_reserve_toggle_size (GTK_MENU (menu), TRUE);
 +  gtk_style_context_add_class (gtk_widget_get_style_context (menu),
@@ -3781,6 +3946,10 @@ index 0000000..5190a1e
 +                           G_CALLBACK (paint_kind_notify), button, 0);
 +  g_signal_connect_object (options, "notify::fluidity",
 +                           G_CALLBACK (paint_kind_notify), button, 0);
++  g_signal_connect_object (options, "notify::drag",
++                           G_CALLBACK (paint_kind_notify), button, 0);
++  g_signal_connect_object (options, "notify::wetness",
++                           G_CALLBACK (paint_kind_notify), button, 0);
 +  paint_kind_update (button);
 +
 +  return button;
@@ -4085,9 +4254,16 @@ index 0000000..5190a1e
 +      gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (w), _("Tirets"));
 +      gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (w), _("Pointillés"));
 +      gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (w), _("Tiret-point"));
-+      gtk_combo_box_set_active (GTK_COMBO_BOX (w), 0);
 +      g_signal_connect (w, "changed", G_CALLBACK (gimp_options_bar_dash_changed),
 +                        GIMP_PATH_OPTIONS (options)->stroke_options);
++      g_object_set_data_full (G_OBJECT (w), "chopgimp-stroke",
++                              g_object_ref (GIMP_PATH_OPTIONS (options)->stroke_options),
++                              g_object_unref);
++      gimp_options_bar_dash_sync (w);
++      g_signal_connect_object (GIMP_PATH_OPTIONS (options)->stroke_options,
++                               "dash-info-changed",
++                               G_CALLBACK (gimp_options_bar_dash_sync),
++                               w, G_CONNECT_SWAPPED);
 +      return w;
 +    }
 +
@@ -4276,7 +4452,16 @@ index 0000000..5190a1e
 +  GtkWidget *size;
 +  GtkWidget *opacity;
 +  gboolean   updating;
++  gint       refs;     /*  the bar and each button  */
 +} PressureUI;
++
++/*  a button moved into the « ⋯ » menu may outlive the bar  */
++static void
++pressure_ui_unref (PressureUI *ui)
++{
++  if (--ui->refs == 0)
++    g_free (ui);
++}
 +
 +static void
 +pressure_sync (PressureUI *ui)
@@ -4367,7 +4552,9 @@ index 0000000..5190a1e
 +  gtk_widget_show_all (b);
 +  gtk_button_set_relief (GTK_BUTTON (b), GTK_RELIEF_NONE);
 +  gimp_help_set_help_data (b, tooltip, NULL);
-+  g_object_set_data (G_OBJECT (b), "pressure-ui", ui);
++  ui->refs++;
++  g_object_set_data_full (G_OBJECT (b), "pressure-ui", ui,
++                          (GDestroyNotify) pressure_ui_unref);
 +  g_signal_connect (b, "toggled", G_CALLBACK (pressure_toggled), ui);
 +  g_signal_connect_object (ui->options, "notify::dynamics-enabled",
 +                           G_CALLBACK (pressure_notify), b, 0);
@@ -4377,21 +4564,16 @@ index 0000000..5190a1e
 +}
 +
 +static void
-+pressure_ui_free (PressureUI *ui)
-+{
-+  g_free (ui);
-+}
-+
-+static void
 +pressure_widget_destroyed (GtkWidget  *widget,
 +                           PressureUI *ui)
 +{
-+  g_object_set_data (G_OBJECT (widget), "pressure-ui", NULL);
-+
 +  if (widget == ui->size)
 +    ui->size = NULL;
 +  if (widget == ui->opacity)
 +    ui->opacity = NULL;
++
++  /*  last: may free @ui  */
++  g_object_set_data (G_OBJECT (widget), "pressure-ui", NULL);
 +}
 +
 +/*  ChopGimp: the bar never scrolls. Each option is an « item » (the
@@ -5162,8 +5344,9 @@ index 0000000..5190a1e
 +        {
 +          pressure = g_new0 (PressureUI, 1);
 +          pressure->options = options;
++          pressure->refs    = 1;
 +          g_object_set_data_full (G_OBJECT (box), "pressure-ui", pressure,
-+                                  (GDestroyNotify) pressure_ui_free);
++                                  (GDestroyNotify) pressure_ui_unref);
 +        }
 +
 +      for (i = 0; spec->props[i]; i++)
@@ -5823,10 +6006,10 @@ index d81933b..5f99b95 100644
 +void        gimp_path_options_ensure_fill_stroke (GimpPathOptions *options);
 diff --git a/app/widgets/chopgimp-value-field.c b/app/widgets/chopgimp-value-field.c
 new file mode 100644
-index 0000000..40352e1
+index 0000000..92f4536
 --- /dev/null
 +++ b/app/widgets/chopgimp-value-field.c
-@@ -0,0 +1,975 @@
+@@ -0,0 +1,978 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -6120,7 +6303,10 @@ index 0000000..40352e1
 +{
 +  value = value_field_round (field, CLAMP (value, field->lower, field->upper));
 +
-+  if (value != field->value || value != value_field_get_property (field))
++  /*  4.5.13: « mixte »: the shown object may have this value already, not
++   *  the others
++   */
++  if (field->mixed || value != field->value || value != value_field_get_property (field))
 +    {
 +      field->updating = TRUE;
 +      value_field_set_property (field, value);

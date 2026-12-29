@@ -24,7 +24,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/menus/menus.c                        |  19 +
  app/plug-in/gimpplugin-cleanup.c         |  41 ++
  app/plug-in/gimpplugin-cleanup.h         |   3 +
- app/plug-in/gimpplugin-message.c         |  39 ++
+ app/plug-in/gimpplugin-message.c         |  45 ++
  app/plug-in/gimppluginmanager-call.c     |   5 +
  app/widgets/gimpcriticaldialog.c         |  68 ++-
  app/widgets/gimpcriticaldialog.h         |   2 +
@@ -33,7 +33,7 @@ Anciens patchs : 0001, 0010, 0011, 0013, 0020, 0030, 0047, 0074, 0076.
  app/widgets/gimpuimanager.c              |   8 +
  app/widgets/gimpwidgets-utils.c          |  10 +-
  libgimpbase/gimpenv.c                    |  18 +-
- 23 files changed, 1149 insertions(+), 23 deletions(-)
+ 23 files changed, 1155 insertions(+), 23 deletions(-)
  create mode 100644 app/chopgimp-crash.c
  create mode 100644 app/chopgimp-crash.h
 
@@ -1228,10 +1228,16 @@ index 78e8c41..c452a41 100644
  void       gimp_plug_in_cleanup                  (GimpPlugIn          *plug_in,
                                                    GimpPlugInProcFrame *proc_frame);
 diff --git a/app/plug-in/gimpplugin-message.c b/app/plug-in/gimpplugin-message.c
-index 7f713ed..0bf932f 100644
+index 7f713ed..a3524ad 100644
 --- a/app/plug-in/gimpplugin-message.c
 +++ b/app/plug-in/gimpplugin-message.c
-@@ -38,6 +38,8 @@
+@@ -33,11 +33,14 @@
+ #include "plug-in-types.h"
+ 
+ #include "gegl/gimp-babl.h"
++#include "gegl/gimp-gegl-graph-lock.h"
+ #include "gegl/gimp-gegl-tile-compat.h"
+ 
  #include "core/gimp.h"
  #include "core/gimpdrawable.h"
  #include "core/gimpdrawable-shadow.h"
@@ -1240,7 +1246,19 @@ index 7f713ed..0bf932f 100644
  
  #include "pdb/gimp-pdb-compat.h"
  #include "pdb/gimppdb.h"
-@@ -496,6 +498,14 @@ gimp_plug_in_handle_proc_error (GimpPlugIn          *plug_in,
+@@ -419,6 +422,11 @@ gimp_plug_in_handle_tile_get (GimpPlugIn *plug_in,
+   tile_data.height      = tile_rect.height;
+   tile_data.use_shm     = (plug_in->manager->shm != NULL);
+ 
++  /*  ChopGimp: not while the rendering thread holds the graph: the tiles of
++   *  a group would come back as they are, not yet rendered
++   */
++  gimp_gegl_graph_lock_main ();
++
+   if (tile_data.use_shm)
+     {
+       gegl_buffer_get (buffer, &tile_rect, 1.0, format,
+@@ -496,6 +504,14 @@ gimp_plug_in_handle_proc_error (GimpPlugIn          *plug_in,
      }
  }
  
@@ -1255,7 +1273,7 @@ index 7f713ed..0bf932f 100644
  static void
  gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
                                GPProcRun  *proc_run)
-@@ -508,6 +518,8 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+@@ -508,6 +524,8 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
    GimpValueArray      *return_vals = NULL;
    GimpRunMode          run_mode    = GIMP_RUN_INTERACTIVE;
    GError              *error       = NULL;
@@ -1264,7 +1282,7 @@ index 7f713ed..0bf932f 100644
  
    g_return_if_fail (proc_run != NULL);
    g_return_if_fail (proc_run->name != NULL);
-@@ -590,6 +602,15 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+@@ -590,6 +608,15 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
     *  returned NULL, gimp_pdb_execute_procedure_by_name_args() will
     *  return appropriate error return_vals.
     */
@@ -1280,7 +1298,7 @@ index 7f713ed..0bf932f 100644
    gimp_plug_in_manager_plug_in_push (plug_in->manager, plug_in);
    return_vals = gimp_pdb_execute_procedure_by_name_args (plug_in->manager->gimp->pdb,
                                                           proc_frame->context_stack ?
-@@ -601,6 +622,24 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
+@@ -601,6 +628,24 @@ gimp_plug_in_handle_proc_run (GimpPlugIn *plug_in,
                                                           args);
    gimp_plug_in_manager_plug_in_pop (plug_in->manager);
  

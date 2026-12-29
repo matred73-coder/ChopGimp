@@ -16,16 +16,16 @@ from gi.repository import Gtk
 from gi.repository import GLib
 import sys
 import os
-import zipfile
-import tempfile
+import json
 import subprocess
+import urllib.parse
 import urllib.request
 
 def N_(message): return message
 def _(message): return GLib.dgettext(None, message)
 
 FONTS_DIR = os.path.expanduser("~/.local/share/fonts/google-fonts")
-GF_DL_URL = "https://fonts.google.com/download?family={}"
+GF_LIST_URL = "https://fonts.google.com/download/list?family={}"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
 
 # Curated list of popular Google Fonts, grouped by category
@@ -59,45 +59,56 @@ GOOGLE_FONTS = {
 }
 
 
-def download_google_font(family):
-    """Download a Google Font family zip, extract and install .ttf/.otf files."""
-    os.makedirs(FONTS_DIR, exist_ok=True)
+def write_font(basename, data):
+    """Écrit une police → son nom de fichier ; un fichier différent du même nom est gardé."""
+    base, ext = os.path.splitext(basename)
+    dest, i = os.path.join(FONTS_DIR, basename), 2
+    while os.path.lexists(dest):
+        if os.path.isfile(dest):
+            with open(dest, "rb") as f:
+                if f.read() == data:
+                    return os.path.basename(dest)   # déjà installée
+        dest, i = os.path.join(FONTS_DIR, "%s (%d)%s" % (base, i, ext)), i + 1
+    with open(dest, "wb") as f:
+        f.write(data)
+    return os.path.basename(dest)
 
-    encoded = urllib.parse.quote(family) if hasattr(urllib, 'parse') else family.replace(" ", "+")
-    url = GF_DL_URL.format(encoded)
+
+def _get(url):
+    if not url.startswith("https://"):
+        raise ValueError("adresse inattendue")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read()
 
+
+def google_font_files(family):
+    """→ [(nom de fichier, adresse)] des polices d'une famille.
+    Google ne donne plus d'archive : une liste de fichiers, en JSON après une
+    ligne « )]}' ». Les fichiers « static/ » (un par graisse) sont préférés à
+    la police variable, qui ferait double emploi."""
+    text = _get(GF_LIST_URL.format(urllib.parse.quote(family))).decode("utf-8")
+    refs = json.loads(text[text.index("{"):])["manifest"]["fileRefs"]
+    fonts = [(r["filename"], r["url"]) for r in refs
+             if r["filename"].lower().endswith((".ttf", ".otf"))]
+    return [f for f in fonts if f[0].startswith("static/")] or fonts
+
+
+def download_google_font(family):
+    """Télécharge et installe les fichiers d'une famille → (noms, erreur ou None)."""
     installed = []
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-            tmp.write(data)
-            tmp_path = tmp.name
-
-        try:
-            with zipfile.ZipFile(tmp_path, "r") as zf:
-                for member in zf.namelist():
-                    lower = member.lower()
-                    if lower.endswith((".ttf", ".otf")) and "__MACOSX" not in member:
-                        basename = os.path.basename(member)
-                        if not basename:
-                            continue
-                        dest = os.path.join(FONTS_DIR, basename)
-                        with zf.open(member) as src, open(dest, "wb") as dst:
-                            dst.write(src.read())
-                        installed.append(basename)
-        finally:
-            os.unlink(tmp_path)
-
+        os.makedirs(FONTS_DIR, exist_ok=True)
+        for name, url in google_font_files(family):
+            installed.append(write_font(os.path.basename(name), _get(url)))
+    except (KeyError, TypeError, ValueError):
+        return installed, "réponse inattendue du site"
     except Exception as e:
-        return [], str(e)
+        return installed, str(e)
 
+    if not installed:
+        return [], "aucun fichier .ttf ou .otf pour cette famille"
     return installed, None
-
-
-import urllib.parse  # noqa: E402 (ensure available)
 
 
 def run_google_fonts(procedure, run_mode, image, drawables, config, data):
@@ -235,15 +246,12 @@ def run_google_fonts(procedure, run_mode, image, drawables, config, data):
                 pass
 
             # Refresh GIMP fonts
-            pdb = Gimp.get_pdb()
-            try:
-                pdb.run_procedure("gimp-fonts-refresh", [])
-            except Exception:
-                pass
+            Gimp.fonts_refresh()
 
             if errors:
                 progress.set_text(
-                    f"Done: {installed_count} files. Errors: {len(errors)}")
+                    f"{installed_count} fichier(s) installé(s). Échecs : {len(errors)}")
+                Gimp.message("Polices non installées :\n" + "\n".join(errors))
             else:
                 progress.set_text(
                     f"Installed {installed_count} font file(s) to {FONTS_DIR}")
@@ -253,6 +261,10 @@ def run_google_fonts(procedure, run_mode, image, drawables, config, data):
         dialog.show_all()
         dialog.run()
         dialog.destroy()
+    else:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.CALLING_ERROR,
+            GLib.Error("Google Fonts ne fonctionne qu'avec sa fenêtre."))
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 

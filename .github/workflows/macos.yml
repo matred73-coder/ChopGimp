@@ -104,11 +104,18 @@ jobs:
           set -e
           mkdir -p "$ROOT" "$CCACHE_DIR" && cd "$ROOT"
           apply_dir() { for p in $(ls "$GITHUB_WORKSPACE/patches/$2/"*.patch 2>/dev/null | sort); do git -C "$1" apply -v "$p"; done; }
+          # 4.5.13 : une étiquette peut être déplacée : révision attendue vérifiée
+          verify() { h=$(git -C "$1" rev-parse HEAD); [ "$h" = "$2" ] || { echo "::error::$1 : révision $h au lieu de $2"; exit 1; }; }
           git clone --depth 1 --branch BABL_0_1_128 https://gitlab.gnome.org/GNOME/babl.git
+          verify babl 4abcea43550699e0c93e6f154c44d68822e62753
           apply_dir babl babl-0.1.128
           git clone --depth 1 --branch GEGL_0_4_72 https://gitlab.gnome.org/GNOME/gegl.git
+          verify gegl 02096df3c53f95970c4347a57b43ee571c78a968
           apply_dir gegl gegl-0.4.72
+          # gegl:paint-select, sans quoi l'outil Sélection rapide n'existe pas
+          python3 "$GITHUB_WORKSPACE/tools/gegl_paint_select.py" gegl
           git clone --depth 1 --branch GIMP_3_2_8 --recurse-submodules https://gitlab.gnome.org/GNOME/gimp.git
+          verify gimp 7addd2b77efb798bbdc4d2fb082e786a48478ced
           ls "$GITHUB_WORKSPACE/patches/gimp-3.2.8/"*.patch | sort > "$RUNNER_TEMP/patches.txt"
           echo "$(wc -l < "$RUNNER_TEMP/patches.txt") patchs ChopGimp"
           git -C gimp am --exclude='gimp-data/*' $(cat "$RUNNER_TEMP/patches.txt")
@@ -130,7 +137,7 @@ jobs:
           # les copie en gardant les droits puis les modifie (préfixe des .pc,
           # install_name_tool) : PermissionError sinon (MacPorts n'a pas ce cas)
           chmod -R u+w "$OPT_PREFIX/Cellar" "$OPT_PREFIX/Frameworks" 2>/dev/null || true
-          [ -f "$OPT_PREFIX/include/qoi.h" ] || curl -fLo "$OPT_PREFIX/include/qoi.h" https://raw.githubusercontent.com/phoboslab/qoi/master/qoi.h
+          [ -f "$OPT_PREFIX/include/qoi.h" ] || curl -fLo "$OPT_PREFIX/include/qoi.h" https://raw.githubusercontent.com/phoboslab/qoi/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h
           # environnement de .gitlab-ci.yml (macos_environ)
           {
             echo "PKG_CONFIG_PATH=$GIMP_PREFIX/lib/pkgconfig:$OPT_PREFIX/lib/pkgconfig:$OPT_PREFIX/opt/libarchive/lib/pkgconfig"
@@ -146,6 +153,18 @@ jobs:
           path: /Users/runner/cg/ccache
           key: ccache-macos-${{ github.run_id }}
           restore-keys: ccache-macos-
+
+      # refusé par Homebrew ; même révision que le Flatpak
+      - name: maxflow 3.0.4 (Sélection rapide)
+        run: |
+          set -e
+          cd "$ROOT"
+          git clone https://github.com/gerddie/maxflow.git
+          git -C maxflow checkout -q 6ac148f164b9567ac81fbb4ebb36112f850c902b
+          cmake -S maxflow -B maxflow/_build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_LIBDIR=lib \
+                -DCMAKE_INSTALL_PREFIX="$GIMP_PREFIX" -DCMAKE_INSTALL_NAME_DIR="$GIMP_PREFIX/lib"
+          ninja -C maxflow/_build install
 
       # ── Comme self_build() de 1_build-deps-macports.sh (sans son « git pull »)
       - name: babl et GEGL
@@ -168,6 +187,8 @@ jobs:
           if ls "$GIMP_PREFIX"/lib/gegl-0.4/ | grep -i sdl; then
             echo '::error::module SDL de GEGL encore compilé'; exit 1
           fi
+          ls "$GIMP_PREFIX"/lib/gegl-0.4/ | grep paint-select \
+            || { echo '::error::GEGL sans paint-select (outil Sélection rapide)'; exit 1; }
 
       - name: lib2geom 1.4
         run: |
@@ -248,6 +269,8 @@ jobs:
           set -e
           export PATH="$OPT_PREFIX/opt/gnu-sed/libexec/gnubin:$OPT_PREFIX/opt/coreutils/libexec/gnubin:$PATH"
           sh tools/install_data.sh "$ROOT/gimp/gimp-arm64.app/Contents"
+          # 4.5.13 : profil CMJN, polices BD et brosses libres, comme le Flatpak
+          python3 tools/install_extras.py "$ROOT/gimp/gimp-arm64.app/Contents"
 
       # Nom, icône et identifiant ChopGimp (distincts de GIMP : les deux
       # peuvent cohabiter dans /Applications), image de fond du .dmg

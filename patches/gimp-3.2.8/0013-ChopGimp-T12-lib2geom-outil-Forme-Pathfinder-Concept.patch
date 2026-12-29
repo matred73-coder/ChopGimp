@@ -8,18 +8,18 @@ Anciens patchs : 0024, 0028, 0033, 0034, 0056, 0057, 0058, 0059, 0060, 0061, 006
 ---
  app/display/gimpsinglewindowstrategy.c   |   34 +
  app/meson.build                          |    2 +
- app/path/chopgimp-geom.cc                | 4190 ++++++++++++++++++++++
+ app/path/chopgimp-geom.cc                | 4301 ++++++++++++++++++++++
  app/path/chopgimp-geom.h                 |  220 ++
  app/path/chopgimp-inkscape-pathstroke.cc | 1162 ++++++
  app/path/chopgimp-inkscape-pathstroke.h  |   42 +
- app/pdb/chopgimp-cmds.c                  | 3534 ++++++++++++++++++
+ app/pdb/chopgimp-cmds.c                  | 3557 ++++++++++++++++++
  app/pdb/chopgimp-cmds.h                  |    8 +
  app/tools/chopgimp-shapebuildertool.c    | 1077 ++++++
  app/tools/chopgimp-shapebuildertool.h    |   27 +
  app/tools/chopgimp-shapetool.c           | 1296 +++++++
  app/tools/chopgimp-shapetool.h           |   85 +
  app/widgets/gimpsessioninfo-dock.c       |   16 +
- 13 files changed, 11693 insertions(+)
+ 13 files changed, 11827 insertions(+)
  create mode 100644 app/path/chopgimp-geom.cc
  create mode 100644 app/path/chopgimp-geom.h
  create mode 100644 app/path/chopgimp-inkscape-pathstroke.cc
@@ -120,10 +120,10 @@ index 758ca45..23d5b14 100644
    drmingw,
 diff --git a/app/path/chopgimp-geom.cc b/app/path/chopgimp-geom.cc
 new file mode 100644
-index 0000000..82d124c
+index 0000000..420592c
 --- /dev/null
 +++ b/app/path/chopgimp-geom.cc
-@@ -0,0 +1,4190 @@
+@@ -0,0 +1,4301 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -794,6 +794,26 @@ index 0000000..82d124c
 +    }
 +}
 +
++/*  an outline @r moved inwards by @distance from @orig exists only if some
++ *  of it is really that far: past the half-width the sides have crossed,
++ *  and what comes out is a flipped outline, closer to the edge
++ */
++static bool
++shrunk_away (const Geom::Path &r, const Geom::Path &orig, double distance)
++{
++  for (const Geom::Curve &c : r)
++    for (double t : { 0.0, 0.5 })
++      {
++        double d = 0.0;
++
++        orig.nearestTime (c.pointAt (t), &d);
++        if (d >= 0.9 * distance)
++          return false;
++      }
++
++  return true;
++}
++
 +static Geom::PathVector
 +offset_pv (const Geom::PathVector &pv, double distance, ChopGimpJoin join)
 +{
@@ -835,10 +855,12 @@ index 0000000..82d124c
 +      a.close (true);
 +      b.close (true);
 +
-+      if ((path_area (a) > path_area (b)) == grow)
-+        result.push_back (a);
-+      else
-+        result.push_back (b);
++      {
++        const Geom::Path &r = (path_area (a) > path_area (b)) == grow ? a : b;
++
++        if (grow || ! shrunk_away (r, shape[i], std::fabs (distance)))
++          result.push_back (r);
++      }
 +    }
 +
 +  /*  an open path grows into the band around it  */
@@ -962,7 +984,8 @@ index 0000000..82d124c
 +simplify_path (const Geom::Path &p, double tolerance)
 +{
 +  std::vector<std::vector<Point>> runs (1);
-+  size_t                          n = p.size_closed ();
++  /*  4.5.13: an open path has no closing segment  */
++  size_t                          n = p.closed () ? p.size_closed () : p.size_open ();
 +  Geom::Path                      out;
 +  bool                            first = true;
 +
@@ -2634,6 +2657,10 @@ index 0000000..82d124c
 +    {
 +      double size   = kd (kf, g, "size", 8);
 +      double ridges = kd (kf, g, "ridges", 24);
++
++      /*  400 in the panel; a forged file must not exhaust the memory  */
++      ridges = (ridges >= 2) ? std::min (ridges, 5000.0) : 2.0;
++
 +      double length = kd (kf, g, "wavelength", 60);
 +      bool   smooth = kd (kf, g, "smooth", 0) > 0.5 || type != "zigzag";
 +      std::mt19937 rnd ((unsigned) kd (kf, g, "seed", 1));
@@ -4005,8 +4032,85 @@ index 0000000..82d124c
 +    }
 +}
 +
++/*  the points @s of a (part of a) path, smoothed around @c and refitted  */
++static Geom::Path
++smooth_points (std::vector<Point> s,
++               bool               closed,
++               const Point       &c,
++               double             radius,
++               double             strength)
++{
++  /*  uniform resampling (step ≈ 1.5 px), so that the neighbourhood
++   *  of a sample is a length on the path and not a parameter
++   */
++  {
++    const double       step = 1.5;
++    std::vector<Point> u;
++    double             carry = 0.0;
++
++    u.push_back (s[0]);
++    for (size_t i = 1; i < s.size (); i++)
++      {
++        Point  a   = s[i - 1], b = s[i];
++        double len = Geom::distance (a, b);
++        double t   = step - carry;
++
++        while (t <= len)
++          {
++            u.push_back (a + (b - a) * (t / len));
++            t += step;
++          }
++        carry = len - (t - step);
++      }
++    if (! closed && Geom::distance (u.back (), s.back ()) > 1e-6)
++      u.push_back (s.back ());
++    if (u.size () >= 4)
++      s = u;
++  }
++
++  /*  smoothing inside the brush: each sample moves towards the
++   *  mean of the samples within 0.4 × the radius along the path
++   *  (box filter, no kink), weight falling to 0 at the edge of the
++   *  brush so that the rest of the path does not move
++   */
++  int    passes = 1 + (int) (CLAMP (strength, 0.0, 1.0) * 8);
++  size_t m      = MAX (2, (size_t) (radius * 0.4 / 1.5));
++  size_t ns     = s.size ();
++
++  for (int pass = 0; pass < passes; pass++)
++    {
++      std::vector<Point> t = s;
++
++      for (size_t i = 0; i < ns; i++)
++        {
++          double d = Geom::distance (s[i], c);
++
++          if (d >= radius)
++            continue;
++          if (! closed && (i < m || i + m >= ns))
++            continue;
++
++          {
++            Point  mean (0, 0);
++            double w = 0.8 * (1.0 - d / radius);
++
++            for (size_t k = 0; k <= 2 * m; k++)
++              mean += s[(i + ns - m + k) % ns];
++            mean /= (double) (2 * m + 1);
++
++            t[i] = s[i] * (1.0 - w) + mean * w;
++          }
++        }
++
++      s = t;
++    }
++
++  return fit_path (s, 0.6, closed);
++}
++
 +/*  « Lissage »: the parts of @path within @radius of (x, y) are sampled,
-+ *  smoothed (moving average) and refitted; the rest is kept
++ *  smoothed (moving average) and refitted; the rest is kept (4.5.13: the
++ *  curves away from the brush are the same ones, not refitted)
 + */
 +extern "C" GimpPath *
 +chopgimp_geom_smooth_local (GimpPath *path,
@@ -4023,102 +4127,109 @@ index 0000000..82d124c
 +
 +    for (const Geom::Path &p : in)
 +      {
-+        Geom::OptRect bb = p.boundsFast ();
-+
-+        if (! bb || ! [&] { Geom::Rect r = *bb; r.expandBy (radius); return r.contains (c); } ())
-+          {
-+            out.push_back (p);
-+            continue;
-+          }
-+
-+        /*  sample the whole sub-path  */
-+        std::vector<Point> s;
++        Geom::OptRect      bb = p.boundsFast ();
 +        size_t             nc = p.closed () ? p.size_closed () : p.size_open ();
++        std::vector<char>  hit (nc, 0);
++        bool               any = false, all = true;
 +
-+        for (size_t i = 0; i < nc; i++)
-+          for (int k = 0; k < 12; k++)
-+            s.push_back (p[i].pointAt (k / 12.0));
-+        if (! p.closed ())
-+          s.push_back (p.finalPoint ());
++        if (bb && [&] { Geom::Rect r = *bb; r.expandBy (radius); return r.contains (c); } ())
++          for (size_t i = 0; i < nc; i++)
++            {
++              double d = Geom::distance (p[i].pointAt (p[i].nearestTime (c)), c);
 +
-+        bool near = false;
++              /*  the mean of a point uses the path up to 0.4 × the
++               *  radius away: the refitted part goes a little further
++               */
++              hit[i] = d < 1.5 * radius;
++              any     = any || d < radius;
++              all     = all && hit[i];
++            }
 +
-+        for (const Point &q : s)
-+          if (Geom::distance (q, c) < radius)
-+            near = true;
-+
-+        if (! near || s.size () < 4)
++        if (! any)
 +          {
 +            out.push_back (p);
 +            continue;
 +          }
 +
-+        /*  uniform resampling (step ≈ 1.5 px), so that the neighbourhood
-+         *  of a sample is a length on the path and not a parameter
-+         */
-+        {
-+          const double       step = 1.5;
-+          std::vector<Point> u;
-+          double             carry = 0.0;
-+
-+          u.push_back (s[0]);
-+          for (size_t i = 1; i < s.size (); i++)
-+            {
-+              Point  a   = s[i - 1], b = s[i];
-+              double len = Geom::distance (a, b);
-+              double t   = step - carry;
-+
-+              while (t <= len)
-+                {
-+                  u.push_back (a + (b - a) * (t / len));
-+                  t += step;
-+                }
-+              carry = len - (t - step);
-+            }
-+          if (! p.closed () && Geom::distance (u.back (), s.back ()) > 1e-6)
-+            u.push_back (s.back ());
-+          if (u.size () >= 4)
-+            s = u;
-+        }
-+
-+        /*  smoothing inside the brush: each sample moves towards the
-+         *  mean of the samples within 0.4 × the radius along the path
-+         *  (box filter, no kink), weight falling to 0 at the edge of the
-+         *  brush so that the rest of the path does not move
-+         */
-+        int    passes = 1 + (int) (CLAMP (strength, 0.0, 1.0) * 8);
-+        size_t m      = MAX (2, (size_t) (radius * 0.4 / 1.5));
-+        size_t ns     = s.size ();
-+
-+        for (int pass = 0; pass < passes; pass++)
++        auto sample = [&] (std::vector<Point> &s, size_t i)
 +          {
-+            std::vector<Point> t = s;
++            for (int k = 0; k < 12; k++)
++              s.push_back (p[i].pointAt (k / 12.0));
++          };
 +
-+            for (size_t i = 0; i < ns; i++)
++        /*  the whole sub-path  */
++        if (all)
++          {
++            std::vector<Point> s;
++
++            for (size_t i = 0; i < nc; i++)
++              sample (s, i);
++            if (! p.closed ())
++              s.push_back (p.finalPoint ());
++
++            if (s.size () < 4)
 +              {
-+                double d = Geom::distance (s[i], c);
-+
-+                if (d >= radius)
-+                  continue;
-+                if (! p.closed () && (i < m || i + m >= ns))
-+                  continue;
-+
-+                {
-+                  Point  mean (0, 0);
-+                  double w = 0.8 * (1.0 - d / radius);
-+
-+                  for (size_t k = 0; k <= 2 * m; k++)
-+                    mean += s[(i + ns - m + k) % ns];
-+                  mean /= (double) (2 * m + 1);
-+
-+                  t[i] = s[i] * (1.0 - w) + mean * w;
-+                }
++                out.push_back (p);
++                continue;
 +              }
 +
-+            s = t;
++            out.push_back (smooth_points (s, p.closed (), c, radius, strength));
++            changed = true;
++            continue;
 +          }
 +
-+        out.push_back (fit_path (s, 0.6, p.closed ()));
++        /*  runs of curves near the brush; a closed one starts at a curve
++         *  that is kept
++         */
++        size_t first = 0;
++
++        if (p.closed ())
++          while (hit[first])
++            first++;
++
++        Geom::Path q (p[first].initialPoint ());
++
++        for (size_t k = 0; k < nc; )
++          {
++            size_t i = (first + k) % nc;
++
++            if (! hit[i])
++              {
++                if (! p[i].isDegenerate ())
++                  q.append (p[i].duplicate ());
++                k++;
++                continue;
++              }
++
++            std::vector<Point> s;
++            Point              end;
++
++            for (; k < nc && hit[(first + k) % nc]; k++)
++              {
++                sample (s, (first + k) % nc);
++                end = p[(first + k) % nc].finalPoint ();
++              }
++            s.push_back (end);
++
++            Geom::Path part = smooth_points (s, false, c, radius, strength);
++
++            for (const Geom::Curve &cv : part)
++              {
++                std::unique_ptr<Geom::Curve> d (cv.duplicate ());
++
++                /*  no gap, whatever the rounding  */
++                d->setInitial (q.finalPoint ());
++                q.append (d.release ());
++              }
++          }
++
++        if (p.closed ())
++          {
++            q.setFinal (q.initialPoint ());
++            q.close (true);
++          }
++
++        out.push_back (q);
 +        changed = true;
 +      }
 +
@@ -5758,10 +5869,10 @@ index 0000000..2ac6b28
 +} // namespace Inkscape
 diff --git a/app/pdb/chopgimp-cmds.c b/app/pdb/chopgimp-cmds.c
 new file mode 100644
-index 0000000..447437d
+index 0000000..61da478
 --- /dev/null
 +++ b/app/pdb/chopgimp-cmds.c
-@@ -0,0 +1,3534 @@
+@@ -0,0 +1,3557 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -6084,7 +6195,26 @@ index 0000000..447437d
 +    {
 +      GimpImage *image = gimp_item_get_image (GIMP_ITEM (layer));
 +
-+      *done = (v[0][6] == 'u') ? gimp_image_undo (image) : gimp_image_redo (image);
++      /*  4.5.13: « bench-undo:n »: n steps at once, as the History panel  */
++      for (gint i = (n >= 2) ? CLAMP (atoi (v[1]), 1, 1000) : 1; i > 0; i--)
++        *done = (v[0][6] == 'u') ? gimp_image_undo (image) : gimp_image_redo (image);
++    }
++  else if (! strcmp (v[0], "select-ids") && n >= 2)
++    {
++      /*  4.5.13 (tests): the objects of these ids  */
++      GArray *ids = g_array_new (FALSE, FALSE, sizeof (guint));
++
++      for (gint i = 1; i < n; i++)
++        {
++          guint id = atoi (v[i]);
++
++          if (chopgimp_vlayer_get_object (layer, id))
++            g_array_append_val (ids, id);
++        }
++
++      chopgimp_vlayer_set_selection (layer, (const guint *) ids->data, ids->len);
++      *done = ids->len > 0;
++      g_array_free (ids, TRUE);
 +    }
 +  else if (! strcmp (v[0], "select-at") && n >= 3)
 +    {
@@ -6622,6 +6752,10 @@ index 0000000..447437d
 +  else if (image && g_list_length (layers) > 1)
 +    layer = chopgimp_vobjects_get_target_layer (image);
 +
++  /*  an empty command splits into nothing at all: refused  */
++  if (cmd && ! *cmd)
++    cmd = NULL;
++
 +  /*  4.5.0 (lot 3): the Selection tool over the vector layers (tests):
 +   *  « vsel-click:x:y[:1] » (1: Maj), « vsel-rect:x:y:w:h[:1] »,
 +   *  « multi-move:dx:dy », « select-under:x:y » (Ctrl+Alt+clic),
@@ -6790,7 +6924,7 @@ index 0000000..447437d
 +      else if (g_str_has_prefix (cmd, "drag-copy-to:"))
 +        {
 +          gchar    **v    = g_strsplit (cmd + 13, ":", 3);
-+          GimpImage *dest = gimp_image_get_by_id (gimp, atoi (v[0]));
++          GimpImage *dest = v[0] ? gimp_image_get_by_id (gimp, atoi (v[0])) : NULL;
 +          gchar     *xml  = chopgimp_vobjects_objects_xml (layer, NULL, 0);
 +
 +          if (dest && dest != image && xml)

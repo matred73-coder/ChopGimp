@@ -15,10 +15,10 @@ Anciens patchs : 0002, 0003, 0004, 0005, 0006, 0008, 0014, 0091, 0092, 0098, 009
  app/tools/gimpselectiontool.c              |  50 +++-
  app/tools/gimpsourcetool.c                 |  14 +-
  app/widgets/gimpcontainertreeview.c        |  17 ++
- app/widgets/gimpdevicemanager.c            |  22 ++
+ app/widgets/gimpdevicemanager.c            |  24 ++
  app/widgets/gimpmenu.c                     |  28 ++
  app/widgets/gimptoolbutton.c               |  79 +++++-
- 13 files changed, 579 insertions(+), 57 deletions(-)
+ 13 files changed, 581 insertions(+), 57 deletions(-)
 
 diff --git a/app/actions/tools-actions.c b/app/actions/tools-actions.c
 index 9efa957..81e9db7 100644
@@ -962,10 +962,10 @@ index 7a3f160..181d6da 100644
                      handled =
                        gimp_cell_renderer_viewable_pre_clicked (clicked_cell,
 diff --git a/app/widgets/gimpdevicemanager.c b/app/widgets/gimpdevicemanager.c
-index 551e0ff..404d3c8 100644
+index 551e0ff..cdcb268 100644
 --- a/app/widgets/gimpdevicemanager.c
 +++ b/app/widgets/gimpdevicemanager.c
-@@ -290,6 +290,28 @@ gimp_device_manager_set_current_device (GimpDeviceManager *manager,
+@@ -290,6 +290,30 @@ gimp_device_manager_set_current_device (GimpDeviceManager *manager,
  
    config = GIMP_GUI_CONFIG (private->gimp->config);
  
@@ -987,6 +987,8 @@ index 551e0ff..404d3c8 100644
 +      gimp_device_info_save_tool (private->current_device);
 +      private->active_tool = gimp_context_get_tool (gimp_get_user_context (private->gimp));
 +      gimp_device_manager_connect_tool (manager);
++
++      g_object_notify (G_OBJECT (manager), "current-device");
 +
 +      return;
 +    }

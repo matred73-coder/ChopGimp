@@ -21,6 +21,7 @@ Onomatopée) sont ajoutés au panneau Styles de texte à la première planche.
 """
 import math
 import os
+import shutil
 import tempfile
 import zipfile
 
@@ -31,7 +32,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gegl", "0.4")
 from gi.repository import Gimp, GimpUi, Gegl, GLib, Gio, Gtk
 
-from chopgimp_common import srgb as color, pdb_call, pdb_run, dialog_box, form_grid
+from chopgimp_common import srgb as color, pdb_call, pdb_run, dialog_box, form_grid, free_path
 
 MM = 25.4
 
@@ -161,10 +162,13 @@ def seed_styles(dpi):
             pass
 
 
-def style_text_layer(image, text, style, dpi):
+def style_text_layer(image, text, style, dpi, parent):
+    """Texte à un style de BD, inséré : GIMP ignore les réglages d'un texte
+    qui n'est pas encore dans l'image."""
     fonts, pt, col, justify = STYLES[style]
     size = max(8.0, pt * dpi / 72.0)
     tl = Gimp.TextLayer.new(image, text, font(fonts), size, Gimp.Unit.pixel())
+    image.insert_layer(tl, parent, 0)
     r, g, b = (int(col[i:i + 2], 16) / 255 for i in (1, 3, 5))
     tl.set_color(color(r, g, b))
     tl.set_justification([Gimp.TextJustification.LEFT, Gimp.TextJustification.RIGHT,
@@ -606,8 +610,7 @@ def balloon(image, kind, tail, text, dpi):
         image.insert_layer(ev, group, 1)
         ev.refresh()
 
-    tl = style_text_layer(image, text or "Texte", BUBBLE_STYLE[kind], dpi)
-    image.insert_layer(tl, group, 0)
+    tl = style_text_layer(image, text or "Texte", BUBBLE_STYLE[kind], dpi, group)
     # le texte tient dans la bulle : boîte fixe (70 % de l'ellipse)
     bw = (x2 - x1) * (0.9 if kind == "narration" else 0.7)
     bh = (y2 - y1) * (0.86 if kind == "narration" else 0.62)
@@ -671,6 +674,8 @@ def onomatopoeia(image, text, size_mm, fill, outline, width_mm):
     tl = Gimp.TextLayer.new(image, text, font(fonts), max(12.0, size_mm / MM * dpi),
                             Gimp.Unit.pixel())
     tl.set_name(text)
+    parent, pos = lettering_place(image)
+    image.insert_layer(tl, parent, pos)     # avant les réglages, sinon ignorés
     tl.set_color(fill)
     try:
         tl.set_outline(Gimp.TextOutline.STROKE_FILL)
@@ -680,8 +685,6 @@ def onomatopoeia(image, text, size_mm, fill, outline, width_mm):
     except Exception:
         pass
     tl.set_letter_spacing(max(1.0, size_mm / MM * dpi * 0.05))
-    parent, pos = lettering_place(image)
-    image.insert_layer(tl, parent, pos)
     ok_, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(image)
     if non_empty:
         cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
@@ -727,47 +730,88 @@ EXPORTS = [("pdf", "PDF (une page par planche)"), ("cbz", "CBZ (archive de BD, u
            ("webtoon", "Webtoon (tranches JPEG)")]
 
 
-def export_pages(image, fmt, path, slice_h):
+def export_boards(image, boards, tmp, ext):
+    """Un fichier par planche dans le dossier vide @tmp. → [nom de fichier],
+    dans l'ordre des planches. RuntimeError : une planche a échoué."""
+    out = []
+    for i, b in enumerate(boards):
+        res = pdb_call("chopgimp-artboards-command", image=image,
+                       command="export|%s|%s||%d" % (tmp, ext, i + 1))
+        new = [f for f in os.listdir(tmp) if not f.startswith(".")]
+        if res is None or not res.index(1) or len(new) != 1:
+            raise RuntimeError("L'export de la planche « %s » a échoué." % (b[4] or i + 1))
+        # rangé à part : deux planches de même nom ne se remplacent pas
+        os.rename(os.path.join(tmp, new[0]), os.path.join(tmp, ".%d" % i))
+        out.append(new[0])
+        Gimp.progress_update((i + 1) / len(boards))
+    return out
+
+
+def export_pages(image, fmt, path, slice_h, written=None):
+    """→ message d'erreur, ou None. @written reçoit les fichiers écrits : un
+    fichier déjà là n'est jamais remplacé (« nom (2) »)."""
+    written = [] if written is None else written
+    try:
+        return _export_pages(image, fmt, path, slice_h, written)
+    except (OSError, RuntimeError, GLib.Error) as e:
+        msg = getattr(e, "message", None) or getattr(e, "strerror", None) or str(e)
+        if written:
+            msg += "\n%d fichier(s) déjà écrit(s) dans %s." % (len(written), os.path.dirname(path))
+        return "Export des planches : %s" % msg
+
+
+def _export_pages(image, fmt, path, slice_h, written):
     boards = artboards(image)
     folder, base = os.path.dirname(path), os.path.splitext(os.path.basename(path))[0]
     if fmt == "pdf":
         if not boards:
             return "Aucune planche (plan de travail) dans l'image."
+        out = free_path(folder, base, "pdf")
         res = pdb_run("file-pdf-export", run_mode=Gimp.RunMode.NONINTERACTIVE, image=image,
-                      file=Gio.File.new_for_path(os.path.join(folder, base + ".pdf")),
-                      artboards="pages")
+                      file=Gio.File.new_for_path(out), artboards="pages")
         if res is None or res.index(0) != Gimp.PDBStatusType.SUCCESS:
+            if os.path.exists(out):     # fichier incomplet
+                os.remove(out)
             return "L'export PDF a échoué."
+        written.append(out)
         return None
     if fmt in ("png", "jpg"):
         if not boards:
             return "Aucune planche (plan de travail) dans l'image."
-        res = pdb_call("chopgimp-artboards-command", image=image,
-                       command="export|%s|%s|%s-|" % (folder, fmt, base))
-        return None if res is not None else "L'export des planches a échoué."
+        tmp = tempfile.mkdtemp(prefix=".chopgimp-", dir=folder)
+        try:
+            used = set()
+            for i, f in enumerate(export_boards(image, boards, tmp, fmt)):
+                stem = name = "%s-%s" % (base, os.path.splitext(f)[0])
+                n = 2
+                while name in used:
+                    name, n = "%s-%d" % (stem, n), n + 1
+                used.add(name)
+                out = free_path(folder, name, fmt)
+                os.rename(os.path.join(tmp, ".%d" % i), out)
+                written.append(out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return None
     if fmt == "cbz":
         if not boards:
             return "Aucune planche (plan de travail) dans l'image."
-        tmp = tempfile.mkdtemp(prefix="chopgimp-cbz-")
+        tmp = tempfile.mkdtemp(prefix=".chopgimp-", dir=folder)
         try:
-            res = pdb_call("chopgimp-artboards-command", image=image,
-                           command="export|%s|jpg|page-|" % tmp)
-            if res is None:
-                return "L'export des planches a échoué."
-            files = sorted(f for f in os.listdir(tmp) if f.lower().endswith((".jpg", ".jpeg")))
-            if not files:
-                return "Aucune planche exportée."
-            with zipfile.ZipFile(os.path.join(folder, base + ".cbz"), "w", zipfile.ZIP_STORED) as z:
-                for i, f in enumerate(files):
-                    z.write(os.path.join(tmp, f), "%03d.jpg" % (i + 1))
+            files = export_boards(image, boards, tmp, "jpg")
+            part = os.path.join(tmp, "cbz")
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
+                for i in range(len(files)):     # dans l'ordre des planches
+                    z.write(os.path.join(tmp, ".%d" % i), "%03d.jpg" % (i + 1))
                 z.writestr("ComicInfo.xml",
                            '<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n  <Title>%s</Title>\n'
                            '  <PageCount>%d</PageCount>\n</ComicInfo>\n'
                            % (GLib.markup_escape_text(base, -1), len(files)))
+            out = free_path(folder, base, "cbz")
+            os.rename(part, out)
+            written.append(out)
         finally:
-            for f in os.listdir(tmp):
-                os.remove(os.path.join(tmp, f))
-            os.rmdir(tmp)
+            shutil.rmtree(tmp, ignore_errors=True)
         return None
     # webtoon : l'image aplatie, en tranches
     dup = image.duplicate()
@@ -778,7 +822,12 @@ def export_pages(image, fmt, path, slice_h):
                 l.set_visible(False)
         flat = dup.flatten()
         W, H = dup.get_width(), dup.get_height()
-        n = 0
+        n, count = 0, -(-H // slice_h)
+        # un même nom libre pour toutes les tranches : la suite reste complète
+        stem, k = base, 2
+        while any(os.path.lexists(os.path.join(folder, "%s_%03d.jpg" % (stem, i + 1)))
+                  for i in range(count)):
+            stem, k = "%s (%d)" % (base, k), k + 1
         for y in range(0, H, slice_h):
             h = min(slice_h, H - y)
             part = Gimp.Image.new(W, h, Gimp.ImageBaseType.RGB)
@@ -787,9 +836,14 @@ def export_pages(image, fmt, path, slice_h):
             layer.set_offsets(0, -y)
             part.flatten()
             n += 1
-            Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, part,
-                           Gio.File.new_for_path(os.path.join(folder, "%s_%03d.jpg" % (base, n))), None)
-            part.delete()
+            out = os.path.join(folder, "%s_%03d.jpg" % (stem, n))
+            try:
+                if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, part,
+                                      Gio.File.new_for_path(out), None):
+                    raise RuntimeError("la tranche %d n'a pas pu être écrite." % n)
+            finally:
+                part.delete()
+            written.append(out)
             Gimp.progress_update(min(1.0, (y + h) / H))
     finally:
         dup.delete()
@@ -831,9 +885,13 @@ def export_dialog(image):
     if resp != Gtk.ResponseType.OK:
         return "cancel"
     Gimp.progress_init("Export des planches")
-    msg = export_pages(image, *args)
+    written = []
+    msg = export_pages(image, *args, written)
     if not msg:
-        Gimp.message("Planches exportées dans %s" % os.path.dirname(args[1]))
+        names = [os.path.basename(f) for f in written]
+        Gimp.message("Planches exportées dans %s :\n%s%s"
+                     % (os.path.dirname(args[1]), "\n".join(names[:12]),
+                        "\n… (%d fichiers)" % len(names) if len(names) > 12 else ""))
     return msg
 
 
@@ -1114,17 +1172,14 @@ def reorder_pages(image, order):
             continue
         _ok, lx, ly = l.get_offsets()
         src = l.get_buffer()
-        pieces = []
-        for (x, y, w, h) in rects:
-            pieces.append(bytes(src.get(Gegl.Rectangle.new(x - lx, y - ly, w, h), 1.0,
-                                        "R'G'B'A float",
-                                        Gegl.AbyssPolicy.NONE)))
         shadow = l.get_shadow_buffer()
         whole = Gegl.Rectangle.new(0, 0, l.get_width(), l.get_height())
         src.copy(whole, Gegl.AbyssPolicy.NONE, shadow, whole)
-        for old, data in enumerate(pieces):
-            x, y, w, h = rects[dest_of[old]]
-            shadow.set(Gegl.Rectangle.new(x - lx, y - ly, w, h), "R'G'B'A float", data)
+        # de tampon à tampon : rien ne passe par la mémoire du greffon
+        for old, (x, y, w, h) in enumerate(rects):
+            nx, ny, _w, _h = rects[dest_of[old]]
+            src.copy(Gegl.Rectangle.new(x - lx, y - ly, w, h), Gegl.AbyssPolicy.NONE,
+                     shadow, Gegl.Rectangle.new(nx - lx, ny - ly, w, h))
         shadow.flush()
         l.merge_shadow(True)
         l.update(0, 0, l.get_width(), l.get_height())

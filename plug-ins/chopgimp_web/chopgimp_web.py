@@ -325,7 +325,8 @@ def batch_dialog():
 
 
 def free_path(folder, stem, ext):
-    """Chemin qui n'existe pas encore : un original n'est jamais écrasé."""
+    """Chemin qui n'existe pas encore : un original n'est jamais écrasé.
+    (même fonction dans chopgimp_common ; tools/smoke_test.py lit celle-ci)"""
     path, i = os.path.join(folder, "%s.%s" % (stem, ext)), 2
     while os.path.lexists(path):
         path = os.path.join(folder, "%s (%d).%s" % (stem, i, ext))
@@ -450,7 +451,10 @@ def layer_comps(image):
         set_parasite_json(image, COMPS_PARASITE, comps)
 
     def on_new(_):
-        n = "Composition %d" % (len(comps) + 1)
+        i = len(comps) + 1
+        while "Composition %d" % i in comps:        # une autre a été supprimée
+            i += 1
+        n = "Composition %d" % i
         comps[n] = comp_capture(image)
         save()
         reload()
@@ -487,15 +491,20 @@ def layer_comps(image):
         os.makedirs(folder, exist_ok=True)
         # chaque composition sur une copie : l'image ouverte et son historique
         # ne sont pas touchés
+        failed = []
         for n, st in comps.items():
             copy = image.duplicate()
             try:
                 comp_apply(image, st, target=copy)
-                export_image(copy, os.path.join(folder, re.sub(r"[^\w.\- ]", "_", n) + ".png"),
-                             "png", 100)
+                if not export_image(copy, free_path(folder, re.sub(r"[^\w.\- ]", "_", n), "png"),
+                                    "png", 100):
+                    failed.append(n)
             finally:
                 copy.delete()
-        Gimp.message("Compositions exportées dans " + folder)
+        if failed:
+            Gimp.message("Compositions non exportées : %s" % ", ".join(failed))
+        if len(failed) < len(comps):
+            Gimp.message("Compositions exportées dans " + folder)
 
     for lab, cb in (("Nouvelle", on_new), ("Mettre à jour", on_update), ("Appliquer", on_apply),
                     ("Supprimer", on_delete), ("Exporter tout", on_export)):

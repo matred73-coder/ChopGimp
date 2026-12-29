@@ -26,21 +26,21 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/path/chopgimp-vdistort.h                 |  119 +
  app/path/chopgimp-vlivepaint.c               | 1293 ++++++
  app/path/chopgimp-vlivepaint.h               |  102 +
- app/path/chopgimp-vmaterial.c                | 3690 ++++++++++++++++++
+ app/path/chopgimp-vmaterial.c                | 3757 ++++++++++++++++++
  app/path/chopgimp-vmaterial.h                |  277 ++
- app/path/chopgimp-vsymbols.c                 |  912 +++++
- app/path/chopgimp-vsymbols.h                 |  102 +
- app/path/chopgimp-vtransform.c               | 1209 ++++++
+ app/path/chopgimp-vsymbols.c                 | 1023 +++++
+ app/path/chopgimp-vsymbols.h                 |  110 +
+ app/path/chopgimp-vtransform.c               | 1215 ++++++
  app/path/chopgimp-vtransform.h               |  193 +
  app/tools/chopgimp-envelopetool.c            |  490 +++
  app/tools/chopgimp-envelopetool.h            |   15 +
  app/tools/chopgimp-livepainttool.c           |  680 ++++
  app/tools/chopgimp-livepainttool.h           |   15 +
- app/tools/chopgimp-materialtools.c           | 1839 +++++++++
- app/tools/chopgimp-materialtools.h           |   67 +
- app/tools/chopgimp-vpentools.c               | 1250 ++++++
+ app/tools/chopgimp-materialtools.c           | 1949 +++++++++
+ app/tools/chopgimp-materialtools.h           |   70 +
+ app/tools/chopgimp-vpentools.c               | 1253 ++++++
  app/tools/chopgimp-vpentools.h               |   25 +
- app/tools/chopgimp-widthtool.c               |  914 +++++
+ app/tools/chopgimp-widthtool.c               |  918 +++++
  app/tools/chopgimp-widthtool.h               |   20 +
  app/tools/gimp-tools.c                       |   92 +-
  app/tools/gimpcoloroptions.c                 |   28 +-
@@ -49,7 +49,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/tools/gimpcolortool.c                    |   33 +
  app/tools/gimpgradientoptions.c              |   34 +-
  app/tools/gimpgradientoptions.h              |    3 +
- app/tools/gimpgradienttool.c                 |  140 +-
+ app/tools/gimpgradienttool.c                 |  141 +-
  app/tools/meson.build                        |   17 +
  app/widgets/chopgimp-symbols-editor.c        |  663 ++++
  app/widgets/chopgimp-symbols-editor.h        |   15 +
@@ -57,7 +57,7 @@ Anciens patchs : 0138, 0140, 0141, 0146, 0147, 0149, 0153, 0154, 0155, 0156.
  app/widgets/chopgimp-transform-editor.h      |   16 +
  app/widgets/chopgimp-width-profile-box.c     |  306 ++
  app/widgets/chopgimp-width-profile-box.h     |   19 +
- 48 files changed, 19281 insertions(+), 12 deletions(-)
+ 48 files changed, 19594 insertions(+), 12 deletions(-)
  create mode 100644 app/dialogs/chopgimp-distort-dialog.c
  create mode 100644 app/dialogs/chopgimp-distort-dialog.h
  create mode 100644 app/dialogs/chopgimp-material-dialogs.c
@@ -6114,10 +6114,10 @@ index 0000000..784f125
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vmaterial.c b/app/path/chopgimp-vmaterial.c
 new file mode 100644
-index 0000000..47fff32
+index 0000000..9943adc
 --- /dev/null
 +++ b/app/path/chopgimp-vmaterial.c
-@@ -0,0 +1,3690 @@
+@@ -0,0 +1,3757 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vmaterial.c — ChopGimp 3.29.1: « couleur et matière » of the
 + * vector objects (see chopgimp-vmaterial.h)
@@ -7003,6 +7003,11 @@ index 0000000..47fff32
 + */
 +static GMutex      pattern_lock;
 +static gint        pattern_pinned = 0;
++/*  what the cached cells take  */
++static gsize       pattern_bytes  = 0;
++
++#define PATTERN_CACHE_MAX_CELLS 64
++#define PATTERN_CACHE_MAX_BYTES ((gsize) 256 * 1024 * 1024)
 +
 +static cairo_surface_t *
 +pattern_cell_surface (const gchar *spec,
@@ -7062,6 +7067,12 @@ index 0000000..47fff32
 +  surf = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, iw, ih);
 +  cr   = cairo_create (surf);
 +
++  /*  the cell fills whole pixels exactly (undone by vpattern_source ()):
++   *  repeated on the rounded size, the copies would drift apart
++   */
++  if (*cw > 0.0 && *ch > 0.0)
++    cairo_scale (cr, iw / *cw, ih / *ch);
++
 +  /*  each copy, and its neighbours (a tile larger than its cell)  */
 +  pattern_depth++;
 +  for (gint k = 0; root && k < n_offs; k++)
@@ -7082,8 +7093,17 @@ index 0000000..47fff32
 +
 +  g_mutex_lock (&pattern_lock);
 +
-+  if (! pattern_pinned && g_hash_table_size (pattern_cache) > 64)
-+    g_hash_table_remove_all (pattern_cache);
++  if (! pattern_pinned &&
++      (g_hash_table_size (pattern_cache) > PATTERN_CACHE_MAX_CELLS ||
++       pattern_bytes > PATTERN_CACHE_MAX_BYTES))
++    {
++      g_hash_table_remove_all (pattern_cache);
++      pattern_bytes = 0;
++    }
++
++  /*  (two threads may have made the same cell)  */
++  if (! g_hash_table_contains (pattern_cache, key))
++    pattern_bytes += (gsize) iw * ih * 4;
 +
 +  g_hash_table_insert (pattern_cache, key, cairo_surface_reference (surf));
 +
@@ -7138,6 +7158,13 @@ index 0000000..47fff32
 +  if (! surf)
 +    return NULL;
 +
++  /*  image pixels → pixels of the cell's surface (its size is rounded)  */
++  cairo_matrix_init_identity (&m);
++  if (cw > 0.0 && ch > 0.0 && cairo_surface_status (surf) == CAIRO_STATUS_SUCCESS)
++    cairo_matrix_init_scale (&m,
++                             cairo_image_surface_get_width  (surf) / cw,
++                             cairo_image_surface_get_height (surf) / ch);
++
 +  pat = cairo_pattern_create_for_surface (surf);
 +  cairo_surface_destroy (surf);
 +
@@ -7147,10 +7174,9 @@ index 0000000..47fff32
 +   *  maps user (local) space to pattern space = image space
 +   */
 +  if (world)
-+    {
-+      m = *world;
-+      cairo_pattern_set_matrix (pat, &m);
-+    }
++    cairo_matrix_multiply (&m, world, &m);
++
++  cairo_pattern_set_matrix (pat, &m);
 +
 +  return pat;
 +}
@@ -7559,8 +7585,8 @@ index 0000000..47fff32
 +
 +  for (gint y = 0; y < h; y++)
 +    {
-+      const guint32 *s = (const guint32 *) (src + y * sstride);
-+      guchar        *d = dst + y * dstride;
++      const guint32 *s = (const guint32 *) (src + (gsize) y * sstride);
++      guchar        *d = dst + (gsize) y * dstride;
 +
 +      for (gint x = 0; x < w; x++)
 +        {
@@ -7952,6 +7978,38 @@ index 0000000..47fff32
 +  g_string_free (s, TRUE);
 +}
 +
++/*  4.5.13: « Motif n », not the name of a pattern of the image (a stored
++ *  pattern replaces the one of the same name)
++ */
++static gchar *
++new_pattern_name (GimpImage *image)
++{
++  gchar **specs = chopgimp_vpatterns_list (image);
++  gchar  *name  = NULL;
++
++  for (gint n = 1; ! name; n++)
++    {
++      name = g_strdup_printf (_("Motif %d"), n);
++
++      for (gint i = 0; specs && specs[i] && name; i++)
++        {
++          ChopGimpVPattern q;
++
++          if (! chopgimp_vpattern_parse (specs[i], &q))
++            continue;
++
++          if (! g_strcmp0 (q.name, name))
++            g_clear_pointer (&name, g_free);
++
++          chopgimp_vpattern_clear (&q);
++        }
++    }
++
++  g_strfreev (specs);
++
++  return name;
++}
++
 +gchar *
 +chopgimp_vmaterial_pattern_from_selection (GimpVectorLayer *layer,
 +                                           const gchar     *name)
@@ -7964,7 +8022,6 @@ index 0000000..47fff32
 +  ChopGimpVPattern  p;
 +  gchar            *spec;
 +  GimpMatrix3       shift;
-+  static gint       counter = 0;
 +
 +  if (! sel)
 +    return NULL;
@@ -8008,7 +8065,7 @@ index 0000000..47fff32
 +  p.w    = bx2 - bx1;
 +  p.h    = by2 - by1;
 +  p.name = (name && *name) ? g_strdup (name)
-+                           : g_strdup_printf (_("Motif %d"), ++counter);
++                           : new_pattern_name (image);
 +  p.xml  = chopgimp_vobjects_to_xml (copies);
 +
 +  spec = chopgimp_vpattern_to_spec (&p);
@@ -8282,6 +8339,7 @@ index 0000000..47fff32
 +
 +  spec = chopgimp_vpattern_to_spec (&p);
 +
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Terminer le motif"));
 +  chopgimp_vlayer_push_undo (layer, _("Terminer le motif"));
 +  chopgimp_vlayer_freeze (layer);
 +
@@ -8302,10 +8360,18 @@ index 0000000..47fff32
 +
 +      for (gint k = 0; k < chopgimp_vstyle_get_n_entries (&st); k++)
 +        {
-+          ChopGimpVEntry *e = chopgimp_vstyle_get_entry (&st, k);
++          ChopGimpVEntry   *e = chopgimp_vstyle_get_entry (&st, k);
++          ChopGimpVPattern  q;
 +
-+          if (e->paint.type == CHOPGIMP_PAINT_VPATTERN)
++          if (e->paint.type != CHOPGIMP_PAINT_VPATTERN ||
++              ! chopgimp_vpattern_parse (e->paint.material, &q))
++            continue;
++
++          /*  4.5.13: not the other patterns of the object  */
++          if (! g_strcmp0 (q.name, name))
 +            chopgimp_vpaint_set_material (&e->paint, CHOPGIMP_PAINT_VPATTERN, spec, NULL);
++
++          chopgimp_vpattern_clear (&q);
 +        }
 +
 +      chopgimp_vlayer_set_style (layer, o->id, &st, FALSE);
@@ -8313,6 +8379,7 @@ index 0000000..47fff32
 +    }
 +
 +  chopgimp_vlayer_thaw (layer);
++  gimp_image_undo_group_end (image);
 +
 +  g_list_free (users);
 +  chopgimp_vpattern_clear (&p);
@@ -10093,10 +10160,10 @@ index 0000000..81e73a7
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vsymbols.c b/app/path/chopgimp-vsymbols.c
 new file mode 100644
-index 0000000..ca171a0
+index 0000000..fd4fe5a
 --- /dev/null
 +++ b/app/path/chopgimp-vsymbols.c
-@@ -0,0 +1,912 @@
+@@ -0,0 +1,1023 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vsymbols.c — ChopGimp 3.27.7 (lot V6 point 7): « Symboles »
 + * (see chopgimp-vsymbols.h)
@@ -10599,6 +10666,117 @@ index 0000000..ca171a0
 +}
 +
 +
++/*  ─── undo (4.5.13) ─────────────────────────────────────────────────── */
++
++static gchar *
++symbols_text (GimpImage *image)
++{
++  const GimpParasite *parasite = gimp_image_parasite_find (image, PARASITE);
++  const gchar        *data;
++  guint32             size     = 0;
++
++  if (! parasite)
++    return NULL;
++
++  data = gimp_parasite_get_data (parasite, &size);
++
++  return (data && size > 0) ? g_strndup (data, size) : NULL;
++}
++
++gchar *
++chopgimp_vsymbols_undo_state (GimpVectorLayer *layer)
++{
++  ChopGimpVObject *root = chopgimp_vlayer_get_root (layer);
++  GList           *occ  = NULL;
++
++  if (! root)
++    return NULL;
++
++  collect_occurrences (root, NULL, &occ);
++
++  if (! occ)
++    return NULL;
++
++  g_list_free (occ);
++
++  return symbols_text (gimp_item_get_image (GIMP_ITEM (layer)));
++}
++
++void
++chopgimp_vsymbols_undo_swap (GimpVectorLayer  *layer,
++                             gchar           **state)
++{
++  GimpImage    *image;
++  GimpParasite *parasite;
++  GList        *before, *after, *layers;
++  gchar        *current;
++
++  if (! *state)
++    return;
++
++  image   = gimp_item_get_image (GIMP_ITEM (layer));
++  current = symbols_text (image);
++
++  if (! current || ! strcmp (current, *state))
++    {
++      g_free (current);
++      return;
++    }
++
++  before = chopgimp_vsymbols_list (image);
++
++  busy++;
++
++  parasite = gimp_parasite_new (PARASITE,
++                                GIMP_PARASITE_PERSISTENT | GIMP_PARASITE_UNDOABLE,
++                                strlen (*state), *state);
++  gimp_image_parasite_attach (image, parasite, FALSE);
++  gimp_parasite_free (parasite);
++
++  after  = chopgimp_vsymbols_list (image);
++  layers = vector_layers (image);
++
++  /*  @layer itself is restored by its own undo step  */
++  for (GList *ll = layers; ll; ll = ll->next)
++    {
++      gboolean any = FALSE;
++
++      if (ll->data == layer)
++        continue;
++
++      for (GList *l = after; l; l = l->next)
++        {
++          ChopGimpVSymbol *sym = l->data;
++          ChopGimpVSymbol *old = list_find (before, sym->id);
++          GList           *occ = NULL;
++
++          if (! old || ! g_strcmp0 (old->xml, sym->xml))
++            continue;
++
++          collect_occurrences (chopgimp_vlayer_get_root (ll->data), sym->id, &occ);
++
++          for (GList *o = occ; o; o = o->next)
++            if (set_content (image, o->data, sym->xml))
++              any = TRUE;
++
++          g_list_free (occ);
++        }
++
++      if (any)
++        chopgimp_vlayer_subtree_changed (ll->data, NULL, NULL);
++    }
++
++  busy--;
++
++  g_list_free (layers);
++  chopgimp_vsymbols_list_free (before);
++  chopgimp_vsymbols_list_free (after);
++
++  g_free (*state);
++  *state = current;
++}
++
++
 +/*  ─── commands ──────────────────────────────────────────────────────── */
 +
 +static GList *
@@ -11011,10 +11189,10 @@ index 0000000..ca171a0
 +}
 diff --git a/app/path/chopgimp-vsymbols.h b/app/path/chopgimp-vsymbols.h
 new file mode 100644
-index 0000000..680f7bf
+index 0000000..4867c5c
 --- /dev/null
 +++ b/app/path/chopgimp-vsymbols.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,110 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-vsymbols.h — ChopGimp 3.27.7 (lot V6 point 7): « Symboles »
 + *
@@ -11115,14 +11293,22 @@ index 0000000..680f7bf
 + */
 +gboolean          chopgimp_vsymbols_layer_changed  (GimpVectorLayer *layer);
 +
++/*  4.5.13: the undo step of a layer with occurrences keeps the symbols of
++ *  the image (g_free, NULL: none); swapped when it is popped, the other
++ *  layers follow
++ */
++gchar           * chopgimp_vsymbols_undo_state     (GimpVectorLayer *layer);
++void              chopgimp_vsymbols_undo_swap      (GimpVectorLayer *layer,
++                                                    gchar          **state);
++
 +
 +G_END_DECLS
 diff --git a/app/path/chopgimp-vtransform.c b/app/path/chopgimp-vtransform.c
 new file mode 100644
-index 0000000..0496fe0
+index 0000000..bdbb059
 --- /dev/null
 +++ b/app/path/chopgimp-vtransform.c
-@@ -0,0 +1,1209 @@
+@@ -0,0 +1,1215 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -12189,6 +12375,12 @@ index 0000000..0496fe0
 +#define D(i) ((i) < n ? g_ascii_strtod (v[i], NULL) : 0.0)
 +
 +  *done = FALSE;
++
++  if (n == 0)
++    {
++      g_strfreev (v);
++      return FALSE;
++    }
 +
 +  if (! strcmp (v[0], "transform-again"))
 +    {
@@ -13757,10 +13949,10 @@ index 0000000..98bd7c2
 +                                             gpointer                  data);
 diff --git a/app/tools/chopgimp-materialtools.c b/app/tools/chopgimp-materialtools.c
 new file mode 100644
-index 0000000..9176588
+index 0000000..c519352
 --- /dev/null
 +++ b/app/tools/chopgimp-materialtools.c
-@@ -0,0 +1,1839 @@
+@@ -0,0 +1,1949 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-materialtools.c — ChopGimp 3.29.1: outil Transition and outil
 + * Filet (see chopgimp-materialtools.h)
@@ -13809,6 +14001,7 @@ index 0000000..9176588
 +#include "core/gimpcontext.h"
 +#include "core/gimpimage.h"
 +#include "core/gimpimage-pick-color.h"
++#include "core/gimpimage-undo.h"
 +#include "core/gimppickable.h"
 +#include "core/gimptoolinfo.h"
 +#include "core/gimptooloptions.h"
@@ -13870,6 +14063,8 @@ index 0000000..9176588
 +  gboolean         marquee;
 +  gdouble          mx0, my0, mx1, my1;
 +  gboolean         undo_pending;
++  gint             n_points;    /* of the target when psel was chosen     */
++  gboolean         pushed;      /* this gesture made an undo step         */
 +} GimpVMaterialTool;
 +
 +typedef struct
@@ -14102,6 +14297,17 @@ index 0000000..9176588
 +    }
 +
 +  return pts;
++}
++
++static gint
++material_n_points (ChopGimpVObject *o)
++{
++  gboolean  freeform;
++  gint      n = 0;
++
++  g_free (o ? material_points (o, &n, &freeform) : NULL);
++
++  return n;
 +}
 +
 +/*  a new style for @o with its fill's material replaced by @spec  */
@@ -14516,8 +14722,19 @@ index 0000000..9176588
 +  GimpImage        *image = gimp_display_get_image (display);
 +  GimpDisplayShell *shell = gimp_display_get_shell (display);
 +  gdouble           tol   = PICK_PX / MAX (1e-6, shell->scale_x);
++  GimpVectorLayer  *layer;
 +
-+  mt->layer = image ? chopgimp_vobjects_get_target_layer (image) : NULL;
++  layer = image ? chopgimp_vobjects_get_target_layer (image) : NULL;
++
++  /*  the ids are those of a layer: nothing chosen in another one stays  */
++  if (layer != mt->layer)
++    {
++      mt->layer  = layer;
++      mt->first  = 0;
++      mt->target = 0;
++      mt->sel    = -1;
++      mt->n_psel = 0;
++    }
 +
 +  if (! mt->layer)
 +    return NULL;
@@ -14641,6 +14858,22 @@ index 0000000..9176588
 + *  A new foreground color recolors the selected points
 + *  (chopgimp_vmaterial_foreground_changed).
 + */
++/*  an undone (or redone) row or point: the numbers of the selected points
++ *  are those of others now
++ */
++static void
++mesh_check_points (GimpVMaterialTool *mt)
++{
++  ChopGimpVObject *o = mt->target ? chopgimp_vlayer_get_object (mt->layer, mt->target)
++                                  : NULL;
++
++  if (material_n_points (o) != mt->n_points)
++    {
++      mt->n_psel = 0;
++      mt->sel    = -1;
++    }
++}
++
 +static void
 +mesh_press (GimpVMaterialTool *mt,
 +            GimpDisplay       *display,
@@ -14666,6 +14899,8 @@ index 0000000..9176588
 +
 +  if (! mt->layer)
 +    return;
++
++  mesh_check_points (mt);
 +
 +  /*  4.2.10: Ctrl+clic picks the color of the image (all layers) as the
 +   *  foreground, which recolors the selected points (the pipette of
@@ -14765,6 +15000,7 @@ index 0000000..9176588
 +  if (mt->handle_nb >= 0)
 +    {
 +      chopgimp_vlayer_push_undo (mt->layer, _("Filet"));
++      mt->pushed   = TRUE;
 +      mt->node     = mt->sel;
 +      mt->dragging = TRUE;
 +      return;
@@ -14812,6 +15048,7 @@ index 0000000..9176588
 +                          babl_format ("R'G'B'A double"), fg);
 +
 +  chopgimp_vlayer_push_undo (mt->layer, _("Filet"));
++  mt->pushed = TRUE;
 +
 +  if (freeform)
 +    {
@@ -14891,9 +15128,17 @@ index 0000000..9176588
 +    return;
 +
 +  tool->display = display;
++  mt->pushed    = FALSE;
 +
 +  if (mt->mesh)
-+    mesh_press (mt, display, coords, state);
++    {
++      mesh_press (mt, display, coords, state);
++
++      if (mt->layer)
++        mt->n_points = material_n_points (mt->target ?
++                                          chopgimp_vlayer_get_object (mt->layer, mt->target) :
++                                          NULL);
++    }
 +  else
 +    blend_press (mt, display, coords);
 +
@@ -14934,6 +15179,7 @@ index 0000000..9176588
 +    {
 +      chopgimp_vlayer_push_undo (mt->layer, _("Filet"));
 +      mt->undo_pending = FALSE;
++      mt->pushed       = TRUE;
 +      e = material_fill (o);   /* the undo step keeps the style as is */
 +    }
 +
@@ -15017,6 +15263,18 @@ index 0000000..9176588
 +      g_free (pts);
 +    }
 +
++  /*  a cancelled gesture leaves nothing  */
++  if (release_type == GIMP_BUTTON_RELEASE_CANCEL && mt->pushed && mt->layer &&
++      gimp_item_is_attached (GIMP_ITEM (mt->layer)))
++    {
++      GimpImage *image = gimp_item_get_image (GIMP_ITEM (mt->layer));
++
++      gimp_image_undo (image);
++      gimp_image_flush (image);
++      mesh_check_points (mt);
++    }
++
++  mt->pushed       = FALSE;
 +  mt->marquee      = FALSE;
 +  mt->undo_pending = FALSE;
 +  mt->dragging     = FALSE;
@@ -15295,8 +15553,18 @@ index 0000000..9176588
 +  GimpDisplayShell *shell = gimp_display_get_shell (display);
 +  gdouble           tol   = PICK_PX / MAX (1e-6, shell->scale_x);
 +
-+  fe->layer = chopgimp_freeform_edit_wanted (image)
-+              ? chopgimp_vobjects_get_target_layer (image) : NULL;
++  GimpVectorLayer  *layer;
++
++  layer = chopgimp_freeform_edit_wanted (image)
++          ? chopgimp_vobjects_get_target_layer (image) : NULL;
++
++  if (layer != fe->layer)
++    {
++      fe->layer  = layer;
++      fe->target = 0;
++      fe->sel    = -1;
++      fe->n_psel = 0;
++    }
 +
 +  if (! fe->layer)
 +    return NULL;
@@ -15350,6 +15618,15 @@ index 0000000..9176588
 +
 +  /*  on a vector layer, the press is always ours  */
 +  fe->pressed = TRUE;
++  fe->pushed  = FALSE;
++
++  /*  a point undone or redone: the numbers are those of others now  */
++  if (fe->target &&
++      material_n_points (chopgimp_vlayer_get_object (fe->layer, fe->target)) != fe->n_points)
++    {
++      fe->sel    = -1;
++      fe->n_psel = 0;
++    }
 +
 +  /*  the edited object first: its points may be outside its shape  */
 +  if (fe->target)
@@ -15393,7 +15670,8 @@ index 0000000..9176588
 +  /*  4.2.10: Maj+clic on a point: the selection only (as the Filet tool)  */
 +  if (freeform && idx >= 0 && shift && ! alt)
 +    {
-+      fe->target = o->id;
++      fe->target   = o->id;
++      fe->n_points = n;
 +
 +      if (psel_toggle (fe->psel, &fe->n_psel, idx))
 +        {
@@ -15415,6 +15693,7 @@ index 0000000..9176588
 +  image_to_box (o, box, coords->x, coords->y, &u, &v);
 +
 +  chopgimp_vlayer_push_undo (fe->layer, _("Dégradé libre"));
++  fe->pushed = TRUE;
 +
 +  /*  an object without a freeform fill gets one (its color and a
 +   *  lighter one), the click then adds its point
@@ -15454,8 +15733,11 @@ index 0000000..9176588
 +  if (idx < 0 || alt || ! psel_has (fe->psel, fe->n_psel, idx))
 +    psel_set_one (fe->psel, &fe->n_psel, fe->sel);
 +
++  o            = chopgimp_vlayer_get_object (fe->layer, fe->target);
++  fe->n_points = material_n_points (o);
++
 +  if (idx >= 0 && ! alt)
-+    psel_show_color (context, chopgimp_vlayer_get_object (fe->layer, o->id), idx);
++    psel_show_color (context, o, idx);
 +
 +  gimp_image_flush (image);
 +
@@ -15485,8 +15767,22 @@ index 0000000..9176588
 +}
 +
 +void
-+chopgimp_freeform_edit_release (ChopGimpFreeformEdit *fe)
++chopgimp_freeform_edit_release (ChopGimpFreeformEdit *fe,
++                                gboolean              cancel)
 +{
++  /*  a cancelled gesture leaves nothing  */
++  if (cancel && fe->pushed && fe->layer &&
++      gimp_item_is_attached (GIMP_ITEM (fe->layer)))
++    {
++      GimpImage *image = gimp_item_get_image (GIMP_ITEM (fe->layer));
++
++      gimp_image_undo (image);
++      gimp_image_flush (image);
++      fe->sel    = -1;
++      fe->n_psel = 0;
++    }
++
++  fe->pushed   = FALSE;
 +  fe->dragging = FALSE;
 +  fe->node     = -1;
 +  fe->pressed  = FALSE;
@@ -15553,6 +15849,7 @@ index 0000000..9176588
 +  ChopGimpVObject *o;
 +  const gint      *psel;
 +  gint             n_psel;
++  gint             n_points;
 +  guint            target;
 +  gdouble          rgba[4];
 +
@@ -15573,6 +15870,8 @@ index 0000000..9176588
 +       */
 +      if (! layer || ! target || n_psel <= 0)
 +        return TRUE;
++
++      n_points = mt->n_points;
 +    }
 +  else
 +    {
@@ -15586,11 +15885,14 @@ index 0000000..9176588
 +      target = fe->target;
 +      psel   = fe->psel;
 +      n_psel = fe->n_psel;
++      n_points = fe->n_points;
 +    }
 +
 +  if (! gimp_item_is_attached (GIMP_ITEM (layer)) ||
 +      ! (o = chopgimp_vlayer_get_object (layer, target)) ||
-+      chopgimp_vobject_is_locked (o))
++      chopgimp_vobject_is_locked (o)               ||
++      /*  (an undone point: the selected numbers are others')  */
++      material_n_points (o) != n_points)
 +    return TRUE;
 +
 +  gegl_color_get_pixel (color, babl_format ("R'G'B'A double"), rgba);
@@ -15602,10 +15904,10 @@ index 0000000..9176588
 +}
 diff --git a/app/tools/chopgimp-materialtools.h b/app/tools/chopgimp-materialtools.h
 new file mode 100644
-index 0000000..d56fae0
+index 0000000..457c714
 --- /dev/null
 +++ b/app/tools/chopgimp-materialtools.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-materialtools.h — ChopGimp 3.29.1: outil Transition (blend
 + * between two objects by two clicks) and outil Filet (the nodes of a
@@ -15648,6 +15950,8 @@ index 0000000..d56fae0
 +  /*  4.2.10: the selected points, recolored by a new foreground color  */
 +  gint                     psel[CHOPGIMP_MAX_PSEL];
 +  gint                     n_psel;
++  gint                     n_points;  /* of the target when they were chosen */
++  gboolean                 pushed;    /* this gesture made an undo step      */
 +} ChopGimpFreeformEdit;
 +
 +gboolean chopgimp_freeform_edit_wanted  (GimpImage            *image);
@@ -15663,7 +15967,8 @@ index 0000000..d56fae0
 +void     chopgimp_freeform_edit_motion  (ChopGimpFreeformEdit *fe,
 +                                         GimpDisplay          *display,
 +                                         const GimpCoords     *coords);
-+void     chopgimp_freeform_edit_release (ChopGimpFreeformEdit *fe);
++void     chopgimp_freeform_edit_release (ChopGimpFreeformEdit *fe,
++                                         gboolean              cancel);
 +void     chopgimp_freeform_edit_draw    (ChopGimpFreeformEdit *fe,
 +                                         GimpDrawTool         *draw_tool);
 +
@@ -15675,10 +15980,10 @@ index 0000000..d56fae0
 +                                                GeglColor *color);
 diff --git a/app/tools/chopgimp-vpentools.c b/app/tools/chopgimp-vpentools.c
 new file mode 100644
-index 0000000..75341c5
+index 0000000..b912727
 --- /dev/null
 +++ b/app/tools/chopgimp-vpentools.c
-@@ -0,0 +1,1250 @@
+@@ -0,0 +1,1253 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -16814,6 +17119,9 @@ index 0000000..75341c5
 +  static void type_name##_init (TypeName *vt)                                   \
 +  {                                                                             \
 +    vt->pts = g_array_new (FALSE, TRUE, sizeof (ELEM));                         \
++    /*  4.5.13: double-click on a point: smooth / corner  */                    \
++    if (KIND_VALUE == VPEN_CURVATURE)                                           \
++      gimp_tool_control_set_wants_double_click (GIMP_TOOL (vt)->control, TRUE); \
 +  }
 +
 +VPEN_SUBCLASS (GimpCurvatureTool, gimp_curvature_tool, VPEN_CURVATURE, CPoint)
@@ -16962,10 +17270,10 @@ index 0000000..301af80
 +                                      gpointer                  data);
 diff --git a/app/tools/chopgimp-widthtool.c b/app/tools/chopgimp-widthtool.c
 new file mode 100644
-index 0000000..bfb3b19
+index 0000000..739b311
 --- /dev/null
 +++ b/app/tools/chopgimp-widthtool.c
-@@ -0,0 +1,914 @@
+@@ -0,0 +1,918 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -17436,7 +17744,7 @@ index 0000000..bfb3b19
 +
 +  if (layer != wt->layer || o->id != wt->id)
 +    {
-+      wt->layer    = layer;
++      g_set_weak_pointer (&wt->layer, layer);
 +      wt->id       = o->id;
 +      wt->stroke   = 0;
 +      wt->selected = -1;
@@ -17555,8 +17863,11 @@ index 0000000..bfb3b19
 +                      grid, TRUE, TRUE, 0);
 +  gtk_widget_show_all (grid);
 +
-+  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
++  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK &&
++      (e = wt_entry (wt_object (wt))) && wt->selected >= 0 &&
++      wt->selected < (gint) wt->points->len)
 +    {
++      p = &g_array_index (wt->points, WPoint, wt->selected);
 +      p->l = gtk_spin_button_get_value (GTK_SPIN_BUTTON (s1)) * 2 / e->width;
 +      p->r = gtk_spin_button_get_value (GTK_SPIN_BUTTON (s2)) * 2 / e->width;
 +      wt->pushed = FALSE;
@@ -17720,7 +18031,7 @@ index 0000000..bfb3b19
 +  if (wt->created && ! wt->pushed && release_type != GIMP_BUTTON_RELEASE_CANCEL)
 +    wt_store (wt);
 +
-+  if (release_type == GIMP_BUTTON_RELEASE_CANCEL && wt->pushed)
++  if (release_type == GIMP_BUTTON_RELEASE_CANCEL && wt->pushed && wt_object (wt))
 +    {
 +      GimpImage *image = gimp_item_get_image (GIMP_ITEM (wt->layer));
 +
@@ -17825,7 +18136,7 @@ index 0000000..bfb3b19
 +      if (gimp_draw_tool_is_active (GIMP_DRAW_TOOL (tool)))
 +        gimp_draw_tool_stop (GIMP_DRAW_TOOL (tool));
 +
-+      wt->layer    = NULL;
++      g_clear_weak_pointer (&wt->layer);
 +      wt->id       = 0;
 +      wt->selected = -1;
 +      wt->drag     = DRAG_NONE;
@@ -17840,6 +18151,7 @@ index 0000000..bfb3b19
 +{
 +  GimpWidthTool *wt = (GimpWidthTool *) object;
 +
++  g_clear_weak_pointer (&wt->layer);
 +  g_array_unref (wt->points);
 +
 +  G_OBJECT_CLASS (gimp_width_tool_parent_class)->finalize (object);
@@ -18397,7 +18709,7 @@ index 37c8d52..32deaf1 100644
    GtkWidget         *instant_toggle;
    GtkWidget         *modify_active_frame;
 diff --git a/app/tools/gimpgradienttool.c b/app/tools/gimpgradienttool.c
-index ad07227..34c22e4 100644
+index ad07227..3fe56b9 100644
 --- a/app/tools/gimpgradienttool.c
 +++ b/app/tools/gimpgradienttool.c
 @@ -59,12 +59,25 @@
@@ -18511,14 +18823,15 @@ index ad07227..34c22e4 100644
    if (! gradient_tool->widget)
      {
        gimp_gradient_tool_start (gradient_tool, coords, display);
-@@ -378,6 +441,15 @@ gimp_gradient_tool_button_release (GimpTool              *tool,
+@@ -378,6 +441,16 @@ gimp_gradient_tool_button_release (GimpTool              *tool,
    GimpGradientTool    *gradient_tool = GIMP_GRADIENT_TOOL (tool);
    GimpGradientOptions *options       = GIMP_GRADIENT_TOOL_GET_OPTIONS (tool);
  
 +  /*  ChopGimp 3.29.5  */
 +  if (FREEFORM (tool)->pressed)
 +    {
-+      chopgimp_freeform_edit_release (FREEFORM (tool));
++      chopgimp_freeform_edit_release (FREEFORM (tool),
++                                      release_type == GIMP_BUTTON_RELEASE_CANCEL);
 +      gimp_tool_control_halt (tool->control);
 +      chopgimp_draw_tool_redraw (GIMP_DRAW_TOOL (tool), display);
 +      return;
@@ -18527,7 +18840,7 @@ index ad07227..34c22e4 100644
    gimp_tool_pop_status (tool, display);
  
    gimp_tool_control_halt (tool->control);
-@@ -414,12 +486,72 @@ gimp_gradient_tool_motion (GimpTool         *tool,
+@@ -414,12 +487,72 @@ gimp_gradient_tool_motion (GimpTool         *tool,
  {
    GimpGradientTool *gradient_tool = GIMP_GRADIENT_TOOL (tool);
  
@@ -18600,7 +18913,7 @@ index ad07227..34c22e4 100644
  static gboolean
  gimp_gradient_tool_key_press (GimpTool    *tool,
                                GdkEventKey *kevent,
-@@ -726,6 +858,10 @@ gimp_gradient_tool_halt (GimpGradientTool *gradient_tool)
+@@ -726,6 +859,10 @@ gimp_gradient_tool_halt (GimpGradientTool *gradient_tool)
  
    gimp_gradient_tool_editor_halt (gradient_tool);
  

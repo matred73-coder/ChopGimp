@@ -20,6 +20,7 @@ Les images sont rendues par le cœur (chopgimp-animation-command
 (une image plus longue) pour le GIF, le WebP et l'APNG. La vidéo et le son
 passent par GStreamer (x264, SVT-AV1 / aom, VP9 ; AAC, Opus).
 """
+import contextlib
 import hashlib
 import json
 import math
@@ -28,6 +29,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import zlib
 
 import gi
@@ -35,7 +37,8 @@ gi.require_version("Gimp", "3.0")
 gi.require_version("Gegl", "0.4")
 from gi.repository import Gimp, Gegl, Gio, GLib, GObject
 
-from chopgimp_common import ok, fail, pdb_call, pdb_run, form_grid, dialog_box, _ui
+from chopgimp_common import (ok, fail, pdb_call, pdb_run, form_grid, dialog_box, _ui,
+                             free_path)
 
 PROCS = {
     "chopgimp-anim-export": "Exporter l'animation…",
@@ -151,6 +154,7 @@ def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0
     out = Gimp.Image.new(w, h, Gimp.ImageBaseType.RGB)
     out.undo_disable()
     result = []
+    done = False
     last_hash = None
     cur = anim_info(image)[4]
 
@@ -162,6 +166,9 @@ def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0
         for i, f in enumerate(frames):
             anim(image, "frame:%d" % f)
             layer = Gimp.Layer.new_from_visible(image, out, "Image %d" % (f + 1))
+            if anim_info(image)[4] != f:        # la lecture a changé d'image entre-temps
+                raise RuntimeError("L'animation est en cours de lecture : arrêtez-la avant "
+                                   "de l'exporter.")
             out.insert_layer(layer, None, 0)
             if use_camera:
                 c = camera(image, f)
@@ -180,7 +187,10 @@ def render_frames(image, frames, scale, use_camera=True, aspect=None, progress=0
                 result.append([layer, 1])
                 last_hash = digest
             Gimp.progress_update((i + 1) / len(frames) * progress)
+        done = True
     finally:
+        if not done:
+            out.delete()
         for l in hidden:
             l.set_visible(True)
         anim(image, "frame:%d" % cur)
@@ -216,8 +226,30 @@ def _raw(rgba, w, h):
     return b"".join(b"\x00" + rgba[y * stride:(y + 1) * stride] for y in range(h))
 
 
+@contextlib.contextmanager
+def safe_open(path, mode="wb", **kw):
+    """Écrit à côté puis remplace : une écriture interrompue (disque plein…)
+    ne laisse pas de fichier tronqué et garde l'ancien."""
+    path = os.path.realpath(path)
+    part = path + ".part"
+    try:
+        with open(part, mode, **kw) as f:
+            yield f
+        os.replace(part, path)
+    except BaseException:
+        remove_quiet(part)
+        raise
+
+
+def remove_quiet(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def write_png(path, rgba, w, h):
-    with open(path, "wb") as f:
+    with safe_open(path) as f:
         f.write(b"\x89PNG\r\n\x1a\n")
         f.write(_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)))
         f.write(_chunk(b"IDAT", zlib.compress(_raw(rgba, w, h), 6)))
@@ -227,7 +259,7 @@ def write_png(path, rgba, w, h):
 def write_apng(path, frames, w, h, fps, loops):
     """frames : [(octets RGBA, durée en images)] ; loops 0 = sans fin."""
     seq = 0
-    with open(path, "wb") as f:
+    with safe_open(path) as f:
         f.write(b"\x89PNG\r\n\x1a\n")
         f.write(_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)))
         f.write(_chunk(b"acTL", struct.pack(">II", len(frames), loops)))
@@ -245,6 +277,14 @@ def write_apng(path, frames, w, h, fps, loops):
                 seq += 1
             Gimp.progress_update(0.7 + 0.3 * (i + 1) / len(frames))
         f.write(_chunk(b"IEND", b""))
+
+
+def sheet_json(path):
+    """Le JSON de la planche : remplacé avec elle, sinon un nom libre."""
+    stem = os.path.splitext(path)[0]
+    if os.path.exists(path):
+        return stem + ".json"
+    return free_path(os.path.dirname(stem), os.path.basename(stem), "json")
 
 
 def write_sheet(path, frames, w, h, fps):
@@ -268,9 +308,11 @@ def write_sheet(path, frames, w, h, fps):
         meta["frames"].append({"x": cx, "y": cy, "w": w, "h": h,
                                "duration_ms": round(1000 / fps)})
         Gimp.progress_update(0.7 + 0.25 * (i + 1) / n)
+    side = sheet_json(path)
     write_png(path, bytes(sheet), W, H)
-    with open(os.path.splitext(path)[0] + ".json", "w", encoding="utf-8") as f:
+    with safe_open(side, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
+    return [path, side]
 
 
 # ─── son ────────────────────────────────────────────────────────────────
@@ -476,11 +518,25 @@ def _flat_frame(layer, w, h, ew, eh, background):
 def write_video(path, out, frames, fps, fmt, background, quality, audio=None):
     """Essaie les encodeurs du format l'un après l'autre."""
     msg = None
-    for name in VIDEO[fmt][0]:
-        msg = _write_video(path, out, frames, fps, fmt, background, quality, name, audio)
-        if msg is None:
-            return None
+    path = os.path.realpath(path)
+    part = path + ".part"               # l'ancienne vidéo reste si l'encodage échoue
+    try:
+        for name in VIDEO[fmt][0]:
+            msg = _write_video(part, out, frames, fps, fmt, background, quality, name, audio)
+            if msg is None:
+                os.replace(part, path)
+                return None
+    finally:
+        remove_quiet(part)
     return msg
+
+
+STALL = 60                  # secondes sans aucun progrès : encodage abandonné
+
+
+def _error_text(encoder, msg):
+    err, _ = msg.parse_error()
+    return "Vidéo impossible (%s) : %s" % (encoder, err.message)
 
 
 def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audio):
@@ -499,7 +555,10 @@ def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audi
         "video/x-raw,format=RGB,width=%d,height=%d,framerate=%d/1000,pixel-aspect-ratio=1/1"
         % (ew, eh, int(round(fps * 1000)))))
     src.set_property("format", Gst.Format.TIME)
-    src.set_property("block", True)
+    # jamais bloquant : si l'encodeur échoue, plus rien ne vide la file ;
+    # l'attente se fait ici, en surveillant les erreurs
+    src.set_property("block", False)
+    src.set_property("max-bytes", 0)
     conv = Gst.ElementFactory.make("videoconvert", None)
     yuv = Gst.ElementFactory.make("capsfilter", None)
     # 4:2:0, lu par tous les lecteurs
@@ -549,14 +608,41 @@ def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audi
     total = sum(d for _, d in frames)
     n = 0
     dur = int(Gst.SECOND / fps)
+    bus = pipe.get_bus()
+    limit = max(4 * ew * eh * 3, 8 << 20)
+
+    def failed(message):
+        pipe.set_state(Gst.State.NULL)
+        return message
+
+    def position():
+        """Ce qui montre que l'encodage avance."""
+        return (src.get_property("current-level-bytes"), sink.query_position(Gst.Format.TIME)[1],
+                os.path.getsize(path) if os.path.exists(path) else 0)
+
     for layer, d in frames:
         data = _flat_frame(layer, w, h, ew, eh, background)
         for _ in range(d):
             buf = Gst.Buffer.new_wrapped(data)
             buf.pts = int(n * Gst.SECOND / fps)
             buf.duration = dur
+            last, since = None, time.monotonic()
+            while True:
+                full = src.get_property("current-level-bytes") > limit
+                msg = bus.timed_pop_filtered(20 * Gst.MSECOND if full else 0, Gst.MessageType.ERROR)
+                if msg:
+                    return failed(_error_text(encoder, msg))
+                if not full:
+                    break
+                now = position()
+                if now != last:
+                    last, since = now, time.monotonic()
+                elif time.monotonic() - since > STALL:
+                    return failed("Vidéo impossible (%s) : l'encodage n'avance plus." % encoder)
             if src.emit("push-buffer", buf) != Gst.FlowReturn.OK:
-                break
+                msg = bus.timed_pop_filtered(Gst.SECOND, Gst.MessageType.ERROR)
+                return failed(_error_text(encoder, msg) if msg else
+                              "Vidéo impossible (%s) : l'encodage s'est arrêté." % encoder)
             # le son de cette image, juste après (le multiplexeur entrelace)
             if asrc is not None and n < len(audio) and audio[n]:
                 ab = Gst.Buffer.new_wrapped(audio[n])
@@ -568,12 +654,19 @@ def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audi
     src.emit("end-of-stream")
     if asrc is not None:
         asrc.emit("end-of-stream")
-    bus = pipe.get_bus()
-    msg = bus.timed_pop_filtered(Gst.CLOCK_TIME_NONE, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+    last, since = None, time.monotonic()
+    while True:
+        msg = bus.timed_pop_filtered(200 * Gst.MSECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+        if msg:
+            break
+        now = position()
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since > STALL:
+            return failed("Vidéo impossible (%s) : l'encodage n'avance plus." % encoder)
     pipe.set_state(Gst.State.NULL)
-    if msg and msg.type == Gst.MessageType.ERROR:
-        err, _ = msg.parse_error()
-        return "Vidéo impossible (%s) : %s" % (encoder, err.message)
+    if msg.type == Gst.MessageType.ERROR:
+        return _error_text(encoder, msg)
     if not os.path.exists(path) or os.path.getsize(path) == 0:
         return "La vidéo n'a pas pu être écrite."
     return None
@@ -581,8 +674,22 @@ def _write_video(path, out, frames, fps, fmt, background, quality, encoder, audi
 
 # ─── export ─────────────────────────────────────────────────────────────
 
-def export(image, fmt, path, choice, scale, loop, quality, background, dither,
-           aspect=None, use_camera=True, with_sound=True):
+def export(image, fmt, path, *args, written=None, **kw):
+    """→ message d'erreur, ou None. @written reçoit les fichiers écrits."""
+    written = [] if written is None else written
+    try:
+        return _export(image, fmt, path, written, *args, **kw)
+    except RuntimeError as e:
+        return str(e)
+    except OSError as e:
+        msg = "L'export a échoué : %s." % (e.strerror or e)
+        if written:
+            msg += " %d fichier(s) déjà écrit(s)." % len(written)
+        return msg
+
+
+def _export(image, fmt, path, written, choice, scale, loop, quality, background, dither,
+            aspect=None, use_camera=True, with_sound=True):
     fps = anim_info(image)[0]
     frames = frames_for(image, choice)
     if not frames:
@@ -592,6 +699,7 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
     try:
         w, h = out.get_width(), out.get_height()
         if fmt in ("gif", "webp"):
+            existed = os.path.exists(path)
             for layer, dur in rendered:
                 ms = max(10, round(dur * 1000 / fps))
                 layer.set_name("%s (%dms) (replace)" % (layer.get_name(), ms))
@@ -612,19 +720,30 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
                                  "minimize-size": True})
             Gimp.progress_update(1.0)
             if res is None or res.index(0) != Gimp.PDBStatusType.SUCCESS:
+                if not existed:
+                    remove_quiet(path)
                 return "L'export a échoué (%s)." % FMT[fmt][0]
+            written.append(path)
         elif fmt == "apng":
             write_apng(path, [(layer_bytes(l, w, h), d) for l, d in rendered], w, h, fps,
                        0 if loop else 1)
+            written.append(path)
         elif fmt == "sheet":
-            write_sheet(path, [(layer_bytes(l, w, h), d) for l, d in rendered], w, h, fps)
+            written += write_sheet(path, [(layer_bytes(l, w, h), d) for l, d in rendered], w, h, fps)
         elif fmt == "png":
             base, ext = os.path.splitext(path)
             n, total = 1, sum(d for _, d in rendered)
+            # un même nom libre pour toute la suite : rien n'est remplacé ni mélangé
+            stem, k = base, 2
+            while any(re.fullmatch(re.escape(os.path.basename(base)) + r"_\d{4,}" +
+                                   re.escape(ext or ".png"), f)
+                      for f in os.listdir(os.path.dirname(base) or ".")):
+                base, k = "%s (%d)" % (stem, k), k + 1
             for layer, dur in rendered:
                 rgba = layer_bytes(layer, w, h)
                 for _ in range(dur):
                     write_png("%s_%04d%s" % (base, n, ext or ".png"), rgba, w, h)
+                    written.append("%s_%04d%s" % (base, n, ext or ".png"))
                     Gimp.progress_update(0.7 + 0.3 * n / total)
                     n += 1
         else:
@@ -632,6 +751,7 @@ def export(image, fmt, path, choice, scale, loop, quality, background, dither,
             msg = write_video(path, out, rendered, fps, fmt, background, quality, audio)
             if msg:
                 return msg
+            written.append(path)
     finally:
         out.delete()
     return None
@@ -878,12 +998,27 @@ def import_files(paths, fps):
         image = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(paths[0]))
     if image is None:
         return None, "Impossible d'ouvrir %s." % os.path.basename(paths[0])
+    try:
+        return _import_layers(image, apng_delays, paths, fps)
+    except Exception:           # pas d'image à moitié importée laissée ouverte
+        image.delete()
+        raise
+
+
+def _import_layers(image, apng_delays, paths, fps):
     image.undo_disable()
+    bad = []
     if len(paths) > 1:
         # séquence : chaque fichier devient un calque (au-dessus du précédent)
         for i, p in enumerate(paths[1:]):
-            layer = Gimp.file_load_layer(Gimp.RunMode.NONINTERACTIVE, image, Gio.File.new_for_path(p))
-            if layer is not None:
+            try:
+                layer = Gimp.file_load_layer(Gimp.RunMode.NONINTERACTIVE, image,
+                                             Gio.File.new_for_path(p))
+            except GLib.Error:
+                layer = None
+            if layer is None:
+                bad.append(os.path.basename(p))
+            else:
                 layer.set_name(os.path.splitext(os.path.basename(p))[0])
                 image.insert_layer(layer, None, 0)
             Gimp.progress_update((i + 1) / len(paths))
@@ -936,6 +1071,9 @@ def import_files(paths, fps):
     anim(image, "from-layers:" + ",".join(str(d) for d in durations), item=group)
     anim(image, "frame:0")
     image.set_selected_layers([group])
+    if bad:
+        Gimp.message("Import de l'animation : %d fichier(s) illisible(s), sans image à leur place : %s"
+                     % (len(bad), ", ".join(bad[:8])))
     return image, None
 
 
@@ -1081,12 +1219,15 @@ class ChopGimpAnimation(Gimp.PlugIn):
                     a, True, True)
             if args[0] not in FMT or not args[1]:
                 return fail(procedure, "Format ou fichier invalide.")
-        msg = export(image, *args)
+        written = []
+        msg = export(image, *args, written=written)
         Gimp.displays_flush()
         if msg:
             return fail(procedure, msg)
         if inter:
-            Gimp.message("Animation exportée : %s" % args[1])
+            Gimp.message("Animation exportée : %s" % (
+                "%s … %s (%d images)" % (written[0], os.path.basename(written[-1]), len(written))
+                if args[0] == "png" and len(written) > 1 else "\n".join(written) or args[1]))
         return ok(procedure)
 
 

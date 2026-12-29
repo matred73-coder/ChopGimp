@@ -8,7 +8,7 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  app/actions/dockable-actions.c          |  15 +-
  app/actions/dockable-commands.c         |  19 +
  app/actions/dockable-commands.h         |   6 +
- app/display/gimpimagewindow.c           | 423 ++++++++++++-
+ app/display/gimpimagewindow.c           | 530 +++++++++++++++-
  app/display/gimpimagewindow.h           |   9 +
  app/widgets/chopgimp-fx-strip.c         | 722 ++++++++++++++++++++++
  app/widgets/chopgimp-fx-strip.h         |  20 +
@@ -28,14 +28,14 @@ Anciens patchs : 0007, 0037, 0038, 0042, 0048, 0049, 0050, 0051, 0052, 0053, 005
  app/widgets/gimpsessioninfo-book.c      |   1 +
  app/widgets/gimpsessioninfo.c           |  60 ++
  app/widgets/gimpsessioninfo.h           |   7 +
- app/widgets/gimpviewrendererdrawable.c  | 274 +++++++++
+ app/widgets/gimpviewrendererdrawable.c  | 291 +++++++++
  app/widgets/gimpviewrendererdrawable.h  |   7 +
  app/widgets/gimpwindow.c                |  30 +
  libgimpwidgets/gimpcellrenderertoggle.c |  64 ++
  libgimpwidgets/gimpcolorselect.c        | 129 +++-
  menus/dockable-menu.ui.in.in            |   2 +
  menus/image-menu.ui.in.in               |   5 +
- 30 files changed, 4334 insertions(+), 53 deletions(-)
+ 30 files changed, 4458 insertions(+), 53 deletions(-)
  create mode 100644 app/widgets/chopgimp-fx-strip.c
  create mode 100644 app/widgets/chopgimp-fx-strip.h
  create mode 100644 app/widgets/chopgimp-panels.h
@@ -116,7 +116,7 @@ index f89b433..44b70ba 100644
                                                GVariant   *value,
                                                gpointer    data);
 diff --git a/app/display/gimpimagewindow.c b/app/display/gimpimagewindow.c
-index 228a067..e54a933 100644
+index 228a067..fa5ef77 100644
 --- a/app/display/gimpimagewindow.c
 +++ b/app/display/gimpimagewindow.c
 @@ -19,6 +19,8 @@
@@ -291,7 +291,7 @@ index 228a067..e54a933 100644
  gboolean
  gimp_image_window_get_fullscreen (GimpImageWindow *window)
  {
-@@ -2147,6 +2242,211 @@ gimp_image_window_show_tooltip (GimpUIManager   *manager,
+@@ -2147,6 +2242,318 @@ gimp_image_window_show_tooltip (GimpUIManager   *manager,
                         NULL, "%s", tooltip);
  }
  
@@ -348,9 +348,9 @@ index 228a067..e54a933 100644
 +}
 +
 +static void
-+gimp_image_window_close_books (GimpDockColumns *columns)
++gimp_image_window_close_books (GList *source)
 +{
-+  GList *docks = g_list_copy (gimp_dock_columns_get_docks (columns));
++  GList *docks = g_list_copy (source);
 +  GList *iter;
 +
 +  g_list_foreach (docks, (GFunc) g_object_ref, NULL);
@@ -370,6 +370,70 @@ index 228a067..e54a933 100644
 +    }
 +
 +  g_list_free_full (docks, g_object_unref);
++}
++
++/*  multi-window mode: the panels just arranged in a (hidden) column of
++ *  @window go to a dock window of their own, at that side of the screen
++ */
++static void
++gimp_image_window_column_to_dock_window (GimpImageWindow   *window,
++                                         GimpDockColumns   *columns,
++                                         GimpAlignmentType  side,
++                                         gint               width)
++{
++  GimpImageWindowPrivate *private = GIMP_IMAGE_WINDOW_GET_PRIVATE (window);
++  GdkMonitor             *monitor;
++  GdkRectangle            workarea;
++  GtkWidget              *dock_window;
++  GList                  *docks;
++  GList                  *iter;
++
++  docks = g_list_copy (gimp_dock_columns_get_docks (columns));
++  if (! docks)
++    return;
++
++  monitor = gimp_widget_get_monitor (GTK_WIDGET (window));
++  gdk_monitor_get_workarea (monitor, &workarea);
++
++  dock_window = gimp_dialog_factory_dialog_new (private->dialog_factory,
++                                                monitor,
++                                                NULL /*ui_manager*/,
++                                                GTK_WIDGET (window),
++                                                "gimp-dock-window",
++                                                -1 /*view_size*/,
++                                                FALSE /*present*/);
++
++  if (dock_window)
++    {
++      for (iter = docks; iter; iter = g_list_next (iter))
++        {
++          GimpDock *dock = iter->data;
++
++          /*  a ref while the dock has no parent  */
++          g_object_ref (dock);
++          gimp_dock_columns_remove_dock (columns, dock);
++          gimp_dock_window_add_dock (GIMP_DOCK_WINDOW (dock_window), dock, -1);
++          g_object_unref (dock);
++        }
++
++      width = CLAMP (width, 220, MAX (220, workarea.width / 2));
++
++      /*  on the left, beside the toolbox  */
++      gtk_window_set_gravity (GTK_WINDOW (dock_window),
++                              side == GIMP_ALIGN_LEFT ?
++                              GDK_GRAVITY_NORTH_WEST : GDK_GRAVITY_NORTH_EAST);
++      gtk_window_move (GTK_WINDOW (dock_window),
++                       side == GIMP_ALIGN_LEFT ?
++                       workarea.x + 100 :
++                       workarea.x + workarea.width - width,
++                       workarea.y);
++      gtk_window_set_default_size (GTK_WINDOW (dock_window),
++                                   width, workarea.height * 4 / 5);
++
++      gtk_widget_set_visible (dock_window, TRUE);
++    }
++
++  g_list_free (docks);
 +}
 +
 +/**
@@ -403,10 +467,13 @@ index 228a067..e54a933 100644
 +  GList                  *iter;
 +  GtkAllocation           allocation;
 +  const gchar            *value;
++  gboolean                single_window;
 +
 +  g_return_if_fail (GIMP_IS_IMAGE_WINDOW (window));
 +
 +  private = GIMP_IMAGE_WINDOW_GET_PRIVATE (window);
++
++  single_window = GIMP_GUI_CONFIG (private->gimp->config)->single_window_mode;
 +
 +  /*  the arrangement of the single-window mode  */
 +  scanner = gimp_scanner_new_file (file, NULL);
@@ -467,11 +534,26 @@ index 228a067..e54a933 100644
 +  g_list_foreach (dialogs, (GFunc) g_object_ref, NULL);
 +  for (iter = dialogs; iter; iter = g_list_next (iter))
 +    if (GIMP_IS_DOCK_WINDOW (iter->data))
-+      gtk_widget_destroy (iter->data);
++      {
++        /*  multi-window mode: the toolbox stays, in its window  */
++        if (! single_window &&
++            gimp_dock_window_has_toolbox (GIMP_DOCK_WINDOW (iter->data)))
++          {
++            GList *docks;
++
++            docks = gimp_dock_container_get_docks (GIMP_DOCK_CONTAINER (iter->data));
++            gimp_image_window_close_books (docks);
++            g_list_free (docks);
++          }
++        else
++          {
++            gtk_widget_destroy (iter->data);
++          }
++      }
 +  g_list_free_full (dialogs, g_object_unref);
 +
-+  gimp_image_window_close_books (GIMP_DOCK_COLUMNS (private->left_docks));
-+  gimp_image_window_close_books (GIMP_DOCK_COLUMNS (private->right_docks));
++  gimp_image_window_close_books (gimp_dock_columns_get_docks (GIMP_DOCK_COLUMNS (private->left_docks)));
++  gimp_image_window_close_books (gimp_dock_columns_get_docks (GIMP_DOCK_COLUMNS (private->right_docks)));
 +
 +  gimp_session_info_restore_side (info, private->dialog_factory,
 +                                  gimp_widget_get_monitor (GTK_WIDGET (window)),
@@ -481,6 +563,31 @@ index 228a067..e54a933 100644
 +                                  gimp_widget_get_monitor (GTK_WIDGET (window)),
 +                                  GIMP_DOCK_CONTAINER (window),
 +                                  GIMP_ALIGN_RIGHT);
++
++  /*  multi-window mode: the columns of the image window are hidden, the
++   *  panels go to windows of their own
++   */
++  if (! single_window)
++    {
++      value = gimp_session_info_get_aux_value (info,
++                                               GIMP_IMAGE_WINDOW_LEFT_DOCKS_WIDTH);
++      gimp_image_window_column_to_dock_window (window,
++                                               GIMP_DOCK_COLUMNS (private->left_docks),
++                                               GIMP_ALIGN_LEFT,
++                                               value ? atoi (value) : 0);
++
++      value = gimp_session_info_get_aux_value (info,
++                                               GIMP_IMAGE_WINDOW_RIGHT_DOCKS_WIDTH);
++      gimp_image_window_column_to_dock_window (window,
++                                               GIMP_DOCK_COLUMNS (private->right_docks),
++                                               GIMP_ALIGN_RIGHT,
++                                               value ? atoi (value) : 0);
++
++      g_object_unref (info);
++
++      gimp_image_window_update_right_docks (window);
++      return;
++    }
 +
 +  /*  widths of the two columns  */
 +  value = gimp_session_info_get_aux_value (info,
@@ -503,7 +610,7 @@ index 228a067..e54a933 100644
  static void
  gimp_image_window_config_notify (GimpImageWindow *window,
                                   GParamSpec      *pspec,
-@@ -2168,7 +2468,7 @@ gimp_image_window_config_notify (GimpImageWindow *window,
+@@ -2168,7 +2575,7 @@ gimp_image_window_config_notify (GimpImageWindow *window,
  
            gimp_image_window_keep_canvas_pos (window);
            gtk_widget_set_visible (private->left_docks, show_docks);
@@ -512,7 +619,7 @@ index 228a067..e54a933 100644
  
            /* If docks are being shown, and we are in multi-window-mode,
             * and this is the window of the active display, try to set
-@@ -2742,6 +3042,88 @@ gimp_image_window_shell_close_button_callback (GimpDisplayShell *shell)
+@@ -2742,6 +3149,88 @@ gimp_image_window_shell_close_button_callback (GimpDisplayShell *shell)
      gimp_display_shell_close (shell, FALSE);
  }
  
@@ -601,7 +708,7 @@ index 228a067..e54a933 100644
  static GtkWidget *
  gimp_image_window_create_tab_label (GimpImageWindow  *window,
                                      GimpDisplayShell *shell)
-@@ -2751,14 +3133,21 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
+@@ -2751,14 +3240,21 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
    GimpImage *image;
    GtkWidget *button;
    GtkWidget *gtk_image;
@@ -626,7 +733,7 @@ index 228a067..e54a933 100644
    gimp_view_renderer_set_color_config (GIMP_VIEW (view)->renderer,
                                         gimp_display_shell_get_color_config (shell));
    gtk_box_pack_start (GTK_BOX (hbox), view, FALSE, FALSE, 0);
-@@ -2768,6 +3157,28 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
+@@ -2768,6 +3264,28 @@ gimp_image_window_create_tab_label (GimpImageWindow  *window,
    if (image)
      gimp_view_set_viewable (GIMP_VIEW (view), GIMP_VIEWABLE (image));
  
@@ -655,7 +762,7 @@ index 228a067..e54a933 100644
    button = gtk_button_new ();
    gtk_widget_set_can_focus (button, FALSE);
    gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-@@ -2808,7 +3219,9 @@ gimp_image_window_update_tab_labels (GimpImageWindow *window)
+@@ -2808,7 +3326,9 @@ gimp_image_window_update_tab_labels (GimpImageWindow *window)
  
        close_button = g_object_get_data (G_OBJECT (tab_widget), "close-button");
  
@@ -4668,7 +4775,7 @@ index 82d8680..f1875b9 100644
                                                               GimpDialogFactory      *factory,
                                                               GdkMonitor             *monitor);
 diff --git a/app/widgets/gimpviewrendererdrawable.c b/app/widgets/gimpviewrendererdrawable.c
-index b4738e8..2cb3768 100644
+index b4738e8..5429c20 100644
 --- a/app/widgets/gimpviewrendererdrawable.c
 +++ b/app/widgets/gimpviewrendererdrawable.c
 @@ -35,9 +35,17 @@
@@ -4689,7 +4796,7 @@ index b4738e8..2cb3768 100644
  #include "gimpviewrendererdrawable.h"
  
  
-@@ -152,6 +160,240 @@ gimp_view_renderer_drawable_render_async_callback (GimpAsync                *asy
+@@ -152,6 +160,257 @@ gimp_view_renderer_drawable_render_async_callback (GimpAsync                *asy
    g_object_unref (widget);
  }
  
@@ -4738,11 +4845,23 @@ index b4738e8..2cb3768 100644
 +  gboolean computed;
 +  gboolean stale;
 +  gboolean ok;
-+  gboolean pending;
++  guint    refresh_id;    /* the pending content_bounds_refresh() */
 +  gint64   time;
 +  gpointer buffer;        /* compared only: a new buffer, new bounds */
 +  gint     x, y, w, h;
 +} ContentBounds;
++
++/*  with its layer: a refresh still pending must not keep the layer alive
++ *  after its image, which it would then use
++ */
++static void
++content_bounds_free (ContentBounds *cb)
++{
++  if (cb->refresh_id)
++    g_source_remove (cb->refresh_id);
++
++  g_free (cb);
++}
 +
 +static void
 +content_bounds_update (GimpDrawable *drawable,
@@ -4786,7 +4905,13 @@ index b4738e8..2cb3768 100644
 +  ContentBounds *cb    = g_object_get_data (G_OBJECT (layer), CONTENT_BOUNDS_KEY);
 +
 +  if (cb)
-+    cb->pending = FALSE;
++    cb->refresh_id = 0;
++
++  /*  not in its image any more (deleted, kept by the undo history)  */
++  if (! gimp_item_is_attached (GIMP_ITEM (layer)))
++    return G_SOURCE_REMOVE;
++
++  g_object_ref (layer);
 +
 +  /*  only the framing may change: keep the layer's reduced effects  */
 +  gimp_drawable_invalidate_preview_layout (GIMP_DRAWABLE (layer));
@@ -4871,7 +4996,8 @@ index b4738e8..2cb3768 100644
 +    if (! cb)
 +      {
 +        cb = g_new0 (ContentBounds, 1);
-+        g_object_set_data_full (G_OBJECT (layer), CONTENT_BOUNDS_KEY, cb, g_free);
++        g_object_set_data_full (G_OBJECT (layer), CONTENT_BOUNDS_KEY, cb,
++                                (GDestroyNotify) content_bounds_free);
 +        g_signal_connect (layer, "update",
 +                          G_CALLBACK (content_bounds_update), NULL);
 +        /*  some layers (vector layers) redraw without « update »  */
@@ -4887,12 +5013,10 @@ index b4738e8..2cb3768 100644
 +    if (cb->computed && (! cb->stale || now - cb->time < G_USEC_PER_SEC))
 +      {
 +        /*  late bounds: render once more when they may be recomputed  */
-+        if (cb->stale && ! cb->pending)
-+          {
-+            cb->pending = TRUE;
-+            g_timeout_add_full (G_PRIORITY_LOW, 1100, content_bounds_refresh,
-+                                g_object_ref (layer), NULL);
-+          }
++        if (cb->stale && ! cb->refresh_id)
++          cb->refresh_id = g_timeout_add_full (G_PRIORITY_LOW, 1100,
++                                               content_bounds_refresh,
++                                               layer, NULL);
 +
 +        *x = cb->x; *y = cb->y; *w = cb->w; *h = cb->h;
 +        return cb->ok;
@@ -4930,7 +5054,7 @@ index b4738e8..2cb3768 100644
  static void
  gimp_view_renderer_drawable_render (GimpViewRenderer *renderer,
                                      GtkWidget        *widget)
-@@ -216,6 +458,37 @@ gimp_view_renderer_drawable_render (GimpViewRenderer *renderer,
+@@ -216,6 +475,37 @@ gimp_view_renderer_drawable_render (GimpViewRenderer *renderer,
        image_height = gimp_item_get_height (item);
      }
  
@@ -4968,7 +5092,7 @@ index b4738e8..2cb3768 100644
    gimp_viewable_calc_preview_size (image_width,
                                     image_height,
                                     renderer->width,
-@@ -279,6 +552,7 @@ gimp_view_renderer_drawable_render (GimpViewRenderer *renderer,
+@@ -279,6 +569,7 @@ gimp_view_renderer_drawable_render (GimpViewRenderer *renderer,
    dst_width  = MAX (dst_width,  1);
    dst_height = MAX (dst_height, 1);
  

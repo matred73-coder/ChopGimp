@@ -29,8 +29,10 @@ def main():
     player.set_property("uri", Gst.filename_to_uri(path))
     player.set_property("volume", max(0.0, min(4.0, volume)))
     loop = GLib.MainLoop()
+    stopped = [False]
 
     def stop(*_a):
+        stopped[0] = True
         player.set_state(Gst.State.NULL)
         loop.quit()
     signal.signal(signal.SIGTERM, stop)
@@ -42,17 +44,25 @@ def main():
     bus.connect("message::error", stop)
 
     if start < 0:
-        time.sleep(-start)
+        # par tranches : l'arrêt pendant le silence arrête vraiment
+        end = time.monotonic() - start
+        while not stopped[0] and time.monotonic() < end:
+            time.sleep(max(0.0, min(0.05, end - time.monotonic())))
         start = 0.0
+    if stopped[0]:
+        return 0
     player.set_state(Gst.State.PAUSED)
     player.get_state(5 * Gst.SECOND)
     if start > 0:
         player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
                            int(start * Gst.SECOND))
-    player.set_state(Gst.State.PLAYING)
     # GLib laisse passer les signaux toutes les 100 ms
     GLib.timeout_add(100, lambda: True)
-    loop.run()
+    if not stopped[0]:
+        player.set_state(Gst.State.PLAYING)
+    if not stopped[0]:
+        loop.run()
+    player.set_state(Gst.State.NULL)
     return 0
 
 

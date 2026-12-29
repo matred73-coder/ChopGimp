@@ -10,14 +10,24 @@
 import gi
 gi.require_version('Gimp', '3.0')
 from gi.repository import Gimp
+gi.require_version('Babl', '0.1')
+from gi.repository import Babl
 gi.require_version('Gegl', '0.4')
 from gi.repository import Gegl
 from gi.repository import GObject
 from gi.repository import GLib
+import struct
 import sys
 
 def N_(message): return message
 def _(message): return GLib.dgettext(None, message)
+
+
+def _to_srgb(color):
+    """Composantes sRGB (0-1) d'une GeglColor ; get_rgba() donne des valeurs linéaires,
+    plus sombres que la couleur affichée."""
+    data = color.get_bytes(Babl.format("R'G'B' double")).get_data()
+    return tuple(min(1.0, max(0.0, c)) for c in struct.unpack("3d", data))
 
 
 def _rgb_to_hsv(r, g, b):
@@ -91,8 +101,10 @@ def sample_average(procedure, run_mode, image, drawables, config, data):
             # Use selection bounds center
             success, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(image)
             if success and non_empty:
-                center_x = (x1 + x2) // 2
-                center_y = (y1 + y2) // 2
+                # la sélection est en coordonnées de l'image, les pixels du calque
+                offsets = drawable.get_offsets()
+                center_x = (x1 + x2) // 2 - offsets.offset_x
+                center_y = (y1 + y2) // 2 - offsets.offset_y
             else:
                 center_x = width // 2
                 center_y = height // 2
@@ -114,13 +126,12 @@ def sample_average(procedure, run_mode, image, drawables, config, data):
             Gimp.PDBStatusType.EXECUTION_ERROR,
             GLib.Error("Position d'echantillonnage hors de l'image."))
 
-    Gimp.context_push()
-
+    # Pas de context_push : la couleur de premier plan doit rester après la commande
     # Use Babl format for RGB
     try:
         # Sample the region and compute average
         total_r, total_g, total_b = 0.0, 0.0, 0.0
-        count = 0
+        weight = 0.0   # un pixel transparent n'a pas de couleur : pondéré par l'alpha
 
         # Read pixel by pixel using the drawable's sub_pixel methods via PDB
         pdb = Gimp.get_pdb()
@@ -138,20 +149,19 @@ def sample_average(procedure, run_mode, image, drawables, config, data):
                     color = result.index(1)
                     # GeglColor - extract RGB components
                     rgba = color.get_rgba()
-                    total_r += rgba.red
-                    total_g += rgba.green
-                    total_b += rgba.blue
-                    count += 1
+                    total_r += rgba.red * rgba.alpha
+                    total_g += rgba.green * rgba.alpha
+                    total_b += rgba.blue * rgba.alpha
+                    weight += rgba.alpha
 
-        if count == 0:
-            Gimp.context_pop()
+        if weight == 0:
             return procedure.new_return_values(
                 Gimp.PDBStatusType.EXECUTION_ERROR,
-                GLib.Error("Impossible de lire les pixels."))
+                GLib.Error("Aucune couleur à lire : la zone est transparente."))
 
-        avg_r = total_r / count
-        avg_g = total_g / count
-        avg_b = total_b / count
+        avg_r = total_r / weight
+        avg_g = total_g / weight
+        avg_b = total_b / weight
 
         # Set as foreground color
         fg_color = Gegl.Color.new("black")
@@ -159,31 +169,23 @@ def sample_average(procedure, run_mode, image, drawables, config, data):
         Gimp.context_set_foreground(fg_color)
 
         # Convert to 0-255 for display
-        r8 = int(round(avg_r * 255))
-        g8 = int(round(avg_g * 255))
-        b8 = int(round(avg_b * 255))
+        r8, g8, b8 = (int(round(c * 255)) for c in _to_srgb(fg_color))
 
         hex_color = f"#{r8:02X}{g8:02X}{b8:02X}"
         h, s, v = _rgb_to_hsv(r8, g8, b8)
 
-        # Copy HEX to clipboard via GIMP's built-in clipboard
-        pdb = Gimp.get_pdb()
-        try:
-            proc = pdb.lookup_procedure('gimp-edit-named-copy')
-            # Fallback: use GLib/GTK clipboard if available
-        except Exception:
-            pass
-
-        # Try GTK clipboard
-        try:
-            gi.require_version('Gtk', '3.0')
-            from gi.repository import Gtk
-            clipboard = Gtk.Clipboard.get_default(Gtk.gdk.Display.get_default())
-            if clipboard:
+        # Presse-papiers GTK (pas d'écran en mode non interactif)
+        copied = False
+        if run_mode == Gimp.RunMode.INTERACTIVE:
+            try:
+                gi.require_version('Gtk', '3.0')
+                from gi.repository import Gtk, Gdk
+                clipboard = Gtk.Clipboard.get_default(Gdk.Display.get_default())
                 clipboard.set_text(hex_color, -1)
                 clipboard.store()
-        except Exception:
-            pass  # Clipboard not available in non-interactive mode
+                copied = True
+            except Exception:
+                pass
 
         # Show results
         msg = (
@@ -193,18 +195,17 @@ def sample_average(procedure, run_mode, image, drawables, config, data):
             f"RGB : ({r8}, {g8}, {b8})\n"
             f"HSV : ({h}deg, {s}%, {v}%)\n"
             f"\n"
-            f"Couleur definie comme premier plan.\n"
-            f"Code HEX copie dans le presse-papiers."
+            f"Couleur définie comme premier plan."
         )
+        if copied:
+            msg += "\nCode HEX copié dans le presse-papiers."
         Gimp.message(msg)
 
     except Exception as e:
-        Gimp.context_pop()
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error(f"Erreur d'echantillonnage : {e}"))
+            GLib.Error(f"Erreur d'échantillonnage : {e}"))
 
-    Gimp.context_pop()
     Gimp.displays_flush()
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 

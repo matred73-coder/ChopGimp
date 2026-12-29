@@ -160,11 +160,28 @@ def read_rgb(drawable):
     return np.frombuffer(data, np.uint8).reshape(h, w, 4)
 
 
+def flatten_visible(image):
+    """Réduit la copie @image à ce qui est visible, à la taille du canevas.
+    → le calque (les calques masqués, qui pouvaient rester devant, sont ôtés)"""
+    if not any(l.get_visible() for l in image.get_layers()):
+        raise ValueError("Aucun calque visible.")
+    flat = image.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+    for l in image.get_layers():
+        if l.get_id() != flat.get_id():
+            image.remove_layer(l)
+    flat.resize_to_image_size()
+    return flat
+
+
 def resized_rgb(image_or_layer, size):
     """Copie aplatie redimensionnée à size×size → tableau HxWx4."""
     if isinstance(image_or_layer, Gimp.Image):
         tmp = image_or_layer.duplicate()
-        tmp.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        try:
+            flatten_visible(tmp)
+        except Exception:
+            tmp.delete()
+            raise
     else:
         layer = image_or_layer
         tmp = Gimp.Image.new(layer.get_width(), layer.get_height(), Gimp.ImageBaseType.RGB)
@@ -236,11 +253,13 @@ def select_subject(image, interactive):
         return err
     ch = Gimp.Channel.new(image, "Sujet", w, h, 100, Gegl.Color.new("black"))
     image.insert_channel(ch, None, 0)
-    buf = ch.get_buffer()
-    buf.set(Gegl.Rectangle.new(0, 0, w, h), "Y u8", data)
-    buf.flush()
-    image.select_item(Gimp.ChannelOps.REPLACE, ch)
-    image.remove_channel(ch)
+    try:
+        buf = ch.get_buffer()
+        buf.set(Gegl.Rectangle.new(0, 0, w, h), "Y u8", data)
+        buf.flush()
+        image.select_item(Gimp.ChannelOps.REPLACE, ch)
+    finally:
+        image.remove_channel(ch)
     return None
 
 
@@ -289,7 +308,7 @@ def upscale(image, factor, interactive):
     flat = image.duplicate()
     Gimp.progress_init("Agrandissement par l'IA…")
     try:
-        flat.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
+        flatten_visible(flat)
         # mémoire : images pleine taille en u8, calculs flottants par bandes
         src = read_rgb(flat.get_layers()[0])
         h, w = src.shape[:2]
@@ -448,6 +467,9 @@ class ChopGimpIA(Gimp.PlugIn):
             if name not in ("chopgimp-ia-denoise", "chopgimp-ia-models"):
                 return fail(procedure, "Le moteur d'IA (onnxruntime) est absent du paquet.")
         msg = None
+        if name in ("chopgimp-ia-select-subject", "chopgimp-ia-upscale") and \
+                not any(l.get_visible() for l in image.get_layers()):
+            return fail(procedure, "Aucun calque visible.")
         if name == "chopgimp-ia-models":
             models_dialog()
         elif name == "chopgimp-ia-select-subject":

@@ -10,23 +10,24 @@ Animation image par image (calques animés, clés, mouvement interpolé, lecture
 ---
  app/actions/animation-commands.c         |  174 ++
  app/actions/animation-commands.h         |   52 +
- app/core/chopgimp-animation-rig.c        | 2155 ++++++++++++++
+ app/core/chopgimp-animation-rig.c        | 2193 ++++++++++++++
  app/core/chopgimp-animation-rig.h        |  218 ++
- app/core/chopgimp-animation.c            | 2415 +++++++++++++++
- app/core/chopgimp-animation.h            |  320 ++
+ app/core/chopgimp-animation.c            | 2868 ++++++++++++++++++
+ app/core/chopgimp-animation.h            |  332 ++
+ app/core/gimpimage-duplicate.c           |    4 +
  app/core/gimpimage-merge.c               |  287 ++
  app/core/gimpimage-merge.h               |   10 +
  app/display/chopgimp-canvasonion.c       |  527 ++++
  app/display/chopgimp-canvasonion.h       |   23 +
- app/display/chopgimp-canvasrig.c         |  723 +++++
+ app/display/chopgimp-canvasrig.c         |  725 +++++
  app/display/chopgimp-canvasrig.h         |   24 +
  app/operations/chopgimp-operationbones.c |  416 +++
  app/operations/chopgimp-operationbones.h |   25 +
- app/tools/chopgimp-animtool.c            | 1140 +++++++
+ app/tools/chopgimp-animtool.c            | 1161 +++++++
  app/tools/chopgimp-animtool.h            |   14 +
- app/widgets/chopgimp-timeline.c          | 3429 ++++++++++++++++++++++
+ app/widgets/chopgimp-timeline.c          | 3494 ++++++++++++++++++++++
  app/widgets/chopgimp-timeline.h          |   26 +
- 18 files changed, 11978 insertions(+)
+ 19 files changed, 12573 insertions(+)
  create mode 100644 app/actions/animation-commands.c
  create mode 100644 app/actions/animation-commands.h
  create mode 100644 app/core/chopgimp-animation-rig.c
@@ -284,10 +285,10 @@ index 0000000..b5adcd7
 +                               gpointer    data);
 diff --git a/app/core/chopgimp-animation-rig.c b/app/core/chopgimp-animation-rig.c
 new file mode 100644
-index 0000000..36d6c4d
+index 0000000..e44fba3
 --- /dev/null
 +++ b/app/core/chopgimp-animation-rig.c
-@@ -0,0 +1,2155 @@
+@@ -0,0 +1,2193 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -355,6 +356,7 @@ index 0000000..36d6c4d
 +
 +#define TWEEN_NAME  "Mouvement (animation)"
 +#define BONES_NAME  "Os (animation)"
++#define OPACITY_KEY "chopgimp-opacity-before-motion"
 +#define MAX_DEPTH   16
 +
 +
@@ -1045,6 +1047,30 @@ index 0000000..36d6c4d
 +          t = moves ? matrix_string (&m) : g_strdup ("");
 +          set_filter_string (tween, "transform", t);
 +          g_free (t);
++        }
++    }
++
++  /*  the opacity the layer had before its motion comes back with its
++   *  place when the last key goes (« Annuler », or the key removed)
++   */
++  if (chopgimp_anim_is_tweened (layer))
++    {
++      if (! g_object_get_data (G_OBJECT (layer), OPACITY_KEY))
++        {
++          gdouble *before = g_new (gdouble, 1);
++
++          *before = gimp_layer_get_opacity (layer);
++          g_object_set_data_full (G_OBJECT (layer), OPACITY_KEY, before, g_free);
++        }
++    }
++  else
++    {
++      gdouble *before = g_object_get_data (G_OBJECT (layer), OPACITY_KEY);
++
++      if (before)
++        {
++          k.opacity = *before;
++          g_object_set_data (G_OBJECT (layer), OPACITY_KEY, NULL);
 +        }
 +    }
 +
@@ -2215,6 +2241,11 @@ index 0000000..36d6c4d
 +            g_array_remove_index (keys, i);
 +        }
 +      g_array_sort (keys, fx_compare);
++      /*  two keys on one frame: the later one wins (the sort is stable)  */
++      for (gint i = (gint) keys->len - 2; i >= 0; i--)
++        if (! fx_compare (&g_array_index (keys, ChopGimpFxKey, i),
++                          &g_array_index (keys, ChopGimpFxKey, i + 1)))
++          g_array_remove_index (keys, i);
 +      fx_store (layer, keys);
 +      g_array_unref (keys);
 +    }
@@ -2232,6 +2263,10 @@ index 0000000..36d6c4d
 +            g_array_remove_index (keys, i);
 +        }
 +      g_array_sort (keys, switch_compare);
++      for (gint i = (gint) keys->len - 2; i >= 0; i--)
++        if (! switch_compare (&g_array_index (keys, ChopGimpSwitchKey, i),
++                              &g_array_index (keys, ChopGimpSwitchKey, i + 1)))
++          g_array_remove_index (keys, i);
 +      switch_store (layer, keys);
 +      g_array_unref (keys);
 +    }
@@ -2260,6 +2295,10 @@ index 0000000..36d6c4d
 +        g_array_remove_index (keys, i);
 +    }
 +  g_array_sort (keys, camera_compare);
++  for (gint i = (gint) keys->len - 2; i >= 0; i--)
++    if (! camera_compare (&g_array_index (keys, ChopGimpCameraKey, i),
++                          &g_array_index (keys, ChopGimpCameraKey, i + 1)))
++      g_array_remove_index (keys, i);
 +  chopgimp_camera_set (image, w, h, keys, _("Déplacer les clés"));
 +  g_array_unref (keys);
 +}
@@ -2669,10 +2708,10 @@ index 0000000..44f0676
 +void            chopgimp_sound_stop         (GimpImage            *image);
 diff --git a/app/core/chopgimp-animation.c b/app/core/chopgimp-animation.c
 new file mode 100644
-index 0000000..c67e4c9
+index 0000000..a908399
 --- /dev/null
 +++ b/app/core/chopgimp-animation.c
-@@ -0,0 +1,2415 @@
+@@ -0,0 +1,2868 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -2703,6 +2742,7 @@ index 0000000..c67e4c9
 +#include <gegl.h>
 +
 +#include "libgimpbase/gimpbase.h"
++#include "libgimpmath/gimpmath.h"
 +
 +#include "core-types.h"
 +
@@ -2730,6 +2770,8 @@ index 0000000..c67e4c9
 +
 +#define FRAME_KEY   "chopgimp-anim-frame"
 +#define PLAYER_KEY  "chopgimp-anim-player"
++#define UNDO_KEY    "chopgimp-anim-undo-watched"
++#define RECT_KEY    "chopgimp-anim-applied-rect"
 +
 +
 +/*  ─── notifier ─────────────────────────────────────────────────────── */
@@ -2785,9 +2827,29 @@ index 0000000..c67e4c9
 +    g_signal_emit (notifier_, notifier_signals[sig], 0, __VA_ARGS__);    \
 +  } G_STMT_END
 +
++/*  undo / redo of keys: the layers show again what the frame should.  The
++ *  timeline does it too, but only for its image and while it is open
++ */
++static void
++anim_undo_event (GimpImage     *image,
++                 GimpUndoEvent  event,
++                 GimpUndo      *undo,
++                 gpointer       data)
++{
++  if (event == GIMP_UNDO_EVENT_UNDO || event == GIMP_UNDO_EVENT_REDO)
++    chopgimp_anim_set_frame (image, chopgimp_anim_get_frame (image));
++}
++
 +static void
 +anim_changed (GimpImage *image)
 +{
++  if (! g_object_get_data (G_OBJECT (image), UNDO_KEY))
++    {
++      g_object_set_data (G_OBJECT (image), UNDO_KEY, GINT_TO_POINTER (TRUE));
++      g_signal_connect (image, "undo-event",
++                        G_CALLBACK (anim_undo_event), NULL);
++    }
++
 +  ANIM_EMIT (CHANGED, image);
 +}
 +
@@ -2872,7 +2934,8 @@ index 0000000..c67e4c9
 +    {
 +      guint32  len;
 +      const gchar   *raw_text = gimp_parasite_get_data (p, &len);
-+      gchar   *text = g_strndup (raw_text, len);
++      /*  no data at all in a damaged file  */
++      gchar   *text = raw_text ? g_strndup (raw_text, len) : g_strdup ("");
 +      gchar  **kv   = g_strsplit_set (text, " \n", -1);
 +
 +      for (gint i = 0; kv[i]; i++)
@@ -3188,8 +3251,20 @@ index 0000000..c67e4c9
 +    {
 +      if (chopgimp_switch_is (l->data))
 +        chopgimp_switch_apply (l->data, frame);
++      /*  a layer that is not tweened (any more, once its first key is
++       *  undone) goes back to its place: nothing to do for the others
++       */
++      chopgimp_rig_apply (l->data, frame);
 +      if (chopgimp_anim_is_tweened (l->data))
-+        chopgimp_rig_apply (l->data, frame);
++        {
++          /*  for chopgimp_anim_image_transform()  */
++          GeglRectangle *rect = g_new (GeglRectangle, 1);
++
++          gimp_item_get_offset (l->data, &rect->x, &rect->y);
++          rect->width  = gimp_item_get_width  (l->data);
++          rect->height = gimp_item_get_height (l->data);
++          g_object_set_data_full (G_OBJECT (l->data), RECT_KEY, rect, g_free);
++        }
 +      if (chopgimp_fx_has (l->data))
 +        chopgimp_fx_apply (l->data, frame);
 +    }
@@ -3497,14 +3572,14 @@ index 0000000..c67e4c9
 +  Shift *sh = data;
 +
 +  /*  @from is the current frame: its key is held longer (insert) or
-+   *  shorter (remove); the keys after it move
++   *  shorter (remove); the keys after it move.  Removing the only frame
++   *  of a key: the next one takes its place (the later key wins when two
++   *  keys come on one frame), it is not the next drawing that goes
 +   */
 +  if (f <= sh->from)
 +    return f;
-+  if (sh->delta < 0 && f <= sh->from - sh->delta)
-+    return -1;
 +
-+  return f + sh->delta;
++  return MAX (f + sh->delta, sh->from);
 +}
 +
 +void
@@ -4138,6 +4213,343 @@ index 0000000..c67e4c9
 +}
 +
 +
++/*  ─── operations on the whole image ────────────────────────────────── */
++
++/*  the motion of @layer after the image went through @m (without
++ *  perspective); the layer itself has already been transformed
++ */
++static void
++tween_transform (GimpLayer         *layer,
++                 const GimpMatrix3 *m)
++{
++  GPtrArray     *header = g_ptr_array_new_with_free_func (g_free);
++  gdouble        px, py;
++  GArray        *keys   = tween_parse (layer, &px, &py, header);
++  GeglRectangle *before = g_object_get_data (G_OBJECT (layer), RECT_KEY);
++  const gdouble  a      = m->coeff[0][0], c = m->coeff[0][1];
++  const gdouble  b      = m->coeff[1][0], d = m->coeff[1][1];
++  const gdouble  w      = gimp_item_get_width  (GIMP_ITEM (layer));
++  const gdouble  h      = gimp_item_get_height (GIMP_ITEM (layer));
++  const gdouble  adet   = fabs (a) * fabs (d) - fabs (b) * fabs (c);
++  const gboolean flip   = (a * d - b * c) < 0.0;
++  const gboolean swap   = fabs (a) < 1e-9 && fabs (d) < 1e-9;
++  const gdouble  turn   = atan2 (b, a) * 180.0 / G_PI;
++  gboolean       orient = FALSE;
++  gdouble        dx     = 0.0;
++  gdouble        dy     = 0.0;
++
++  /*  the pivot and the bones are relative to the layer's corner: the
++   *  corner of the transformed layer, from its size before (which its
++   *  size now gives, except when turned by 45°)
++   */
++  if (fabs (adet) > 1e-6)
++    {
++      gdouble ow = (w * fabs (d) - h * fabs (c)) / adet;
++      gdouble oh = (h * fabs (a) - w * fabs (b)) / adet;
++
++      dx = - (MIN (0.0, a * ow) + MIN (0.0, c * oh));
++      dy = - (MIN (0.0, b * ow) + MIN (0.0, d * oh));
++    }
++
++  /*  moved only, but the layer was cut at the edges of the image (or
++   *  extended to them): its corner is there
++   */
++  if (before && a == 1.0 && d == 1.0 && b == 0.0 && c == 0.0)
++    {
++      gint ox, oy;
++
++      gimp_item_get_offset (GIMP_ITEM (layer), &ox, &oy);
++      dx = dy = 0.0;
++      if (ox == 0 && before->width != (gint) w)
++        dx = before->x + m->coeff[0][2];
++      if (oy == 0 && before->height != (gint) h)
++        dy = before->y + m->coeff[1][2];
++    }
++
++#define TO_LAYER(x, y)                     \
++  G_STMT_START {                           \
++    gdouble x_ = (x), y_ = (y);            \
++    (x) = a * x_ + c * y_ + dx;            \
++    (y) = b * x_ + d * y_ + dy;            \
++  } G_STMT_END
++#define TO_VECTOR(x, y)                    \
++  G_STMT_START {                           \
++    gdouble x_ = (x), y_ = (y);            \
++    (x) = a * x_ + c * y_;                 \
++    (y) = b * x_ + d * y_;                 \
++  } G_STMT_END
++
++  TO_LAYER (px, py);
++
++  for (guint i = 0; i < header->len; i++)
++    {
++      gchar **w_ = g_strsplit (header->pdata[i], " ", -1);
++
++      if (! g_strcmp0 (w_[0], "path") && w_[1] && w_[2])
++        orient = atoi (w_[2]) != 0;
++
++      if (! g_strcmp0 (w_[0], "bones") && w_[1])
++        {
++          GString *s = g_string_new ("bones ");
++
++          g_string_append (s, w_[1]);
++          for (gint k = 2; w_[k] && w_[k + 1]; k += 2)
++            {
++              gdouble x = g_ascii_strtod (w_[k], NULL);
++              gdouble y = g_ascii_strtod (w_[k + 1], NULL);
++
++              TO_LAYER (x, y);
++              g_string_append_c (s, ' ');
++              append_d (s, "%.2f", x);
++              g_string_append_c (s, ' ');
++              append_d (s, "%.2f", y);
++            }
++
++          g_free (header->pdata[i]);
++          header->pdata[i] = g_string_free (s, FALSE);
++        }
++
++      g_strfreev (w_);
++    }
++
++  for (guint i = 0; i < keys->len; i++)
++    {
++      ChopGimpTweenKey *k = &g_array_index (keys, ChopGimpTweenKey, i);
++
++      TO_VECTOR (k->x, k->y);
++      TO_VECTOR (k->tin[0], k->tin[1]);
++      TO_VECTOR (k->tout[0], k->tout[1]);
++
++      if (flip)
++        {
++          k->rotation = - k->rotation;
++          for (gint j = 0; j < k->n_joints; j++)
++            k->joints[j] = - k->joints[j];
++        }
++
++      /*  the path turned too: not twice  */
++      if (orient)
++        k->rotation -= turn;
++
++      if (swap)
++        {
++          gdouble sx = k->sx;
++
++          k->sx = k->sy;
++          k->sy = sx;
++        }
++    }
++
++#undef TO_LAYER
++#undef TO_VECTOR
++
++  tween_store (layer, keys, px, py, header, TRUE);
++
++  g_array_unref (keys);
++  g_ptr_array_unref (header);
++}
++
++/*  the motion and the camera follow an operation of the whole image (old
++ *  image coordinates → new ones); called once the layers have been
++ *  transformed, in the undo group of the operation
++ */
++void
++chopgimp_anim_image_transform (GimpImage         *image,
++                               const GimpMatrix3 *matrix)
++{
++  const GimpMatrix3 *m = matrix;
++  GList             *all;
++  GArray            *camera;
++  gint               w, h;
++
++  g_return_if_fail (GIMP_IS_IMAGE (image));
++  g_return_if_fail (matrix != NULL);
++
++  if (fabs (m->coeff[2][0]) < 1e-9 && fabs (m->coeff[2][1]) < 1e-9)
++    {
++      all = gimp_image_get_layer_list (image);
++      for (GList *l = all; l; l = l->next)
++        if (chopgimp_anim_is_tweened (l->data))
++          tween_transform (l->data, m);
++      g_list_free (all);
++
++      if (chopgimp_camera_get (image, &w, &h, &camera))
++        {
++          gdouble  sx   = hypot (m->coeff[0][0], m->coeff[1][0]);
++          gdouble  sy   = hypot (m->coeff[0][1], m->coeff[1][1]);
++          gdouble  cw   = w * sx;
++          gdouble  ch   = h * sy;
++          gboolean flip = (m->coeff[0][0] * m->coeff[1][1] -
++                           m->coeff[0][1] * m->coeff[1][0]) < 0.0;
++
++          /*  a quarter turn: the film turns with the image  */
++          if (fabs (m->coeff[0][0]) < 1e-9 && fabs (m->coeff[1][1]) < 1e-9)
++            {
++              cw = h * sy;
++              ch = w * sx;
++            }
++
++          for (guint i = 0; i < camera->len; i++)
++            {
++              ChopGimpCameraKey *k = &g_array_index (camera, ChopGimpCameraKey, i);
++              gdouble            x, y;
++
++              gimp_matrix3_transform_point (m, k->cx, k->cy, &x, &y);
++              k->cx = x;
++              k->cy = y;
++              if (flip)
++                k->rotation = - k->rotation;
++            }
++
++          chopgimp_camera_set (image, (gint) rint (cw), (gint) rint (ch), camera,
++                               _("Caméra"));
++        }
++      g_array_unref (camera);
++    }
++
++  /*  the filters are in layer coordinates: again, even when nothing else
++   *  changed
++   */
++  if (chopgimp_anim_has_animation (image))
++    {
++      anim_apply_frame (image, chopgimp_anim_get_frame (image));
++      anim_changed (image);
++    }
++}
++
++static GimpTattoo
++duplicated_tattoo (GHashTable *map,
++                   const gchar *text)
++{
++  gpointer key = GUINT_TO_POINTER ((guint) strtoul (text, NULL, 10));
++
++  return GPOINTER_TO_UINT (g_hash_table_lookup (map, key));
++}
++
++/*  @copy is a duplicate of @image, its layers and paths have new tattoos:
++ *  the parents, paths, substitutions and the pinned onion skin, which are
++ *  known by their tattoo, refer to those of the copy
++ */
++void
++chopgimp_anim_image_duplicated (GimpImage *image,
++                                GimpImage *copy)
++{
++  GList      *from = gimp_image_get_layer_list (image);
++  GList      *to   = gimp_image_get_layer_list (copy);
++  GHashTable *layers;
++  GHashTable *paths;
++
++  g_return_if_fail (GIMP_IS_IMAGE (image));
++  g_return_if_fail (GIMP_IS_IMAGE (copy));
++
++  if (! chopgimp_anim_has_animation (copy) ||
++      g_list_length (from) != g_list_length (to))
++    {
++      g_list_free (from);
++      g_list_free (to);
++      return;
++    }
++
++  layers = g_hash_table_new (NULL, NULL);
++  paths  = g_hash_table_new (NULL, NULL);
++
++  for (GList *f = from, *t = to; f && t; f = f->next, t = t->next)
++    g_hash_table_insert (layers,
++                         GUINT_TO_POINTER (gimp_item_get_tattoo (f->data)),
++                         GUINT_TO_POINTER (gimp_item_get_tattoo (t->data)));
++
++  /*  the paths may be in another order, their names are unique  */
++  for (GList *f = gimp_image_get_path_iter (image); f; f = f->next)
++    {
++      GimpPath *path = gimp_image_get_path_by_name (copy, gimp_object_get_name (f->data));
++
++      if (path)
++        g_hash_table_insert (paths,
++                             GUINT_TO_POINTER (gimp_item_get_tattoo (f->data)),
++                             GUINT_TO_POINTER (gimp_item_get_tattoo (GIMP_ITEM (path))));
++    }
++
++  for (GList *t = to; t; t = t->next)
++    {
++      GimpLayer *layer = t->data;
++
++      if (chopgimp_anim_is_tweened (layer))
++        {
++          GPtrArray *header = g_ptr_array_new_with_free_func (g_free);
++          gdouble    px, py;
++          GArray    *keys   = tween_parse (layer, &px, &py, header);
++
++          for (guint i = 0; i < header->len; i++)
++            {
++              gchar **w = g_strsplit (header->pdata[i], " ", 3);
++
++              if (w[0] && w[1] &&
++                  (! strcmp (w[0], "parent") || ! strcmp (w[0], "path")))
++                {
++                  GimpTattoo tattoo = duplicated_tattoo (w[0][2] == 'r' ? layers : paths, w[1]);
++
++                  g_free (header->pdata[i]);
++                  header->pdata[i] = g_strdup_printf ("%s %u %s", w[0], tattoo,
++                                                      w[2] ? w[2] : "");
++                }
++              g_strfreev (w);
++            }
++
++          tween_store (layer, keys, px, py, header, FALSE);
++          g_array_unref (keys);
++          g_ptr_array_unref (header);
++        }
++
++      if (chopgimp_switch_is (layer))
++        {
++          gchar   *text  = item_parasite_text (GIMP_ITEM (layer), CHOPGIMP_ANIM_SWITCH_PARASITE);
++          gchar  **lines = g_strsplit (text ? text : "", "\n", -1);
++          GString *s     = g_string_new (NULL);
++
++          for (gint i = 0; lines[i] && (*lines[i] || lines[i + 1]); i++)
++            {
++              gint    frame;
++              guint32 tattoo;
++
++              if (sscanf (lines[i], "%d %u", &frame, &tattoo) == 2)
++                g_string_append_printf (s, "%d %u\n", frame,
++                                        GPOINTER_TO_UINT (g_hash_table_lookup (layers,
++                                                                               GUINT_TO_POINTER (tattoo))));
++              else
++                g_string_append_printf (s, "%s\n", lines[i]);
++            }
++
++          item_parasite_set (GIMP_ITEM (layer), CHOPGIMP_ANIM_SWITCH_PARASITE, s->str, FALSE);
++          g_string_free (s, TRUE);
++          g_strfreev (lines);
++          g_free (text);
++        }
++    }
++
++  {
++    ChopGimpAnimSettings s;
++
++    chopgimp_anim_get_settings (copy, &s);
++    if (s.onion_ref)
++      {
++        s.onion_ref = GPOINTER_TO_INT (g_hash_table_lookup (layers,
++                                                            GINT_TO_POINTER (s.onion_ref)));
++        chopgimp_anim_set_settings (copy, &s);
++      }
++  }
++
++  g_hash_table_unref (layers);
++  g_hash_table_unref (paths);
++  g_list_free (from);
++  g_list_free (to);
++
++  /*  the copy shows the same frame  */
++  g_object_set_data (G_OBJECT (copy), FRAME_KEY,
++                     GINT_TO_POINTER (chopgimp_anim_get_frame (image) + 1));
++  anim_apply_frame (copy, chopgimp_anim_get_frame (copy));
++}
++
++
 +/*  ─── key types (B5) ───────────────────────────────────────────────── */
 +
 +ChopGimpKeyType
@@ -4170,57 +4582,17 @@ index 0000000..c67e4c9
 +
 +/*  ─── frame operations (A6, B4, B6, B17) ───────────────────────────── */
 +
-+void
-+chopgimp_anim_remap_all (GimpImage        *image,
-+                         GList            *groups,
-+                         ChopGimpFrameMap  map,
-+                         gpointer          data)
++/*  the motion, effects and substitutions of @groups follow the frames;
++ *  without a choice of layers: those of every layer, and the camera
++ */
++static void
++anim_remap_motion (GimpImage        *image,
++                   GList            *groups,
++                   ChopGimpFrameMap  map,
++                   gpointer          data)
 +{
-+  GList *own = groups ? NULL : chopgimp_anim_get_layers (image);
-+  GList *all;
++  GList *all = gimp_image_get_layer_list (image);
 +
-+  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Déplacer les images"));
-+
-+  for (GList *g = groups ? groups : own; g; g = g->next)
-+    {
-+      GList *keys = chopgimp_anim_get_keys (g->data);
-+      GList *drop = NULL;
-+
-+      for (GList *k = keys; k; k = k->next)
-+        {
-+          gint f = map (chopgimp_anim_key_get_start (k->data), data);
-+
-+          if (f < 0)
-+            drop = g_list_prepend (drop, k->data);
-+          else
-+            key_set_start (k->data, f, TRUE);
-+        }
-+
-+      /*  two keys on one frame: the upper one stays  */
-+      for (GList *k = keys; k; k = k->next)
-+        if (! g_list_find (drop, k->data))
-+          for (GList *o = k->next; o; o = o->next)
-+            if (! g_list_find (drop, o->data) &&
-+                chopgimp_anim_key_get_start (o->data) == chopgimp_anim_key_get_start (k->data))
-+              {
-+                gpointer lower = gimp_item_get_index (o->data) > gimp_item_get_index (k->data) ?
-+                                 o->data : k->data;
-+
-+                if (! g_list_find (drop, lower))
-+                  drop = g_list_prepend (drop, lower);
-+              }
-+
-+      for (GList *d = drop; d; d = d->next)
-+        gimp_image_remove_layer (image, d->data, TRUE, NULL);
-+
-+      g_list_free (drop);
-+      g_list_free (keys);
-+    }
-+
-+  /*  without a choice of layers: the motion, effects, substitutions and
-+   *  camera follow
-+   */
-+  all = gimp_image_get_layer_list (image);
 +  for (GList *l = all; l; l = l->next)
 +    {
 +      gboolean chosen = ! groups || g_list_find (groups, l->data);
@@ -4232,6 +4604,77 @@ index 0000000..c67e4c9
 +
 +  if (! groups)
 +    chopgimp_camera_remap (image, map, data);
++}
++
++/*  the start of the keys of a sorted list (as they are now)  */
++static GArray *
++anim_key_starts (GList *keys)
++{
++  GArray *starts = g_array_new (FALSE, FALSE, sizeof (gint));
++
++  for (GList *k = keys; k; k = k->next)
++    {
++      gint start = chopgimp_anim_key_get_start (k->data);
++
++      g_array_append_val (starts, start);
++    }
++
++  return starts;
++}
++
++void
++chopgimp_anim_remap_all (GimpImage        *image,
++                         GList            *groups,
++                         ChopGimpFrameMap  map,
++                         gpointer          data)
++{
++  GList *own = groups ? NULL : chopgimp_anim_get_layers (image);
++
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Déplacer les images"));
++
++  for (GList *g = groups ? groups : own; g; g = g->next)
++    {
++      GList  *keys   = chopgimp_anim_get_keys (g->data);
++      GArray *starts = anim_key_starts (keys);
++      GArray *frames = g_array_new (FALSE, FALSE, sizeof (gint));
++      GList  *drop   = NULL;
++      guint   i      = 0;
++
++      for (GList *k = keys; k; k = k->next, i++)
++        {
++          gint f = map (g_array_index (starts, gint, i), data);
++
++          g_array_append_val (frames, f);
++          if (f < 0)
++            drop = g_list_prepend (drop, k->data);
++          else
++            key_set_start (k->data, f, TRUE);
++        }
++
++      /*  two keys brought on one frame: the later one stays, as for the
++       *  motion keys
++       */
++      i = 0;
++      for (GList *k = keys; k; k = k->next, i++)
++        for (guint o = i + 1; o < frames->len; o++)
++          if (g_array_index (frames, gint, i) >= 0 &&
++              g_array_index (frames, gint, i) == g_array_index (frames, gint, o) &&
++              g_array_index (starts, gint, i) != g_array_index (starts, gint, o))
++            {
++              drop = g_list_prepend (drop, k->data);
++              break;
++            }
++
++      for (GList *d = drop; d; d = d->next)
++        gimp_image_remove_layer (image, d->data, TRUE, NULL);
++
++      g_list_free (drop);
++      g_list_free (keys);
++      g_array_unref (starts);
++      g_array_unref (frames);
++    }
++
++  anim_remap_motion (image, groups, map, data);
 +
 +  gimp_image_undo_group_end (image);
 +  g_list_free (own);
@@ -4310,6 +4753,21 @@ index 0000000..c67e4c9
 +  g_list_free (own);
 +}
 +
++/*  the last frame, at most @end, where the key @i is shown  */
++static gint
++key_last_frame (GArray *starts,
++                guint   i,
++                gint    end)
++{
++  gint s = g_array_index (starts, gint, i);
++
++  for (guint n = i + 1; n < starts->len; n++)
++    if (g_array_index (starts, gint, n) > s)
++      return MIN (g_array_index (starts, gint, n) - 1, end);
++
++  return end;
++}
++
 +static gint
 +map_reverse (gint     f,
 +             gpointer data)
@@ -4325,9 +4783,39 @@ index 0000000..c67e4c9
 +                       gint       start,
 +                       gint       end)
 +{
-+  gint r[2] = { start, end };
++  gint   r[2] = { start, end };
++  GList *own  = groups ? NULL : chopgimp_anim_get_layers (image);
 +
-+  chopgimp_anim_remap_all (image, groups, map_reverse, r);
++  gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_MISC, _("Inverser les images"));
++
++  /*  a drawing is a span, not a point: the reversed one starts where the
++   *  original ended (the next key, or the end of the range), so each keeps
++   *  its duration
++   */
++  for (GList *g = groups ? groups : own; g; g = g->next)
++    {
++      GList  *keys   = chopgimp_anim_get_keys (g->data);
++      GArray *starts = anim_key_starts (keys);
++      guint   i      = 0;
++
++      for (GList *k = keys; k; k = k->next, i++)
++        {
++          gint s = g_array_index (starts, gint, i);
++
++          if (s >= start && s <= end)
++            key_set_start (k->data, start + end - key_last_frame (starts, i, end), TRUE);
++        }
++
++      g_array_unref (starts);
++      g_list_free (keys);
++    }
++
++  anim_remap_motion (image, groups, map_reverse, r);
++
++  gimp_image_undo_group_end (image);
++  g_list_free (own);
++
++  chopgimp_anim_refresh (image);
 +}
 +
 +/*  the keys of start…end copied @times after the range (each copy
@@ -4355,7 +4843,9 @@ index 0000000..c67e4c9
 +
 +  for (GList *g = groups ? groups : own; g; g = g->next)
 +    {
-+      GList *keys = chopgimp_anim_get_keys (g->data);
++      GList  *keys   = chopgimp_anim_get_keys (g->data);
++      GArray *starts = anim_key_starts (keys);
++      guint   i;
 +
 +      /*  make room after the range  */
 +      for (GList *k = keys; k; k = k->next)
@@ -4367,15 +4857,16 @@ index 0000000..c67e4c9
 +        }
 +
 +      for (gint t = 1; t <= times; t++)
-+        for (GList *k = keys; k; k = k->next)
++        for (GList *k = (i = 0, keys); k; k = k->next, i++)
 +          {
-+            gint s = chopgimp_anim_key_get_start (k->data);
++            gint s = g_array_index (starts, gint, i);
 +
 +            if (s >= start && s <= end)
 +              {
 +                GimpLayer *dup = GIMP_LAYER (gimp_item_duplicate (GIMP_ITEM (k->data),
 +                                                                  G_TYPE_FROM_INSTANCE (k->data)));
-+                gint       off = (pingpong && (t % 2)) ? (end - s) : (s - start);
++                gint       off = (pingpong && (t % 2)) ?
++                                   (end - key_last_frame (starts, i, end)) : (s - start);
 +                gint       f   = start + t * len + off;
 +                gchar     *name = g_strdup_printf (_("Image %d"), f + 1);
 +
@@ -4386,6 +4877,7 @@ index 0000000..c67e4c9
 +              }
 +          }
 +
++      g_array_unref (starts);
 +      g_list_free (keys);
 +    }
 +
@@ -4467,7 +4959,7 @@ index 0000000..c67e4c9
 +    {
 +      guint32  len;
 +      const gchar   *raw_text = gimp_parasite_get_data (p, &len);
-+      gchar   *text  = g_strndup (raw_text, len);
++      gchar   *text  = raw_text ? g_strndup (raw_text, len) : g_strdup ("");
 +      gchar  **lines = g_strsplit (text, "\n", -1);
 +
 +      for (gint i = 0; lines[i]; i++)
@@ -5090,10 +5582,10 @@ index 0000000..c67e4c9
 +}
 diff --git a/app/core/chopgimp-animation.h b/app/core/chopgimp-animation.h
 new file mode 100644
-index 0000000..dea45c9
+index 0000000..a51bbdb
 --- /dev/null
 +++ b/app/core/chopgimp-animation.h
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,332 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5324,6 +5816,18 @@ index 0000000..dea45c9
 +/*  re-applies the motion of every layer at the current frame  */
 +void            chopgimp_anim_refresh           (GimpImage            *image);
 +
++/*  the motion and the camera follow an operation of the whole image (crop,
++ *  resize, scale, rotate, flip); called by chopgimp_image_overlays_transform()
++ */
++void            chopgimp_anim_image_transform   (GimpImage            *image,
++                                                 const GimpMatrix3    *matrix);
++/*  @copy is a duplicate of @image: the links between its layers (parents,
++ *  paths, substitutions) refer to its own ones; to call at the end of
++ *  gimp_image_duplicate(), before the undo is enabled
++ */
++void            chopgimp_anim_image_duplicated  (GimpImage            *image,
++                                                 GimpImage            *copy);
++
 +/*  key types (B5)  */
 +ChopGimpKeyType chopgimp_anim_key_get_type      (GimpLayer            *key);
 +void            chopgimp_anim_key_set_type      (GimpImage            *image,
@@ -5414,6 +5918,28 @@ index 0000000..dea45c9
 +/*  « frame-rendered » (image, frame) is emitted during playback once the
 + *  projection of the frame is drawn
 + */
+diff --git a/app/core/gimpimage-duplicate.c b/app/core/gimpimage-duplicate.c
+index 2275b30..9ab58c9 100644
+--- a/app/core/gimpimage-duplicate.c
++++ b/app/core/gimpimage-duplicate.c
+@@ -34,6 +34,7 @@
+ #include "gimpimage.h"
+ #include "gimpimage-color-profile.h"
+ #include "gimpimage-colormap.h"
++#include "chopgimp-animation.h"
+ #include "gimpimage-duplicate.h"
+ #include "gimpimage-grid.h"
+ #include "gimpimage-guides.h"
+@@ -168,6 +169,9 @@ gimp_image_duplicate (GimpImage *image)
+   /*  Copy the quick mask info  */
+   gimp_image_duplicate_quick_mask (image, new_image);
+ 
++  /*  4.5.13: the animation data name the layers by their tattoos  */
++  chopgimp_anim_image_duplicated (image, new_image);
++
+   gimp_image_undo_enable (new_image);
+ 
+   /*  Explicitly mark image as dirty, so that its dirty time is set  */
 diff --git a/app/core/gimpimage-merge.c b/app/core/gimpimage-merge.c
 index cbe24a8..b093491 100644
 --- a/app/core/gimpimage-merge.c
@@ -6303,10 +6829,10 @@ index 0000000..e2aa24b
 +void   chopgimp_canvas_onion_add (GimpDisplayShell *shell);
 diff --git a/app/display/chopgimp-canvasrig.c b/app/display/chopgimp-canvasrig.c
 new file mode 100644
-index 0000000..ec3e345
+index 0000000..beeb7f6
 --- /dev/null
 +++ b/app/display/chopgimp-canvasrig.c
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,725 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -6823,6 +7349,8 @@ index 0000000..ec3e345
 +  if (image)
 +    {
 +      g_signal_connect_object (image, "dirty", G_CALLBACK (rig_image_dirty), rig, 0);
++      /*  « Annuler » emits « clean »  */
++      g_signal_connect_object (image, "clean", G_CALLBACK (rig_image_dirty), rig, 0);
 +      ref = g_new0 (GWeakRef, 1);
 +      g_weak_ref_init (ref, image);
 +      g_object_set_data_full (G_OBJECT (rig), "chopgimp-image", ref, rig_weak_ref_free);
@@ -7515,10 +8043,10 @@ index 0000000..b3b5ffd
 +GType chopgimp_operation_bones_get_type (void);
 diff --git a/app/tools/chopgimp-animtool.c b/app/tools/chopgimp-animtool.c
 new file mode 100644
-index 0000000..fa97238
+index 0000000..d71c4df
 --- /dev/null
 +++ b/app/tools/chopgimp-animtool.c
-@@ -0,0 +1,1140 @@
+@@ -0,0 +1,1161 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -7849,13 +8377,22 @@ index 0000000..fa97238
 +  return found;
 +}
 +
++/*  the only place that changes at->layer: one weak pointer at a time  */
++static void
++set_layer (GimpAnimTool *at,
++           GimpLayer    *layer)
++{
++  g_set_weak_pointer (&at->layer, layer);
++}
++
 +static GimpLayer *
 +current_layer (GimpAnimTool *at,
 +               GimpImage    *image)
 +{
 +  GList *sel = gimp_image_get_selected_layers (image);
 +
-+  if (at->layer && gimp_item_is_attached (GIMP_ITEM (at->layer)))
++  if (at->layer && gimp_item_is_attached (GIMP_ITEM (at->layer)) &&
++      gimp_item_get_image (GIMP_ITEM (at->layer)) == image)
 +    return at->layer;
 +
 +  return sel && ! chopgimp_anim_is_animated (sel->data) ? sel->data : NULL;
@@ -8135,9 +8672,7 @@ index 0000000..fa97238
 +
 +      gimp_image_set_selected_layers (image, &one);
 +    }
-+  at->layer = layer ? layer : current_layer (at, image);
-+  if (at->layer)
-+    g_object_add_weak_pointer (G_OBJECT (at->layer), (gpointer *) &at->layer);
++  set_layer (at, layer ? layer : current_layer (at, image));
 +
 +  if (ANIM_OPTIONS (at)->mode == ANIM_MODE_PUPPET && at->layer)
 +    {
@@ -8607,14 +9142,28 @@ index 0000000..fa97238
 +      at->hover = DRAG_NONE;
 +    }
 +
++  if (action == GIMP_TOOL_ACTION_HALT)
++    set_layer (at, NULL);
++
 +  GIMP_TOOL_CLASS (parent_class)->control (tool, action, display);
++}
++
++static void
++gimp_anim_tool_dispose (GObject *object)
++{
++  set_layer ((GimpAnimTool *) object, NULL);
++
++  G_OBJECT_CLASS (parent_class)->dispose (object);
 +}
 +
 +static void
 +gimp_anim_tool_class_init (GimpAnimToolClass *klass)
 +{
++  GObjectClass      *object_class    = G_OBJECT_CLASS (klass);
 +  GimpToolClass     *tool_class      = GIMP_TOOL_CLASS (klass);
 +  GimpDrawToolClass *draw_tool_class = GIMP_DRAW_TOOL_CLASS (klass);
++
++  object_class->dispose      = gimp_anim_tool_dispose;
 +
 +  tool_class->is_destructive = FALSE;
 +  tool_class->control        = gimp_anim_tool_control;
@@ -8681,10 +9230,10 @@ index 0000000..d591abf
 +                                  gpointer                  data);
 diff --git a/app/widgets/chopgimp-timeline.c b/app/widgets/chopgimp-timeline.c
 new file mode 100644
-index 0000000..5153040
+index 0000000..613bd13
 --- /dev/null
 +++ b/app/widgets/chopgimp-timeline.c
-@@ -0,0 +1,3429 @@
+@@ -0,0 +1,3494 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -9111,6 +9660,47 @@ index 0000000..5153040
 +  *end   = s.end;
 +}
 +
++/*  @end is the start of the last selected key: the last frame where the
++ *  selected keys that start there are shown (the play range at most, when
++ *  no key follows)
++ */
++static gint
++sel_last_frame (Panel *p,
++                gint   end)
++{
++  ChopGimpAnimSettings s;
++  gint                 last = -1;
++
++  if (! p->sel->len)
++    return end;
++
++  chopgimp_anim_get_settings (p->image, &s);
++
++  for (guint i = 0; i < p->sel->len; i++)
++    {
++      Sel   *sel  = &g_array_index (p->sel, Sel, i);
++      GList *keys;
++      gint   next = MAX (s.end, end) + 1;
++
++      if (sel->kind != ROW_ANIM || sel->frame != end)
++        continue;
++
++      keys = chopgimp_anim_get_keys (sel->layer);
++      for (GList *k = keys; k; k = k->next)
++        if (chopgimp_anim_key_get_start (k->data) > end)
++          {
++            next = chopgimp_anim_key_get_start (k->data);
++            break;
++          }
++      g_list_free (keys);
++
++      /*  several layers: the shortest, no key of the others is run over  */
++      last = last < 0 ? next - 1 : MIN (last, next - 1);
++    }
++
++  return MAX (last, end);
++}
++
 +/*  the animated layers of the selection (NULL: all of them)  */
 +static GList *
 +sel_groups (Panel *p)
@@ -9148,6 +9738,29 @@ index 0000000..5153040
 +
 +  sel = g_array_copy (p->sel);
 +  g_array_sort (sel, sel_frame_compare);
++
++  /*  the keys stay apart from each other: the whole group stops at the
++   *  first frame (each key stopping there would replace the one before)
++   */
++  if (delta < 0)
++    {
++      for (guint n = 0; n < sel->len; n++)
++        {
++          Sel *s = &g_array_index (sel, Sel, n);
++          Row  r = { s->kind, s->layer };
++
++          if (! row_locked (&r))
++            {
++              delta = MAX (delta, - s->frame);
++              break;
++            }
++        }
++      if (! delta)
++        {
++          g_array_unref (sel);
++          return;
++        }
++    }
 +
 +  gimp_image_undo_group_start (p->image, GIMP_UNDO_GROUP_MISC,
 +                               copy ? _("Copier les clés") : _("Déplacer les clés"));
@@ -11023,7 +11636,8 @@ index 0000000..5153040
 +        if (m->what == M_EXPOSE)
 +          chopgimp_anim_expose (p->image, groups, start, end, m->arg);
 +        else if (m->what == M_REVERSE)
-+          chopgimp_anim_reverse (p->image, groups, start, end);
++          chopgimp_anim_reverse (p->image, groups, start,
++                                 sel_last_frame (p, end));
 +        else
 +          chopgimp_anim_repeat (p->image, groups, start, end, m->arg, m->what == M_PINGPONG);
 +        g_list_free (groups);

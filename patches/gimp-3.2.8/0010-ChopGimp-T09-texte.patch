@@ -6,32 +6,32 @@ Subject: [PATCH 10/25] ChopGimp T09: texte
 Anciens patchs : 0065, 0066, 0067, 0068, 0073, 0090.
 ---
  app/actions/dialogs-actions.c          |  158 +-
- app/dialogs/chopgimp-textpanels.c      | 3172 ++++++++++++++++++++++++
+ app/dialogs/chopgimp-textpanels.c      | 3380 ++++++++++++++++++++++++
  app/dialogs/chopgimp-textpanels.h      |   36 +
  app/dialogs/dialogs.c                  |   94 +-
  app/display/chopgimp-canvashighlight.c |   65 +
  app/display/chopgimp-canvashighlight.h |   38 +
- app/text/chopgimp-textfx.c             | 1729 +++++++++++++
- app/text/chopgimp-textfx.h             |   61 +
+ app/text/chopgimp-textfx.c             | 2065 +++++++++++++++
+ app/text/chopgimp-textfx.h             |   74 +
  app/text/gimpfont.c                    |  129 +
  app/text/gimpfont.h                    |   16 +
  app/text/gimpfontfactory.c             |  211 ++
  app/text/gimptext.c                    |   44 +-
  app/text/gimptext.h                    |    2 +
- app/text/gimptextlayer.c               |  407 ++-
+ app/text/gimptextlayer.c               |  473 +++-
  app/text/gimptextlayer.h               |    2 +
  app/text/gimptextlayout.c              |   20 +-
  app/text/meson.build                   |    1 +
  app/tools/gimptextoptions.c            |    2 +-
  app/tools/gimptexttool-editor.c        |   55 +-
- app/tools/gimptexttool.c               |  561 ++++-
+ app/tools/gimptexttool.c               |  561 +++-
  app/widgets/chopgimp-spell.c           |  605 +++++
  app/widgets/chopgimp-spell.h           |   26 +
  app/widgets/gimptextbuffer.c           |  107 +
  app/widgets/gimptextbuffer.h           |   19 +
  app/widgets/gimptextproxy.c            |   32 +-
  menus/dialogs-menuitems.ui.in          |    9 +
- 26 files changed, 7571 insertions(+), 30 deletions(-)
+ 26 files changed, 8194 insertions(+), 30 deletions(-)
  create mode 100644 app/dialogs/chopgimp-textpanels.c
  create mode 100644 app/dialogs/chopgimp-textpanels.h
  create mode 100644 app/display/chopgimp-canvashighlight.c
@@ -234,10 +234,10 @@ index 2959dd4..4870b65 100644
  void
 diff --git a/app/dialogs/chopgimp-textpanels.c b/app/dialogs/chopgimp-textpanels.c
 new file mode 100644
-index 0000000..db530f8
+index 0000000..ada0dae
 --- /dev/null
 +++ b/app/dialogs/chopgimp-textpanels.c
-@@ -0,0 +1,3172 @@
+@@ -0,0 +1,3380 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -357,6 +357,7 @@ index 0000000..db530f8
 +  GSourceFunc  refresh;
 +  gpointer     data;
 +  guint        delay;     /* ms; 0: idle */
++  gboolean     cursor;    /* the selection of the text tool too */
 +  GimpContext *context;
 +  GPtrArray   *objects;   /* watched objects, weakly referenced */
 +  guint        source_id;
@@ -478,6 +479,16 @@ index 0000000..db530f8
 +
 +  watch_container (w, gimp_image_get_layers (image));
 +  watch_layers (w, gimp_image_get_layer_iter (image));
++
++  /*  the characters selected in the text tool  */
++  if (w->cursor)
++    {
++      GimpTool *tool = tool_manager_get_active (w->context->gimp);
++
++      if (GIMP_IS_TEXT_TOOL (tool) && GIMP_TEXT_TOOL (tool)->buffer &&
++          watch_add (w, GIMP_TEXT_TOOL (tool)->buffer))
++        watch_signal (w, GIMP_TEXT_TOOL (tool)->buffer, "mark-set");
++    }
 +}
 +
 +static gboolean
@@ -565,6 +576,7 @@ index 0000000..db530f8
 +  GimpTextLayer  *layer;
 +  GimpTextBuffer *buffer;     /* the text tool's, or a temporary one */
 +  gboolean        temporary;
++  gboolean        whole;      /* no selection: all the text */
 +  GtkTextIter     start;
 +  GtkTextIter     end;
 +} Target;
@@ -631,7 +643,10 @@ index 0000000..db530f8
 +  buffer = GTK_TEXT_BUFFER (t->buffer);
 +
 +  if (! gtk_text_buffer_get_selection_bounds (buffer, &t->start, &t->end))
-+    gtk_text_buffer_get_bounds (buffer, &t->start, &t->end);
++    {
++      gtk_text_buffer_get_bounds (buffer, &t->start, &t->end);
++      t->whole = TRUE;
++    }
 +
 +  return TRUE;
 +}
@@ -658,6 +673,56 @@ index 0000000..db530f8
 +      g_object_unref (t->buffer);
 +
 +      gimp_image_flush (gimp_item_get_image (GIMP_ITEM (t->layer)));
++    }
++}
++
++/*  the font, size or color of the whole text: the setting of the text
++ *  itself (@value), not tags on all its characters, which would hide that
++ *  setting from the handles, the text styles and the tool options.  The
++ *  caller removed the tags of the characters.
++ */
++static void
++target_end_whole (Target       *t,
++                  Panel        *panel,
++                  const gchar  *undo_desc,
++                  const gchar  *property,
++                  const GValue *value)
++{
++  GimpText *text = gimp_text_layer_get_text (t->layer);
++
++  if (! t->temporary)
++    {
++      GimpTextTool *tool = panel_text_tool (panel->gimp);
++
++      if (tool)
++        g_object_set_property (G_OBJECT (tool->proxy), property, value);
++    }
++  else
++    {
++      GimpImage *image  = gimp_item_get_image (GIMP_ITEM (t->layer));
++      gchar     *markup = NULL;
++
++      if (text->markup)
++        markup = gimp_text_buffer_get_markup (t->buffer);
++
++      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_TEXT, undo_desc);
++
++      if (markup && g_strcmp0 (markup, text->markup))
++        gimp_text_layer_set (t->layer, undo_desc, "markup", markup, NULL);
++
++      if (G_VALUE_HOLDS_DOUBLE (value))
++        gimp_text_layer_set (t->layer, undo_desc,
++                             property, g_value_get_double (value), NULL);
++      else
++        gimp_text_layer_set (t->layer, undo_desc,
++                             property, g_value_get_object (value), NULL);
++
++      gimp_image_undo_group_end (image);
++
++      g_free (markup);
++      g_object_unref (t->buffer);
++
++      gimp_image_flush (image);
 +    }
 +}
 +
@@ -764,13 +829,31 @@ index 0000000..db530f8
 +static void
 +font_apply (Panel *panel, const gchar *name)
 +{
-+  Target t;
++  Target    t;
++  GimpFont *font;
 +
 +  if (! name || ! *name || ! target_begin (panel, &t))
 +    return;
 +
-+  gimp_text_buffer_set_font (t.buffer, &t.start, &t.end, name);
-+  target_end (&t, _("Police"));
++  font = t.whole ? font_by_name (panel->gimp, name) : NULL;
++
++  if (font)
++    {
++      GValue value = G_VALUE_INIT;
++
++      g_value_init (&value, GIMP_TYPE_FONT);
++      g_value_set_object (&value, font);
++
++      gimp_text_buffer_set_font (t.buffer, &t.start, &t.end, NULL);
++      target_end_whole (&t, panel, _("Police"), "font", &value);
++
++      g_value_unset (&value);
++    }
++  else
++    {
++      gimp_text_buffer_set_font (t.buffer, &t.start, &t.end, name);
++      target_end (&t, _("Police"));
++    }
 +
 +  font_list_add ("recent", name, TRUE, 8);
 +}
@@ -1323,10 +1406,11 @@ index 0000000..db530f8
 +
 +      font_list_add ("recent", name, TRUE, 8);
 +
++      /*  last: without animations, closing may free @pk at once  */
++      pk->chosen = FALSE;
 +      if (pk->popover)
 +        gtk_popover_popdown (GTK_POPOVER (pk->popover));
 +
-+      pk->chosen = FALSE;
 +      return;
 +    }
 +
@@ -1340,10 +1424,9 @@ index 0000000..db530f8
 +  font_apply (pk->panel, name);
 +  favorite_update (pk->panel);
 +
++  pk->chosen = FALSE;
 +  if (pk->popover)
 +    gtk_popover_popdown (GTK_POPOVER (pk->popover));
-+
-+  pk->chosen = FALSE;
 +}
 +
 +static void
@@ -1713,7 +1796,7 @@ index 0000000..db530f8
 +  gtk_list_box_set_activate_on_single_click (GTK_LIST_BOX (pk->list), TRUE);
 +  gtk_list_box_set_filter_func (GTK_LIST_BOX (pk->list),
 +                                (GtkListBoxFilterFunc) picker_filter, pk, NULL);
-+  empty = gtk_label_new (_("Aucune police ici.\\nClic droit sur une police pour la ranger "
++  empty = gtk_label_new (_("Aucune police ici.\nClic droit sur une police pour la ranger "
 +                           "dans un thème ; « Polices gratuites » pour en trouver."));
 +  gtk_label_set_line_wrap (GTK_LABEL (empty), TRUE);
 +  gtk_label_set_justify (GTK_LABEL (empty), GTK_JUSTIFY_CENTER);
@@ -1825,6 +1908,24 @@ index 0000000..db530f8
 +    gdouble xres, yres;
 +
 +    gimp_image_get_resolution (gimp_item_get_image (GIMP_ITEM (t.layer)), &xres, &yres);
++
++    if (t.whole)
++      {
++        GimpText *text  = gimp_text_layer_get_text (t.layer);
++        GValue    value = G_VALUE_INIT;
++
++        g_value_init (&value, G_TYPE_DOUBLE);
++        g_value_set_double (&value,
++                            gimp_pixels_to_units (gtk_spin_button_get_value (spin),
++                                                  text->unit, yres));
++
++        gimp_text_buffer_set_size (t.buffer, &t.start, &t.end, 0);
++        target_end_whole (&t, panel, _("Taille du texte"), "font-size", &value);
++
++        g_value_unset (&value);
++        return;
++      }
++
 +    gimp_text_buffer_set_size (t.buffer, &t.start, &t.end,
 +                               PANGO_SCALE * gimp_units_to_points (gtk_spin_button_get_value (spin),
 +                                                                   gimp_unit_pixel (), yres));
@@ -1868,9 +1969,26 @@ index 0000000..db530f8
 +    return;
 +
 +  color = gimp_color_button_get_color (button);
-+  gimp_text_buffer_set_color (t.buffer, &t.start, &t.end, color);
++
++  if (t.whole)
++    {
++      GValue value = G_VALUE_INIT;
++
++      g_value_init (&value, GEGL_TYPE_COLOR);
++      g_value_set_object (&value, color);
++
++      gimp_text_buffer_set_color (t.buffer, &t.start, &t.end, NULL);
++      target_end_whole (&t, panel, _("Couleur du texte"), "color", &value);
++
++      g_value_unset (&value);
++    }
++  else
++    {
++      gimp_text_buffer_set_color (t.buffer, &t.start, &t.end, color);
++      target_end (&t, _("Couleur du texte"));
++    }
++
 +  g_object_unref (color);
-+  target_end (&t, _("Couleur du texte"));
 +}
 +
 +static void
@@ -2188,7 +2306,10 @@ index 0000000..db530f8
 +panel_refresh (Panel *panel)
 +{
 +  GimpTextLayer *layer;
++  GimpTextTool  *tool;
 +  GimpText      *text;
++  Target         t;
++  gint           sel_start = -1, sel_end = -1;
 +  gchar         *stamp;
 +  gdouble        xres = 72.0, yres = 72.0;
 +  gdouble        rgba[4] = { 0.0, 0.0, 0.0, 0.0 };
@@ -2209,9 +2330,23 @@ index 0000000..db530f8
 +  if (text->color)
 +    gegl_color_get_rgba (text->color, &rgba[0], &rgba[1], &rgba[2], &rgba[3]);
 +
++  /*  the characters the panel works on  */
++  tool = panel_text_tool (panel->gimp);
++  if (tool)
++    {
++      GtkTextIter start, end;
++
++      if (gtk_text_buffer_get_selection_bounds (GTK_TEXT_BUFFER (tool->buffer),
++                                                &start, &end))
++        {
++          sel_start = gtk_text_iter_get_offset (&start);
++          sel_end   = gtk_text_iter_get_offset (&end);
++        }
++    }
++
 +  /*  refresh when the layer or its settings changed (undo, tool options…)  */
 +  stamp = g_strdup_printf ("%p %p %s %g %p %g %g %g %g %g %g %g %g %d %d %d "
-+                           "%g %g %g %g",
++                           "%g %g %g %g %d %d %s",
 +                           (void *) layer, (void *) text,
 +                           text->font ? gimp_object_get_name (text->font) : "",
 +                           text->font_size, (void *) text->unit,
@@ -2222,7 +2357,9 @@ index 0000000..db530f8
 +                           text->transformation.coeff[1][1],
 +                           text->indent, text->outline_width,
 +                           text->box_mode, text->justify, text->outline,
-+                           rgba[0], rgba[1], rgba[2], rgba[3]);
++                           rgba[0], rgba[1], rgba[2], rgba[3],
++                           sel_start, sel_end,
++                           text->markup ? text->markup : "");
 +
 +  if (layer == panel->shown_layer && ! g_strcmp0 (stamp, panel->shown_stamp))
 +    {
@@ -2260,6 +2397,52 @@ index 0000000..db530f8
 +  if (panel->box_mode)
 +    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (panel->box_mode),
 +                                  text->box_mode == GIMP_TEXT_BOX_FIXED);
++
++  /*  what the first of these characters has of its own  */
++  if (target_begin (panel, &t))
++    {
++      GeglColor *color = NULL;
++      gchar     *font  = NULL;
++      gint       value;
++
++      if (panel->font &&
++          gimp_text_buffer_get_iter_font (t.buffer, &t.start, &font) && font)
++        gtk_entry_set_text (GTK_ENTRY (panel->font), font);
++      g_free (font);
++      favorite_update (panel);
++
++      if (gimp_text_buffer_get_iter_size (t.buffer, &t.start, &value))
++        spin_set (panel->size, gimp_units_to_pixels ((gdouble) value / PANGO_SCALE,
++                                                     gimp_unit_point (), yres));
++
++      gimp_text_buffer_get_iter_kerning (t.buffer, &t.start, &value);
++      spin_set (panel->kerning, (gdouble) value / PANGO_SCALE);
++
++      gimp_text_buffer_get_iter_baseline (t.buffer, &t.start, &value);
++      spin_set (panel->baseline, (gdouble) value / PANGO_SCALE);
++
++      if (gimp_text_buffer_get_iter_color (t.buffer, &t.start, &color) && color)
++        {
++          if (panel->color)
++            gimp_color_button_set_color (GIMP_COLOR_BUTTON (panel->color), color);
++        }
++      g_clear_object (&color);
++
++      if (panel->hyphens)
++        {
++          GtkTextIter start;
++
++          gtk_text_buffer_get_start_iter (GTK_TEXT_BUFFER (t.buffer), &start);
++          gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (panel->hyphens),
++                                        g_strcmp0 (gimp_text_buffer_get_iter_attr (t.buffer,
++                                                                                   &start,
++                                                                                   "insert_hyphens"),
++                                                   "false") != 0);
++        }
++
++      if (t.temporary)
++        g_object_unref (t.buffer);
++    }
 +
 +  panel->updating = FALSE;
 +
@@ -2401,7 +2584,7 @@ index 0000000..db530f8
 +        gtk_grid_attach (GTK_GRID (grid), row, 0, 0, 4, 1);
 +      }
 +
-+      panel->size     = spin_new (panel, 1, 1000, 1, 1, G_CALLBACK (size_changed));
++      panel->size     = spin_new (panel, 1, 8192, 1, 1, G_CALLBACK (size_changed));
 +      panel->leading  = spin_new (panel, -500, 500, 1, 1, G_CALLBACK (leading_changed));
 +      panel->tracking = spin_new (panel, -100, 500, 0.5, 1, G_CALLBACK (tracking_changed));
 +      panel->kerning  = spin_new (panel, -100, 100, 0.5, 1, G_CALLBACK (kerning_changed));
@@ -2522,6 +2705,7 @@ index 0000000..db530f8
 +  /*  follow the layer being edited / selected  */
 +  panel->widget = editor;
 +  panel->watch  = watch_new (editor, gimp, (GSourceFunc) panel_refresh, panel, 50);
++  panel->watch->cursor = TRUE;
 +  g_object_set_data_full (G_OBJECT (editor), "chopgimp-panel", panel,
 +                          (GDestroyNotify) panel_free);
 +
@@ -2892,6 +3076,9 @@ index 0000000..db530f8
 +  gdouble   xres, yres;
 +  guchar    rgb[3];
 +  gchar    *hex;
++  gchar    *font  = NULL;
++  GeglColor *color = NULL;
++  gint      size;
 +  gint      i;
 +
 +  if (! name || ! *name || ! target_begin (st->panel, &t))
@@ -2903,10 +3090,23 @@ index 0000000..db530f8
 +  kf = styles_load ();
 +  g_key_file_remove_group (kf, name, NULL);
 +
-+  g_key_file_set_string (kf, name, "font", gimp_object_get_name (text->font));
-+  g_key_file_set_double (kf, name, "size",
-+                         gimp_units_to_pixels (text->font_size, text->unit, yres));
-+  gegl_color_get_pixel (text->color, babl_format ("R'G'B' u8"), rgb);
++  /*  what the characters have of their own first  */
++  gimp_text_buffer_get_iter_font (t.buffer, &t.start, &font);
++  g_key_file_set_string (kf, name, "font",
++                         font ? font : gimp_object_get_name (text->font));
++  g_free (font);
++
++  if (gimp_text_buffer_get_iter_size (t.buffer, &t.start, &size))
++    g_key_file_set_double (kf, name, "size",
++                           gimp_units_to_pixels ((gdouble) size / PANGO_SCALE,
++                                                 gimp_unit_point (), yres));
++  else
++    g_key_file_set_double (kf, name, "size",
++                           gimp_units_to_pixels (text->font_size, text->unit, yres));
++
++  gimp_text_buffer_get_iter_color (t.buffer, &t.start, &color);
++  gegl_color_get_pixel (color ? color : text->color, babl_format ("R'G'B' u8"), rgb);
++  g_clear_object (&color);
 +  hex = g_strdup_printf ("#%02x%02x%02x", rgb[0], rgb[1], rgb[2]);
 +  g_key_file_set_string (kf, name, "color", hex);
 +  g_free (hex);
@@ -3048,6 +3248,14 @@ index 0000000..db530f8
 +      /*  … and the character attributes on all of it  */
 +      target_begin (st->panel, &t);
 +      gtk_text_buffer_get_bounds (GTK_TEXT_BUFFER (t.buffer), &t.start, &t.end);
++
++      /*  no font, size or color of the characters over those of the style  */
++      if (font)
++        gimp_text_buffer_set_font (t.buffer, &t.start, &t.end, f ? NULL : font);
++      if (size > 0)
++        gimp_text_buffer_set_size (t.buffer, &t.start, &t.end, 0);
++      if (gcolor)
++        gimp_text_buffer_set_color (t.buffer, &t.start, &t.end, NULL);
 +    }
 +
 +  for (i = 0; style_attrs[i]; i++)
@@ -3690,10 +3898,10 @@ index 0000000..a858f1d
 +                                                     gdouble           height);
 diff --git a/app/text/chopgimp-textfx.c b/app/text/chopgimp-textfx.c
 new file mode 100644
-index 0000000..c68fd14
+index 0000000..16a02f9
 --- /dev/null
 +++ b/app/text/chopgimp-textfx.c
-@@ -0,0 +1,1729 @@
+@@ -0,0 +1,2065 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-textfx.c — ChopGimp: warped text (the 15 Photoshop styles),
 + * text on a path, text in a shape, and transformations that keep the
@@ -3720,6 +3928,8 @@ index 0000000..c68fd14
 +#include <cairo.h>
 +#include <gegl.h>
 +#include <gdk-pixbuf/gdk-pixbuf.h>
++#include <hb.h>
++#include <hb-ot.h>
 +#include <pango/pangocairo.h>
 +
 +#include "libgimpbase/gimpbase.h"
@@ -3728,6 +3938,7 @@ index 0000000..c68fd14
 +#include "text-types.h"
 +#include "path/path-types.h"
 +
++#include "core/gimp.h"
 +#include "core/gimpdrawable.h"
 +#include "core/gimpimage.h"
 +#include "core/gimpitem.h"
@@ -3759,6 +3970,11 @@ index 0000000..c68fd14
 +  GArray   *pts;   /* Pt */
 +  gdouble   gx;    /* centre of its glyph (rigid placement on a path)  */
 +  gboolean  bend;  /* underline / strikethrough: bent point by point   */
++
++  /*  a glyph without an outline (color emoji): its image, placed on the
++   *  first three points: top left, top right, bottom left
++   */
++  cairo_surface_t *image;
 +} Sub;
 +
 +typedef struct
@@ -3844,6 +4060,7 @@ index 0000000..c68fd14
 +sub_free (Sub *sub)
 +{
 +  g_array_unref (sub->pts);
++  g_clear_pointer (&sub->image, cairo_surface_destroy);
 +  g_free (sub);
 +}
 +
@@ -3932,6 +4149,112 @@ index 0000000..c68fd14
 +  cairo_new_path (cr);
 +}
 +
++/*  a color glyph (emoji): cairo gives an empty path, or the blocks of its
++ *  bitmap
++ */
++static gboolean
++fx_glyph_is_color (PangoFont  *font,
++                   PangoGlyph  glyph)
++{
++  hb_font_t *hb   = pango_font_get_hb_font (font);
++  hb_face_t *face = hb ? hb_font_get_face (hb) : NULL;
++  gboolean   color = FALSE;
++
++  if (! face)
++    return FALSE;
++
++  if (hb_ot_color_has_layers (face))
++    color = hb_ot_color_glyph_get_layers (face, glyph, 0, NULL, NULL) > 0;
++
++  if (! color && hb_ot_color_has_png (face))
++    {
++      hb_blob_t *blob = hb_ot_color_glyph_reference_png (hb, glyph);
++
++      color = hb_blob_get_length (blob) > 0;
++      hb_blob_destroy (blob);
++    }
++
++  if (! color && hb_ot_color_has_svg (face))
++    {
++      hb_blob_t *blob = hb_ot_color_glyph_reference_svg (face, glyph);
++
++      color = hb_blob_get_length (blob) > 0;
++      hb_blob_destroy (blob);
++    }
++
++#if HB_VERSION_ATLEAST (7, 0, 0)
++  if (! color && hb_ot_color_has_paint (face))
++    color = hb_ot_color_glyph_has_paint (face, glyph);
++#endif
++
++  return color;
++}
++
++static gboolean
++fx_path_is_empty (cairo_t *cr)
++{
++  gdouble x1, y1, x2, y2;
++
++  cairo_path_extents (cr, &x1, &y1, &x2, &y2);
++
++  return x1 == x2 && y1 == y2;
++}
++
++/*  a glyph which has no outline, as an image following the same placement  */
++static void
++fx_take_image (Piece            *piece,
++               cairo_t          *cr,
++               PangoFont        *font,
++               PangoGlyphString *glyph,
++               gdouble           x,
++               gdouble           y,
++               gdouble           gx)
++{
++  PangoRectangle   ink;
++  cairo_surface_t *surface;
++  cairo_t         *icr;
++  Sub             *sub;
++  gdouble          gy = 0.0;
++  gint             c;
++
++  pango_glyph_string_extents (glyph, font, &ink, NULL);
++  pango_extents_to_pixels (&ink, NULL);
++
++  if (ink.width <= 0 || ink.height <= 0)
++    return;
++
++  surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, ink.width, ink.height);
++  icr     = cairo_create (surface);
++  cairo_move_to (icr, -ink.x, -ink.y);
++  pango_cairo_show_glyph_string (icr, font, glyph);
++  cairo_destroy (icr);
++
++  if (cairo_surface_status (surface) != CAIRO_STATUS_SUCCESS)
++    {
++      cairo_surface_destroy (surface);
++      return;
++    }
++
++  cairo_user_to_device (cr, &gx, &gy);
++
++  sub        = g_new0 (Sub, 1);
++  sub->pts   = g_array_new (FALSE, FALSE, sizeof (Pt));
++  sub->gx    = gx;
++  sub->image = surface;
++
++  /*  the four corners (the last one for the bounds only)  */
++  for (c = 0; c < 4; c++)
++    {
++      Pt pt = { x + ink.x + (c & 1 ? ink.width  : 0),
++                y + ink.y + (c & 2 ? ink.height : 0) };
++
++      cairo_user_to_device (cr, &pt.x, &pt.y);
++      g_array_append_val (sub->pts, pt);
++    }
++
++  g_ptr_array_add (piece->subs, sub);
++}
++
 +/*  all runs of a layout (or of its first line), at the current matrix  */
 +static void
 +fx_collect (ChopGimpTextFx *fx,
@@ -4014,7 +4337,15 @@ index 0000000..c68fd14
 +              cairo_move_to (cr, x, y);
 +              pango_cairo_glyph_string_path (cr, font, &single);
 +
-+              fx_take_path (piece, cr, x + w / 2.0, FALSE);
++              if (fx_path_is_empty (cr) || fx_glyph_is_color (font, info.glyph))
++                {
++                  cairo_new_path (cr);
++                  fx_take_image (piece, cr, font, &single, x, y, x + w / 2.0);
++                }
++              else
++                {
++                  fx_take_path (piece, cr, x + w / 2.0, FALSE);
++                }
 +            }
 +
 +          x += w;
@@ -4072,7 +4403,7 @@ index 0000000..c68fd14
 +          GArray *out;
 +          gint    i, n = sub->pts->len;
 +
-+          if ((bend_only && ! sub->bend) || n < 2)
++          if ((bend_only && ! sub->bend) || n < 2 || sub->image)
 +            continue;
 +
 +          out = g_array_sized_new (FALSE, FALSE, sizeof (Pt), n * 2);
@@ -4761,8 +5092,12 @@ index 0000000..c68fd14
 +      PangoRectangle   ink, log;
 +      gdouble          lh, x1 = 0.0, x2 = 0.0;
 +      gint             len;
++      const gchar     *eol = strchr (txt + pos, '\n');
 +
-+      pango_layout_set_text (pl, txt + pos, -1);
++      /*  the paragraph only: a line does not depend on the next ones, and
++       *  a long text would be laid out whole for each of its lines
++       */
++      pango_layout_set_text (pl, txt + pos, eol ? (gint) (eol - (txt + pos)) : -1);
 +
 +      /*  the first-line indent only at the start of a paragraph  */
 +      if (pos > 0 && txt[pos - 1] != '\n')
@@ -4908,6 +5243,42 @@ index 0000000..c68fd14
 +
 +/*  following the path  */
 +
++/*  the path of a text on a path or in a shape, NULL when there is none  */
++static GimpPath *
++fx_spec_path (GimpImage   *image,
++              const gchar *spec)
++{
++  GimpPath *path;
++  gchar    *v;
++  gchar    *pname;
++
++  v = chopgimp_text_fx_get_value (spec, "path");
++  if (! v)
++    v = chopgimp_text_fx_get_value (spec, "shape");
++  if (! v)
++    return NULL;
++
++  path  = chopgimp_text_fx_find_path (image, (GimpTattoo) atoi (v));
++  pname = chopgimp_text_fx_get_value (spec, "pname");
++
++  /*  tattoos are only unique in one image: after a copy into another
++   *  image, the same number may be another path
++   */
++  if (path && pname)
++    {
++      gchar *name = chopgimp_text_fx_path_name (path);
++
++      if (strcmp (name, pname))
++        path = NULL;
++      g_free (name);
++    }
++
++  g_free (pname);
++  g_free (v);
++
++  return path;
++}
++
 +typedef struct
 +{
 +  GimpTextLayer *layer;
@@ -4975,7 +5346,132 @@ index 0000000..c68fd14
 +}
 +
 +
++typedef struct
++{
++  GimpTextLayer *layer;
++  GimpImage     *image;   /* weak */
++  gint           tries;
++} FollowData;
++
++static gboolean
++fx_follow_timeout (gpointer data)
++{
++  FollowData *fd = data;
++
++  /*  the paths come after the layers in a file  */
++  if (fd->image                                                     &&
++      gimp_item_get_image (GIMP_ITEM (fd->layer)) == fd->image      &&
++      fd->layer->text                                               &&
++      ! g_object_get_data (G_OBJECT (fd->layer), "chopgimp-fx-path"))
++    {
++      if (fd->image->gimp->chopgimp_file_busy > 0)
++        return G_SOURCE_CONTINUE;
++
++      if (gimp_item_is_attached (GIMP_ITEM (fd->layer)))
++        {
++          GimpPath *path = fx_spec_path (fd->image, fd->layer->text->chopgimp_fx);
++
++          if (path)
++            fx_follow (fd->layer, path);
++        }
++      else if (++fd->tries < 50)
++        {
++          return G_SOURCE_CONTINUE;
++        }
++    }
++
++  if (fd->image)
++    g_object_remove_weak_pointer (G_OBJECT (fd->image), (gpointer *) &fd->image);
++  g_object_unref (fd->layer);
++  g_free (fd);
++
++  return G_SOURCE_REMOVE;
++}
++
++
 +/*  public  */
++
++void
++chopgimp_text_fx_follow_later (GimpTextLayer *layer)
++{
++  FollowData *fd = g_new0 (FollowData, 1);
++
++  fd->layer = g_object_ref (layer);
++  fd->image = gimp_item_get_image (GIMP_ITEM (layer));
++  if (fd->image)
++    g_object_add_weak_pointer (G_OBJECT (fd->image), (gpointer *) &fd->image);
++
++  g_timeout_add (200, fx_follow_timeout, fd);
++}
++
++gchar *
++chopgimp_text_fx_scale_spec (const gchar *spec,
++                             gdouble      scale)
++{
++  gchar **items;
++  gchar  *result;
++  gint    i;
++
++  if (! spec)
++    return NULL;
++
++  items = g_strsplit (spec, ";", -1);
++
++  for (i = 0; items[i]; i++)
++    if (g_str_has_prefix (items[i], "shift=") ||
++        g_str_has_prefix (items[i], "inset="))
++      {
++        gchar b[G_ASCII_DTOSTR_BUF_SIZE];
++
++        g_ascii_formatd (b, sizeof (b), "%.4f",
++                         g_ascii_strtod (items[i] + 6, NULL) * scale);
++        result = g_strdup_printf ("%.6s%s", items[i], b);
++        g_free (items[i]);
++        items[i] = result;
++      }
++
++  result = g_strjoinv (";", items);
++  g_strfreev (items);
++
++  return result;
++}
++
++static gboolean
++fx_scale_size (const GMatchInfo *match,
++               GString          *result,
++               gpointer          data)
++{
++  gchar *name  = g_match_info_fetch (match, 1);
++  gchar *value = g_match_info_fetch (match, 2);
++
++  g_string_append_printf (result, "%s=\"%d\"", name,
++                          (gint) rint (g_ascii_strtod (value, NULL) *
++                                       *(gdouble *) data));
++  g_free (name);
++  g_free (value);
++
++  return FALSE;
++}
++
++gchar *
++chopgimp_text_fx_scale_markup (const gchar *markup,
++                               gdouble      scale)
++{
++  GRegex *regex;
++  gchar  *result;
++
++  if (! markup)
++    return NULL;
++
++  /*  (the quotes of the text itself are escaped)  */
++  regex  = g_regex_new ("\\b(size|font_size|letter_spacing|rise)=\"(-?[0-9]+)\"",
++                        0, 0, NULL);
++  result = g_regex_replace_eval (regex, markup, -1, 0, 0,
++                                 fx_scale_size, &scale, NULL);
++  g_regex_unref (regex);
++
++  return result ? result : g_strdup (markup);
++}
 +
 +GimpPath *
 +chopgimp_text_fx_find_path (GimpImage  *image,
@@ -5040,22 +5536,7 @@ index 0000000..c68fd14
 +
 +  if (mode == FX_PATH || mode == FX_SHAPE)
 +    {
-+      gchar *pname = chopgimp_text_fx_get_value (spec, "pname");
-+
-+      path = chopgimp_text_fx_find_path (image, (GimpTattoo) atoi (v));
-+
-+      /*  tattoos are only unique in one image: after a copy into another
-+       *  image, the same number may be another path
-+       */
-+      if (path && pname)
-+        {
-+          gchar *name = chopgimp_text_fx_path_name (path);
-+
-+          if (strcmp (name, pname))
-+            path = NULL;
-+          g_free (name);
-+        }
-+      g_free (pname);
++      path = fx_spec_path (image, spec);
 +    }
 +  g_free (v);
 +
@@ -5285,6 +5766,9 @@ index 0000000..c68fd14
 +        {
 +          Sub *sub = g_ptr_array_index (piece->subs, s);
 +
++          if (sub->image)
++            continue;
++
 +          for (i = 0; i < sub->pts->len; i++)
 +            {
 +              Pt pt = g_array_index (sub->pts, Pt, i);
@@ -5296,6 +5780,51 @@ index 0000000..c68fd14
 +            }
 +
 +          cairo_close_path (cr);
++        }
++    }
++}
++
++/*  the glyphs which are images  */
++static void
++fx_draw_images (ChopGimpTextFx *fx,
++                cairo_t        *cr)
++{
++  gint p, s;
++
++  for (p = 0; p < fx->pieces->len; p++)
++    {
++      Piece *piece = g_ptr_array_index (fx->pieces, p);
++
++      for (s = 0; s < piece->subs->len; s++)
++        {
++          Sub            *sub = g_ptr_array_index (piece->subs, s);
++          Pt              a, b, c;
++          gdouble         w, h;
++          cairo_matrix_t  m;
++
++          if (! sub->image || sub->pts->len < 3)
++            continue;
++
++          a = g_array_index (sub->pts, Pt, 0);
++          b = g_array_index (sub->pts, Pt, 1);
++          c = g_array_index (sub->pts, Pt, 2);
++          w = cairo_image_surface_get_width  (sub->image);
++          h = cairo_image_surface_get_height (sub->image);
++
++          cairo_matrix_init (&m,
++                             (b.x - a.x) / w, (b.y - a.y) / w,
++                             (c.x - a.x) / h, (c.y - a.y) / h,
++                             a.x, a.y);
++
++          /*  flattened by the deformation: nothing to draw  */
++          if (! (fabs (m.xx * m.yy - m.xy * m.yx) > 1e-9))
++            continue;
++
++          cairo_save (cr);
++          cairo_transform (cr, &m);
++          cairo_set_source_surface (cr, sub->image, 0.0, 0.0);
++          cairo_paint (cr);
++          cairo_restore (cr);
 +        }
 +    }
 +}
@@ -5411,6 +5940,21 @@ index 0000000..c68fd14
 +  if (stroke && ! under)
 +    fx_stroke (fx, cr, layout, text);
 +
++  /*  « outline only », outwards: nothing inside, as the plain renderer  */
++  if (stroke && ! fill &&
++      text->outline_direction == GIMP_TEXT_OUTLINE_DIRECTION_OUTER)
++    {
++      cairo_save (cr);
++      cairo_set_operator (cr, CAIRO_OPERATOR_CLEAR);
++      cairo_new_path (cr);
++      fx_append_path (fx, cr, NULL);
++      cairo_fill (cr);
++      cairo_restore (cr);
++    }
++
++  if (fill)
++    fx_draw_images (fx, cr);
++
 +  cairo_restore (cr);
 +}
 +
@@ -5425,10 +5969,10 @@ index 0000000..c68fd14
 +}
 diff --git a/app/text/chopgimp-textfx.h b/app/text/chopgimp-textfx.h
 new file mode 100644
-index 0000000..64b28d4
+index 0000000..c0b3dd5
 --- /dev/null
 +++ b/app/text/chopgimp-textfx.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,74 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-textfx.h — ChopGimp: warped text, text on a path, text in a
 + * shape, and transformations that keep the text editable.
@@ -5483,6 +6027,19 @@ index 0000000..64b28d4
 +void             chopgimp_text_fx_reset_anchor (GimpTextLayer *layer);
 +gboolean         chopgimp_text_fx_moves_glyphs (const gchar   *spec);
 +gdouble          chopgimp_text_fx_padding      (GimpText      *text);
++
++/*  a layer just loaded, whose pixels are not rendered: it follows its path
++ *  as soon as the image is complete
++ */
++void             chopgimp_text_fx_follow_later (GimpTextLayer *layer);
++
++/*  the lengths in pixels of a spec, the sizes of a markup, times @scale
++ *  (NULL: NULL)
++ */
++gchar          * chopgimp_text_fx_scale_spec   (const gchar   *spec,
++                                                gdouble        scale);
++gchar          * chopgimp_text_fx_scale_markup (const gchar   *markup,
++                                                gdouble        scale);
 +
 +/*  helpers for the user interface  */
 +gchar          * chopgimp_text_fx_get_value (const gchar   *spec,
@@ -6019,7 +6576,7 @@ index 4c773a1..2d5015a 100644
    gboolean                  base_dir_auto;
    GeglColor                *color;
 diff --git a/app/text/gimptextlayer.c b/app/text/gimptextlayer.c
-index 4548a54..b791e1c 100644
+index 4548a54..a239469 100644
 --- a/app/text/gimptextlayer.c
 +++ b/app/text/gimptextlayer.c
 @@ -20,6 +20,7 @@
@@ -6072,7 +6629,7 @@ index 4548a54..b791e1c 100644
  };
  
  static void       gimp_text_layer_rasterizable_iface_init
-@@ -123,8 +138,36 @@ static void       gimp_text_layer_convert_type   (GimpLayer         *layer,
+@@ -123,8 +138,37 @@ static void       gimp_text_layer_convert_type   (GimpLayer         *layer,
                                                    GimpProgress      *progress);
  
  static void       gimp_text_layer_text_changed   (GimpTextLayer     *layer);
@@ -6094,6 +6651,7 @@ index 4548a54..b791e1c 100644
 +                                                  gdouble            center_x,
 +                                                  gdouble            center_y,
 +                                                  gboolean           clip_result);
++static gboolean   chopgimp_text_layer_follows_path (GimpTextLayer   *layer);
 +static void       chopgimp_text_layer_transform  (GimpItem          *item,
 +                                                  GimpContext       *context,
 +                                                  const GimpMatrix3 *matrix,
@@ -6109,7 +6667,7 @@ index 4548a54..b791e1c 100644
                                                    GimpTextLayout    *layout);
  
  
-@@ -158,6 +201,12 @@ gimp_text_layer_class_init (GimpTextLayerClass *klass)
+@@ -158,6 +202,12 @@ gimp_text_layer_class_init (GimpTextLayerClass *klass)
    item_class->duplicate             = gimp_text_layer_duplicate;
    item_class->rename                = gimp_rasterizable_rename;
  
@@ -6122,7 +6680,7 @@ index 4548a54..b791e1c 100644
  #if 0
    item_class->scale                 = gimp_text_layer_scale;
    item_class->flip                  = gimp_text_layer_flip;
-@@ -206,6 +255,7 @@ gimp_text_layer_finalize (GObject *object)
+@@ -206,6 +256,7 @@ gimp_text_layer_finalize (GObject *object)
    GimpTextLayer *layer = GIMP_TEXT_LAYER (object);
  
    g_clear_object (&layer->text);
@@ -6130,7 +6688,7 @@ index 4548a54..b791e1c 100644
  
    G_OBJECT_CLASS (parent_class)->finalize (object);
  }
-@@ -334,6 +384,9 @@ gimp_text_layer_set_buffer (GimpDrawable        *drawable,
+@@ -334,6 +385,9 @@ gimp_text_layer_set_buffer (GimpDrawable        *drawable,
  
    is_rasterized = gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (layer));
  
@@ -6140,7 +6698,7 @@ index 4548a54..b791e1c 100644
    if (push_undo && ! is_rasterized)
      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_DRAWABLE_MOD,
                                   undo_desc);
-@@ -364,6 +417,9 @@ gimp_text_layer_push_undo (GimpDrawable *drawable,
+@@ -364,6 +418,9 @@ gimp_text_layer_push_undo (GimpDrawable *drawable,
  
    is_rasterized = gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (layer));
  
@@ -6150,7 +6708,20 @@ index 4548a54..b791e1c 100644
    if (! is_rasterized)
      gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_DRAWABLE, undo_desc);
  
-@@ -678,6 +734,16 @@ gimp_text_layer_text_changed (GimpTextLayer *layer)
+@@ -491,6 +548,12 @@ gimp_text_layer_set_text (GimpTextLayer *layer,
+       g_signal_connect_object (text, "changed",
+                                G_CALLBACK (gimp_text_layer_text_changed),
+                                layer, G_CONNECT_SWAPPED);
++
++      /*  ChopGimp: a loaded text is not rendered, it would only follow its
++       *  path once edited
++       */
++      if (chopgimp_text_layer_follows_path (layer))
++        chopgimp_text_fx_follow_later (layer);
+     }
+ 
+   g_object_notify (G_OBJECT (layer), "text");
+@@ -678,6 +741,16 @@ gimp_text_layer_text_changed (GimpTextLayer *layer)
        layer->text_parasite_is_old = FALSE;
      }
  
@@ -6167,7 +6738,7 @@ index 4548a54..b791e1c 100644
    if (layer->text->box_mode == GIMP_TEXT_BOX_DYNAMIC)
      {
        gint                old_width;
-@@ -744,6 +810,33 @@ gimp_text_layer_text_changed (GimpTextLayer *layer)
+@@ -744,6 +817,33 @@ gimp_text_layer_text_changed (GimpTextLayer *layer)
    layer->private->base_dir = layer->text->base_dir;
  }
  
@@ -6201,7 +6772,7 @@ index 4548a54..b791e1c 100644
  static gboolean
  gimp_text_layer_render (GimpTextLayer *layer)
  {
-@@ -758,6 +851,9 @@ gimp_text_layer_render (GimpTextLayer *layer)
+@@ -758,6 +858,9 @@ gimp_text_layer_render (GimpTextLayer *layer)
    gint            width;
    gint            height;
    GError         *error = NULL;
@@ -6211,7 +6782,7 @@ index 4548a54..b791e1c 100644
  
    if (! layer->text)
      return FALSE;
-@@ -786,11 +882,20 @@ gimp_text_layer_render (GimpTextLayer *layer)
+@@ -786,11 +889,20 @@ gimp_text_layer_render (GimpTextLayer *layer)
        g_error_free (error);
      }
  
@@ -6233,7 +6804,7 @@ index 4548a54..b791e1c 100644
         gimp_text_layer_get_format (layer) !=
         gimp_drawable_get_format (drawable)))
      {
-@@ -798,7 +903,12 @@ gimp_text_layer_render (GimpTextLayer *layer)
+@@ -798,7 +910,12 @@ gimp_text_layer_render (GimpTextLayer *layer)
  
        new_buffer = gegl_buffer_new (GEGL_RECTANGLE (0, 0, width, height),
                                      gimp_text_layer_get_format (layer));
@@ -6247,7 +6818,7 @@ index 4548a54..b791e1c 100644
        g_object_unref (new_buffer);
  
        if (gimp_layer_get_mask (GIMP_LAYER (layer)))
-@@ -830,11 +940,30 @@ gimp_text_layer_render (GimpTextLayer *layer)
+@@ -830,11 +947,30 @@ gimp_text_layer_render (GimpTextLayer *layer)
    gimp_rasterizable_auto_rename (GIMP_RASTERIZABLE (layer), NULL, name);
    g_free (name);
  
@@ -6279,7 +6850,7 @@ index 4548a54..b791e1c 100644
    g_object_thaw_notify (G_OBJECT (drawable));
  
    return (width > 0 && height > 0);
-@@ -955,8 +1084,17 @@ gimp_temp_buf_create_cairo_surface (GimpTempBuf *temp_buf)
+@@ -955,8 +1091,17 @@ gimp_temp_buf_create_cairo_surface (GimpTempBuf *temp_buf)
    return surface;
  }
  
@@ -6297,7 +6868,7 @@ index 4548a54..b791e1c 100644
                                 GimpTextLayout *layout)
  {
    GimpDrawable       *drawable = GIMP_DRAWABLE (layer);
-@@ -993,6 +1131,12 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
+@@ -993,6 +1138,12 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
      }
  
    cr = cairo_create (surface);
@@ -6310,7 +6881,7 @@ index 4548a54..b791e1c 100644
    if (layer->text->outline != GIMP_TEXT_OUTLINE_STROKE_ONLY)
      {
        cairo_save (cr);
-@@ -1075,6 +1219,7 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
+@@ -1075,6 +1226,7 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
            cairo_restore (cr);
          }
      }
@@ -6318,7 +6889,7 @@ index 4548a54..b791e1c 100644
  
    cairo_destroy (cr);
  
-@@ -1109,3 +1254,259 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
+@@ -1109,3 +1261,318 @@ gimp_text_layer_render_layout (GimpTextLayer  *layer,
  
    gimp_drawable_update (drawable, 0, 0, width, height);
  }
@@ -6516,6 +7087,65 @@ index 4548a54..b791e1c 100644
 +  gint           h     = MAX (1, gimp_item_get_height (item));
 +  gdouble        sx    = (gdouble) new_width  / w;
 +  gdouble        sy    = (gdouble) new_height / h;
++
++  /*  text on a path or in a shape: it cannot take a matrix, and its path
++   *  is scaled on its own (image scaling).  The size of the letters
++   *  follows, the same in both directions
++   */
++  if (chopgimp_text_layer_follows_path (layer)                      &&
++      ! gimp_rasterizable_is_rasterized (GIMP_RASTERIZABLE (layer)) &&
++      ! gimp_layer_get_mask (GIMP_LAYER (layer)))
++    {
++      gdouble   s      = sqrt (sx * sy);
++      gchar    *fx     = chopgimp_text_fx_scale_spec (text->chopgimp_fx, s);
++      gchar    *markup = chopgimp_text_fx_scale_markup (text->markup, s);
++      gdouble   size    = MIN (text->font_size * s, 8192.0);
++      gdouble   letters = text->letter_spacing * s;
++      gdouble   lines   = text->line_spacing   * s;
++      gdouble   indent  = text->indent         * s;
++      gdouble   outline = MIN (text->outline_width * s, 8192.0);
++
++      /*  setting "text" or "markup" clears the other one  */
++      if (gimp_item_is_attached (item))
++        {
++          if (markup)
++            gimp_text_layer_set (layer, NULL,
++                                 "font-size",      size,
++                                 "letter-spacing", letters,
++                                 "line-spacing",   lines,
++                                 "indent",         indent,
++                                 "outline-width",  outline,
++                                 "chopgimp-fx",    fx,
++                                 "markup",         markup,
++                                 NULL);
++          else
++            gimp_text_layer_set (layer, NULL,
++                                 "font-size",      size,
++                                 "letter-spacing", letters,
++                                 "line-spacing",   lines,
++                                 "indent",         indent,
++                                 "outline-width",  outline,
++                                 "chopgimp-fx",    fx,
++                                 NULL);
++        }
++      else
++        {
++          g_object_set (text,
++                        "font-size",      size,
++                        "letter-spacing", letters,
++                        "line-spacing",   lines,
++                        "indent",         indent,
++                        "outline-width",  outline,
++                        "chopgimp-fx",    fx,
++                        NULL);
++          if (markup)
++            g_object_set (text, "markup", markup, NULL);
++        }
++
++      g_free (fx);
++      g_free (markup);
++      return;
++    }
 +
 +  /*  a uniform scale of a plain, untransformed text without effects
 +   *  (image scaling): scale the text itself rather than turning it into

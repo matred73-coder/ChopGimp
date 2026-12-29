@@ -141,4 +141,20 @@ jobs:
         with:
           files: out/*
           fail_on_unmatched_files: true
-          make_latest: true
+          make_latest: false
+
+      # 4.5.13 : « Latest » seulement quand le Flatpak ET Windows sont là : la
+      # mise à jour intégrée ne voit pas une Release à moitié publiée. La
+      # dernière des deux chaînes à finir la marque.
+      - name: Marquer la Release « Latest » si elle est complète
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          echo "$names"
+          for p in '\.flatpak$' '-setup\.exe$' '\.zip$' '^SHA256SUMS-flatpak\.txt$' '^SHA256SUMS\.txt$'; do
+            grep -qE -- "$p" <<< "$names" || { echo "pas encore complète ($p absent)"; exit 0; }
+          done
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest

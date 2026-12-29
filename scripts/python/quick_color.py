@@ -11,12 +11,15 @@
 import gi
 gi.require_version('Gimp', '3.0')
 from gi.repository import Gimp
+gi.require_version('Babl', '0.1')
+from gi.repository import Babl
 gi.require_version('Gegl', '0.4')
 from gi.repository import Gegl
 from gi.repository import GLib
 import sys
 import os
 import json
+import struct
 import subprocess
 import colorsys
 
@@ -65,6 +68,13 @@ def _copy_to_clipboard(text):
     return False
 
 
+def _to_srgb(color):
+    """Composantes sRGB (0-1) d'une GeglColor ; get_rgba() donne des valeurs linéaires,
+    plus sombres que la couleur affichée."""
+    data = color.get_bytes(Babl.format("R'G'B' double")).get_data()
+    return tuple(min(1.0, max(0.0, c)) for c in struct.unpack("3d", data))
+
+
 def _rgba_to_hex(r, g, b):
     """Convert float RGB (0-1) to HEX string."""
     return "#{:02X}{:02X}{:02X}".format(
@@ -80,10 +90,7 @@ def quick_color(procedure, run_mode, image, drawables, config, data):
     # Get the current foreground color
     fg_color = Gimp.context_get_foreground()
 
-    # Extract RGBA components (float 0-1)
-    # In GIMP 3.0, GeglColor provides get_rgba()
-    rgba = fg_color.get_rgba()
-    r, g, b = rgba.red, rgba.green, rgba.blue
+    r, g, b = _to_srgb(fg_color)
 
     # Compute values
     r8 = int(round(r * 255))

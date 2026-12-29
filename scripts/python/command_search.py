@@ -83,7 +83,7 @@ PLUGIN_REGISTRY = [
     ("python-fu-align-center-v", "Centrer verticalement", "Filtres > Vecteur"),
     ("python-fu-align-bottom", "Aligner en bas", "Filtres > Vecteur"),
     # Actions Recorder
-    ("python-fu-record-action", "Enregistrer une action", "Filtres > Automatisation"),
+    ("python-fu-record-action", "Enregistrer les effets du calque comme action", "Filtres > Automatisation"),
     ("python-fu-play-action", "Lire une action", "Filtres > Automatisation"),
 
     # Data Merge

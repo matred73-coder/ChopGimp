@@ -16,6 +16,7 @@ ChopGimp — commandes de texte (façon Illustrator / Photoshop).
 Le texte reste modifiable : l'effet est une propriété du calque de texte
 (rendu par app/text/chopgimp-textfx.c).
 """
+import html
 import re
 import sys
 
@@ -25,7 +26,8 @@ gi.require_version("GimpUi", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gimp, GimpUi, GLib, GObject, Gtk
 
-from chopgimp_common import ok, fail, pdb_call as call, walk_layers, dialog_box, spin_scale, form_grid
+from chopgimp_common import ok, fail, pdb_call as call, walk_layers, dialog_box, spin_scale, form_grid, \
+    no_leftovers
 
 AUTHOR, YEAR = "ChopGimp", "2026"
 # 3.32.0 : barre de menus : menu « Texte », placé par tools/build_menus.py
@@ -55,6 +57,8 @@ def text_layers(drawables):
 
 def text_path(image, layer):
     path = Gimp.Path.new_from_text_layer(image, layer)
+    if not path.get_strokes():          # texte vide : le calque reste tel quel
+        raise ValueError("« %s » : aucun caractère à convertir." % layer.get_name())
     image.insert_path(path, None, 0)
     return path
 
@@ -84,9 +88,10 @@ def short_name(layer):
 def outline(image, layers):
     out = []
     for layer in layers:
-        path = text_path(image, layer)
-        vl = vector_from_path(image, path, layer, short_name(layer))
-        image.remove_layer(layer)
+        with no_leftovers(image):
+            path = text_path(image, layer)
+            vl = vector_from_path(image, path, layer, short_name(layer))
+            image.remove_layer(layer)
         out.append(vl)
     image.set_selected_layers(out)
 
@@ -102,33 +107,38 @@ def outline_letters(image, layers):
     « o », du « a »…) restent avec leur lettre."""
     groups_out = []
     for layer in layers:
-        path = text_path(image, layer)
-        strokes = list(path.get_strokes())
-        bounds = {sid: stroke_bounds(path, sid) for sid in strokes}
-
-        def inside(a, b):
-            ax0, ay0, ax1, ay1 = bounds[a]
-            bx0, by0, bx1, by1 = bounds[b]
-            return a != b and ax0 >= bx0 and ay0 >= by0 and ax1 <= bx1 and ay1 <= by1
-
-        outers = [s for s in strokes if not any(inside(s, o) for o in strokes)]
-        outers.sort(key=lambda s: (bounds[s][0], bounds[s][1]))
-
-        group = Gimp.GroupLayer.new(image, short_name(layer))
-        image.insert_layer(group, layer.get_parent(), image.get_item_position(layer))
-        for i, o in enumerate(outers):
-            letter = Gimp.Path.new(image, "%s %d" % (short_name(layer), i + 1))
-            for s in [o] + [h for h in strokes if inside(h, o) and
-                            not any(inside(h, m) and inside(m, o) for m in strokes)]:
-                t, pts, closed = path.stroke_get_points(s)
-                letter.stroke_new_from_points(t, pts, closed)
-            image.insert_path(letter, None, 0)
-            vector_from_path(image, letter, layer, "%s %d" % (short_name(layer), i + 1),
-                             parent=group, position=len(outers))
-        image.remove_path(path)
-        image.remove_layer(layer)
-        groups_out.append(group)
+        with no_leftovers(image):
+            groups_out.append(_outline_letters(image, layer))
     image.set_selected_layers(groups_out)
+
+
+def _outline_letters(image, layer):
+    path = text_path(image, layer)
+    strokes = list(path.get_strokes())
+    bounds = {sid: stroke_bounds(path, sid) for sid in strokes}
+
+    def inside(a, b):
+        ax0, ay0, ax1, ay1 = bounds[a]
+        bx0, by0, bx1, by1 = bounds[b]
+        return a != b and ax0 >= bx0 and ay0 >= by0 and ax1 <= bx1 and ay1 <= by1
+
+    outers = [s for s in strokes if not any(inside(s, o) for o in strokes)]
+    outers.sort(key=lambda s: (bounds[s][0], bounds[s][1]))
+
+    group = Gimp.GroupLayer.new(image, short_name(layer))
+    image.insert_layer(group, layer.get_parent(), image.get_item_position(layer))
+    for i, o in enumerate(outers):
+        letter = Gimp.Path.new(image, "%s %d" % (short_name(layer), i + 1))
+        for s in [o] + [h for h in strokes if inside(h, o) and
+                        not any(inside(h, m) and inside(m, o) for m in strokes)]:
+            t, pts, closed = path.stroke_get_points(s)
+            letter.stroke_new_from_points(t, pts, closed)
+        image.insert_path(letter, None, 0)
+        vector_from_path(image, letter, layer, "%s %d" % (short_name(layer), i + 1),
+                         parent=group, position=len(outers))
+    image.remove_path(path)
+    image.remove_layer(layer)
+    return group
 
 
 # ─── effets de texte (déformation, tracé, forme) ───────────────────────
@@ -300,6 +310,51 @@ def shape_dialog(layer, path):
 
 # ─── rechercher / remplacer ─────────────────────────────────────────────
 
+def markup_subn(rx, repl, markup):
+    """Remplace dans un texte à styles (« <markup>…</markup> ») sans perdre les
+    styles : le remplacement prend celui du premier caractère trouvé.
+    → (nouveau texte, nombre de remplacements)"""
+    tokens = re.findall(r"<[^>]*>|&[^;<\s]*;|[^<]", markup)
+    chars = [i for i, t in enumerate(tokens) if not (len(t) > 1 and t[0] == "<")]
+    # une entité fait un seul caractère dans le texte affiché
+    text = "".join(html.unescape(tokens[i])[:1] or " " for i in chars)
+    n = 0
+    for m in rx.finditer(text):
+        if m.end() == m.start():
+            continue
+        for k in range(m.start(), m.end()):
+            tokens[chars[k]] = ""
+        tokens[chars[m.start()]] = html.escape(repl, quote=False)
+        n += 1
+    return "".join(tokens), n
+
+
+def find_replace(image, rx, repl):
+    """→ (remplacements, calques touchés, calques refusés)"""
+    count = layers = 0
+    failed = []
+    image.undo_group_start()
+    try:
+        for layer in walk_layers(image.get_layers()):
+            if not is_live_text(layer):
+                continue
+            markup = layer.get_markup()          # None : texte sans style par caractère
+            if markup:
+                new, n = markup_subn(rx, repl, markup)
+            else:
+                new, n = rx.subn(lambda _m: repl, layer.get_text() or "")
+            if not n:
+                continue
+            if layer.set_markup(new) if markup else layer.set_text(new):
+                count += n
+                layers += 1
+            else:
+                failed.append(layer.get_name())
+    finally:
+        image.undo_group_end()
+    return count, layers, failed
+
+
 def find_replace_dialog(image):
     GimpUi.init("chopgimp_text")
     dialog = GimpUi.Dialog(title="Rechercher et remplacer le texte", role="chopgimp-find-replace",
@@ -328,22 +383,12 @@ def find_replace_dialog(image):
         if whole.get_active():
             pattern = r"\b" + pattern + r"\b"
         rx = re.compile(pattern, 0 if case.get_active() else re.IGNORECASE)
-        count = layers = 0
-        image.undo_group_start()
-        try:
-            for layer in walk_layers(image.get_layers()):
-                if not is_live_text(layer):
-                    continue
-                text = layer.get_text() or ""
-                new, n = rx.subn(repl.get_text().replace("\\", "\\\\"), text)
-                if n:
-                    layer.set_text(new)      # (le style par caractère est réinitialisé)
-                    count += n
-                    layers += 1
-        finally:
-            image.undo_group_end()
+        count, layers, failed = find_replace(image, rx, repl.get_text())
         Gimp.displays_flush()
-        status.set_text("%d remplacement(s) dans %d calque(s) de texte." % (count, layers))
+        msg = "%d remplacement(s) dans %d calque(s) de texte." % (count, layers)
+        if failed:
+            msg += "\nÉchec sur : %s" % ", ".join(failed)
+        status.set_text(msg)
     dialog.destroy()
 
 
@@ -447,6 +492,8 @@ class ChopGimpText(Gimp.PlugIn):
                     text_path(image, layer).set_name(short_name(layer))
             elif name == "chopgimp-text-lorem":
                 lorem(image, layers)
+        except ValueError as e:
+            return fail(procedure, str(e))
         finally:
             image.undo_group_end()
             Gimp.displays_flush()

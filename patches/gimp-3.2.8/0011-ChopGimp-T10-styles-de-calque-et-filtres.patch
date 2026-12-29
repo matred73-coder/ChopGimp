@@ -21,7 +21,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  app/operations/gimp-operations.c             |   12 +
  app/operations/gimpoperationbehindknockout.c |  157 ++
  app/operations/gimpoperationbehindknockout.h |   49 +
- app/operations/gimpoperationcontour.c        | 2598 ++++++++++++++++++
+ app/operations/gimpoperationcontour.c        | 2600 ++++++++++++++++++
  app/operations/gimpoperationcontour.h        |  208 ++
  app/operations/meson.build                   |    5 +
  app/tools/gimpfilteroptions.c                |   35 +-
@@ -33,7 +33,7 @@ Anciens patchs : 0039, 0094, 0095, 0101, 0113, 0115.
  libgimpbase/gimpbaseenums.c                  |   78 +
  libgimpbase/gimpbaseenums.h                  |   60 +
  pdb/enums.pl                                 |   32 +
- 28 files changed, 5695 insertions(+), 80 deletions(-)
+ 28 files changed, 5697 insertions(+), 80 deletions(-)
  create mode 100644 app/core/chopgimp-behind-effects.c
  create mode 100644 app/core/chopgimp-behind-effects.h
  create mode 100644 app/core/chopgimp-style-clipboard.c
@@ -2937,10 +2937,10 @@ index 0000000..e587236
 +GType   gimp_operation_behind_knockout_get_type (void) G_GNUC_CONST;
 diff --git a/app/operations/gimpoperationcontour.c b/app/operations/gimpoperationcontour.c
 new file mode 100644
-index 0000000..7041d41
+index 0000000..bce6439
 --- /dev/null
 +++ b/app/operations/gimpoperationcontour.c
-@@ -0,0 +1,2598 @@
+@@ -0,0 +1,2600 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -5220,7 +5220,9 @@ index 0000000..7041d41
 +              memcpy (layer_row, src_row, sizeof (gfloat) * 4 * width);
 +            }
 +
-+          comp->blend_func (NULL, in_row, layer_row, comp_row, width);
++          /*  the luminance modes ask the operation for its color space  */
++          comp->blend_func (GEGL_OPERATION (self),
++                            in_row, layer_row, comp_row, width);
 +
 +          /*  back to the processing format, in layer_row  */
 +          if (comp->from_blend)

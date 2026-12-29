@@ -18,6 +18,7 @@ Filtres > Camera Raw…
     destructifs (« Camera Raw : … »), réglés avec aperçu en direct et
     modifiables ensuite (icône fx).
 """
+import hashlib
 import os
 import sys
 import time
@@ -63,6 +64,7 @@ PROCS = {
     "chopgimp-blend-if": ("Options de fusion « Si »…", "<Image>/Layer/Style de calque"),
 }
 BLEND_PARASITE = "chopgimp-blend-if"
+BLEND_MASK = "chopgimp-blend-if-mask"    # empreinte du masque créé par « Si »
 CR_PREFIX = "Camera Raw : "
 SNAP_PARASITE = "chopgimp-snapshot-of"
 SNAP_NAME = "chopgimp-snapshot-name"
@@ -138,6 +140,9 @@ def fill_gradient(image, run_mode):
     if res.index(0) == Gimp.PDBStatusType.CANCEL:
         image.remove_layer(layer)
         return "cancel"
+    if res.index(0) != Gimp.PDBStatusType.SUCCESS:      # pas de calque blanc à la place
+        image.remove_layer(layer)
+        return "Le dégradé n'a pas pu être appliqué."
     return None
 
 
@@ -259,6 +264,40 @@ def cr_apply(layer, values, keep=None):
         layer.append_filter(f)
 
 
+# (clé, propriété du filtre, propriété → valeur du curseur)
+CR_READ = {
+    "exposure": ("exposure", lambda p: p),
+    "contrast": ("contrast", lambda p: p * 100),
+    "highlights": ("highlights", lambda p: p),
+    "shadows": ("shadows", lambda p: p),
+    "clarity": ("scale", lambda p: p * 100),
+    "vibrance": ("scale", lambda p: (p - 1) * 200),
+    "saturation": ("saturation", lambda p: p * 100),
+    "temperature": ("intended-temperature", lambda p: p),
+    "grain": ("red", lambda p: p * 400),
+}
+
+
+def cr_values(layer):
+    """Valeurs des curseurs d'après les filtres « Camera Raw : » visibles."""
+    out = {}
+    filters = {f.get_name(): f for f in (layer.get_filters() or []) if f.get_visible()}
+    for key, label, lo, hi, default, op, props in CR:
+        f = filters.get(CR_PREFIX + label)
+        if f is None:
+            continue
+        try:
+            if key == "vignette":
+                v = f.get_opacity() * 100
+            else:
+                prop, conv = CR_READ[key]
+                v = conv(f.get_config().get_property(prop))
+        except (TypeError, ValueError):
+            continue
+        out[key] = max(lo, min(hi, round(v, 2) if isinstance(lo, float) else round(v)))
+    return out
+
+
 def camera_raw(image, layer):
     GimpUi.init("chopgimp_studio")
     dlg = GimpUi.Dialog(title="Camera Raw — " + layer.get_name(), role="chopgimp-camera-raw", modal=True)
@@ -273,11 +312,12 @@ def camera_raw(image, layer):
         main.pack_start(frame(title, b), False, False, 0)
         boxes.update({k: b for k in keys})
     scales = {}
+    current = cr_values(layer)          # réouverture : les réglages déjà posés
     for key, label, lo, hi, default, op, props in CR:
         is_float = isinstance(lo, float)
         step = 0.05 if is_float else 1
         page = 0.5 if is_float else (500 if hi - lo > 1000 else 10)
-        adj = Gtk.Adjustment(value=default, lower=lo, upper=hi, step_increment=step, page_increment=page)
+        adj = Gtk.Adjustment(value=current.get(key, default), lower=lo, upper=hi, step_increment=step, page_increment=page)
         sc = spin_scale(adj, label, digits=2 if is_float else 0)
         boxes[key].pack_start(sc, False, False, 0)
         scales[key] = sc
@@ -290,6 +330,8 @@ def camera_raw(image, layer):
 
     def values():
         return {k: s.get_value() for k, s in scales.items()}
+
+    initial = values()
 
     def refresh():
         pending[0] = 0
@@ -333,6 +375,8 @@ def camera_raw(image, layer):
             dlg.destroy()
     if resp != Gtk.ResponseType.OK:
         return "cancel"
+    if final == initial:                # rien de changé
+        return None
     image.undo_group_start()
     try:
         cr_apply(layer, final)
@@ -375,6 +419,10 @@ def blend_if_apply(image, layer, this, below):
                 return None
             return ("Ce calque a déjà un masque de calque : appliquez-le ou supprimez-le "
                     "avant les options de fusion « Si ».")
+        if get_parasite_text(layer, BLEND_MASK) != mask_digest(layer.get_mask()):
+            return ("Le masque de fusion « Si » de ce calque a été modifié depuis (peinture, "
+                    "recadrage…) : il n'est pas remplacé. Appliquez-le ou supprimez-le avant de "
+                    "relancer les options de fusion « Si ».")
         layer.remove_mask(Gimp.MaskApplyMode.DISCARD)
     if active:
         mask = layer.create_mask(Gimp.AddMaskType.COPY if tuple(this) != neutral
@@ -385,8 +433,17 @@ def blend_if_apply(image, layer, this, below):
         if tuple(below) != neutral:
             blend_if_below(image, layer, mask, below)
     set_parasite_text(layer, BLEND_PARASITE,
-                      "%d %d %d %d %d %d %d %d" % (tuple(this) + tuple(below)), 0)
+                      "%d %d %d %d %d %d %d %d" % (tuple(this) + tuple(below)), 3)       # persistant, annulable
+    if active:
+        set_parasite_text(layer, BLEND_MASK, mask_digest(mask), 3)
     return None
+
+
+def mask_digest(mask):
+    """Empreinte des pixels du masque : reconnaît un masque repeint."""
+    w, h = mask.get_width(), mask.get_height()
+    data = mask.get_buffer().get(Gegl.Rectangle.new(0, 0, w, h), 1.0, "Y u8", Gegl.AbyssPolicy.NONE)
+    return "%dx%d %s" % (w, h, hashlib.sha256(data).hexdigest())
 
 
 def blend_if_values(layer):
@@ -411,11 +468,13 @@ def blend_if_below(image, layer, mask, below):
         sibs = list(parent.get_children() if parent else image.get_layers())
         hidden += [l for l in sibs[:sibs.index(node)] if l.get_visible()]
         node = parent
-    for l in hidden:
-        l.set_visible(False)
-    under = Gimp.Layer.new_from_visible(image, image, "dessous")
-    for l in hidden:
-        l.set_visible(True)
+    try:
+        for l in hidden:
+            l.set_visible(False)
+        under = Gimp.Layer.new_from_visible(image, image, "dessous")
+    finally:
+        for l in hidden:
+            l.set_visible(True)
     image.insert_layer(under, None, 0)
     try:
         under.desaturate(Gimp.DesaturateMode.LUMINANCE)

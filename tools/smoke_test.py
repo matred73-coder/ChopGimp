@@ -5051,8 +5051,384 @@ try:
             shutil.rmtree(os.path.join(Gimp.directory(), k, d), ignore_errors=True)
     except Exception:
         report(False, "Importer des brosses", traceback.format_exc().replace("\n", " | ")[:400])
+    # 4.5.13 — contrôle du code : plantages, annulations et vectoriel
+    try:
+        import re as re513
+        # supprimer / couper un groupe et son enfant sélectionnés ensemble (plantage)
+        for cmd in ("delete", "cut-objects"):
+            im, vl, c = scene(300, 200, [square(20, 20, 40), square(80, 20, 40), square(200, 20, 40)])
+            c("select-at:40:40"); c("select-add-at:100:40"); c("group")
+            m = re513.search(r'<group id="([1-9][0-9]*)".*?<path id="([0-9]+)"', vxml(vl), re513.S)
+            sel = c("select-ids:%s:%s" % m.groups())
+            ok = c(cmd)
+            x = vxml(vl)
+            u = c("bench-undo")
+            report(sel and ok and x.count("<path ") == 1 and u and vxml(vl).count("<path ") == 3,
+                   "Groupe et son enfant sélectionnés : %s" % cmd, "%d objet(s)" % x.count("<path "))
+            im.delete()
+
+        # objet de plus de 32 767 px de large
+        im, vl, c = scene(40000, 40, [([(10, 10), (39990, 10), (39990, 30), (10, 30)], True)], stroke=False)
+        a = [alpha_at(vl, x_, 20) for x_ in (100, 16390, 32700, 32800, 39900)]
+        report(vl.get_width() > 39000 and min(a) == 255, "Objet vectoriel de 40 000 px de large", str(a))
+        im.delete()
+
+        # Historique : deux étapes d'un coup, le déplacement du calque aussi
+        im, vl, c = scene(300, 200, [square(20, 20, 40), square(100, 20, 40)], stroke=False)
+        o0, x0 = vl.get_offsets()[1:], vxml(vl)
+        vl.set_offsets(o0[0] + 50, o0[1] + 30)
+        c("select-all"); c("drag-sim:7:0:1")
+        o1 = vl.get_offsets()[1:]
+        u = c("bench-undo:2")
+        x2 = vxml(vl)
+        o2 = vl.get_offsets()[1:]
+        r2 = c("bench-redo:2")
+        o3 = vl.get_offsets()[1:]
+        report(u and o1 != o0 and o2 == o0 and x2 == x0 and r2 and o3 == o1,
+               "Annuler / rétablir plusieurs étapes d'un coup : calque d'objets à sa place",
+               "%s -> %s -> %s -> %s" % (o0, o1, o2, o3))
+        im.delete()
+
+        # « Modifier le symbole » puis annuler : symbole et occurrences des autres calques
+        im, vl, c = scene(400, 300, [square(20, 20, 40), square(90, 40, 40)], stroke=False)
+        c("select-all"); c("symbol-new:S")
+        v2 = vl.copy(); im.insert_layer(v2, None, 0)
+        im.set_selected_layers([vl])
+        def state513():
+            p_ = im.get_parasite("chopgimp-symbols")
+            strip = lambda t: re513.sub(r' (next-)?id="[0-9]+"', "", t)
+            return (bytes(p_.get_data()), strip(vxml(vl)), strip(vxml(v2)))
+        s0 = state513()
+        ok = c("symbol-edit:s1") and c("align-left")
+        s1 = state513()
+        u = c("bench-undo")
+        s2 = state513()
+        r2 = c("bench-redo")
+        s3 = state513()
+        report(ok and all(a_ != b_ for a_, b_ in zip(s0, s1)) and u and s2 == s0 and r2 and s3 == s1,
+               "Modifier le symbole, annuler, rétablir : symbole et autres calques suivent",
+               "change %s, annule %s, retabli %s" % ([a_ != b_ for a_, b_ in zip(s0, s1)],
+                                                    [a_ == b_ for a_, b_ in zip(s0, s2)],
+                                                    [a_ == b_ for a_, b_ in zip(s1, s3)]))
+        im.delete()
+
+        # Simplifier un tracé ouvert : il reste ouvert
+        im, vl, c = scene(400, 200, [([(20 + 6 * i, 100 + (i % 3)) for i in range(50)], False)],
+                          fill=False)
+        c("select-all")
+        ok = c("simplify:2")
+        d_ = re513.search(r' d="([^"]*)"', vxml(vl)).group(1)
+        report(ok and "Z" not in d_.upper() and alpha_at(vl, 60, 101) > 0,
+               "Simplifier : un tracé ouvert reste ouvert", d_[:80])
+        im.delete()
+
+        # effets des objets d'un motif gardés à la réouverture ; deux motifs sur un objet
+        im, vl, c = scene(400, 300, [square(200, 200, 40), square(20, 20, 120)], stroke=False)
+        c("select-at:220:220"); c("lpe-add:type=zigzag;size=8;ridges=12")
+        c("pattern-make:M1"); c("select-at:80:80"); c("pattern-apply:M1")
+        before = vxml(vl)
+        p1 = os.path.join(TMP, "motif-effets.xcf")
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(p1), None)
+        im.delete()
+        im = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(p1))
+        vl = im.get_layers()[0]
+        mat = lambda t: re513.search(r'type="vpattern"[^>]*material="([^"]*)"', t)
+        m0, m1 = mat(before), mat(vxml(vl))
+        report(m0 and m1 and "zigzag" in m0.group(1) and "&#10;" in m1.group(1) and
+               m0.group(1) == m1.group(1), "Motif : effets de ses objets gardés à la réouverture")
+        im.delete()
+
+        # vectorisation agrandie : les épaisseurs suivent
+        im, vl, c = scene(200, 200, [square(20, 20, 60)])
+        la = Gimp.Layer.new(im, "trait", 200, 200, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+        im.insert_layer(la, None, 0)
+        la.fill(Gimp.FillType.WHITE)
+        im.select_rectangle(Gimp.ChannelOps.REPLACE, 20, 95, 160, 10)
+        Gimp.context_push(); Gimp.context_set_foreground(color(0, 0, 0))
+        la.edit_fill(Gimp.FillType.FOREGROUND); Gimp.context_pop()
+        Gimp.Selection.none(im)
+        r = run("chopgimp-image-trace", drawable=la, options="technical", live=True)
+        lt = r.index(1)
+        w0 = [float(v_) for v_ in re513.findall(r'<stroke type="color"[^>]* width="([^"]*)"', vxml(lt))]
+        im.scale(400, 400)
+        run("chopgimp-image-trace-command", layer=lt, command="retrace")
+        w1 = [float(v_) for v_ in re513.findall(r'<stroke type="color"[^>]* width="([^"]*)"', vxml(lt))]
+        report(w0 and w1 and abs(max(w1) / max(w0) - 2) < 0.1,
+               "Vectoriser de nouveau un calque agrandi : épaisseurs à l'échelle",
+               "%s -> %s" % (w0[:3], w1[:3]))
+        im.delete()
+
+        # tracé vide ou ligne droite, sans contour : dupliquer (plantage)
+        for pts_ in ((), ((10, 40), (90, 40))):
+            im = Gimp.Image.new(100, 80, Gimp.ImageBaseType.RGB)
+            p = Gimp.Path.new(im, "p")
+            if pts_:
+                s_ = p.bezier_stroke_new_moveto(*pts_[0]); p.bezier_stroke_lineto(s_, *pts_[1])
+            im.insert_path(p, None, -1)
+            v_ = Gimp.VectorLayer.new(im, p); v_.set_enable_stroke(False); im.insert_layer(v_, None, 0)
+            v_.refresh()
+            size_ = (v_.get_width(), v_.get_height())
+            d_ = im.duplicate()
+            report(min(size_) >= 1 and d_ is not None and len(d_.get_layers()) == 1,
+                   "Dupliquer un calque vectoriel sans surface (%s)" % ("ligne" if pts_ else "vide"), str(size_))
+            d_.delete(); im.delete()
+
+        # aligner un groupe et son enfant sélectionnés ensemble : un seul déplacement
+        im, vl, c = scene(300, 200, [square(100, 20, 40), square(160, 20, 40), square(20, 120, 40)], stroke=False)
+        c("select-at:110:40"); c("select-add-at:170:40"); c("group")
+        m = re513.search(r'<group id="([1-9][0-9]*)".*?<path id="([0-9]+)"', vxml(vl), re513.S)
+        solo = [i_ for i_ in re513.findall(r'<path id="([0-9]+)"', re513.sub(r'<group id="[1-9].*?</group>', "", vxml(vl), flags=re513.S))]
+        ok = len(solo) == 1 and c("select-ids:%s:%s:%s" % (m.groups() + (solo[0],)))
+        c("align-left")
+        a = [alpha_at(vl, x_, 40) for x_ in (30, 70, 100)]
+        report(ok and a == [255, 0, 255], "Aligner un groupe et son enfant : un seul déplacement", str(a))
+        im.delete()
+
+        # commandes vides : refusées, sans plantage
+        im, vl, c = scene(100, 100, [square(20, 20, 40)])
+        c("select-all")
+        r = [c(""), c("drag-copy-to:")]
+        report(r == [False, False], "Commandes d'objets vides : refusées", str(r))
+
+        # rétrécir de plus de la moitié : plus rien (et non une forme retournée)
+        pa = Gimp.Path.new(im, "r"); im.insert_path(pa, None, -1)
+        s_ = pa.bezier_stroke_new_moveto(10, 10)
+        for xy in ((60, 10), (60, 30), (10, 30)):
+            pa.bezier_stroke_lineto(s_, *xy)
+        pa.stroke_close(s_)
+        def n513(d_):
+            r_ = run("chopgimp-path-offset", path=pa, distance=float(d_), join=0)
+            p_ = r_.index(1) if r_ is not None and r_.length() > 1 else None
+            return len(p_.get_strokes()) if p_ is not None else 0
+        n_ = [n513(d_) for d_ in (5, -5, -9, -14)]
+        report(n_ == [1, 1, 1, 0], "Rétrécir une forme de plus de la moitié : rien", str(n_))
+        im.delete()
+
+        # Pathfinder : les formes telles qu'on les voit (effets compris)
+        im, vl, c = scene(300, 200, [square(40, 40, 60), square(90, 40, 60)], stroke=False)
+        c("select-at:50:70"); c("lpe-add:type=offset;distance=20")
+        seen = alpha_at(vl, 30, 70)
+        c("select-all")
+        run("chopgimp-vobjects-pathfinder", image=im, operation=0)
+        x = vxml(vl)
+        report(seen == 255 and x.count("<path ") == 1 and alpha_at(vl, 30, 70) == 255,
+               "Pathfinder : effets des objets compris", "%s %s" % (x.count("<path "), alpha_at(vl, 30, 70)))
+        im.delete()
+
+        # motif dont la taille n'est pas entière : pas de dérive
+        im, vl, c = scene(700, 200, [square(600, 150, 10.4), square(10, 10, 100)], stroke=False)
+        c("select-at:605:155"); c("pattern-make:M2"); c("select-at:50:50"); c("pattern-apply:M2")
+        report("vpattern" in vxml(vl) and alpha_at(vl, 60, 60) > 200, "Motif de taille non entière")
+        im.delete()
+
+        # groupes imbriqués à l'infini (fichier piégé) : refusé, sans plantage
+        im, vl, c = scene(100, 100, [square(20, 20, 40)])
+        x0 = vxml(vl)
+        i_ = x0.index("<path ")
+        run("chopgimp-vobjects-set-xml", layer=vl, xml=x0[:i_] + "<group>" * 100000 + "</group>" * 100000 + x0[i_:])
+        report(vxml(vl).count("<path ") == 1, "Groupes imbriqués sans fin : refusés")
+        im.delete()
+
+        # emoji en couleur dans un texte tourné ; contour seul extérieur
+        im = Gimp.Image.new(400, 300, 0)
+        font = Gimp.Font.get_by_name("Noto Color Emoji") or Gimp.Font.get_by_name("Sans-serif")
+        t = Gimp.TextLayer.new(im, "\U0001F534", font, 100.0, Gimp.Unit.pixel()); im.insert_layer(t, None, 0)
+        t.set_offsets(100, 80)
+        def reds(l_):
+            b_ = bytes(l_.get_buffer().get(Gegl.Rectangle.new(0, 0, l_.get_width(), l_.get_height()), 1.0,
+                                           "R'G'B'A u8", Gegl.AbyssPolicy.NONE))
+            return sum(1 for k in range(0, len(b_), 4) if b_[k + 3] > 200 and b_[k] > 180 and b_[k + 2] < 120)
+        n0 = reds(t)
+        run("chopgimp-text-fx-set", layer=t, spec="warp=arc;bend=20", **{"push-undo": True})
+        n1 = reds(t)
+        report(n0 > 1000 and 0.6 < n1 / n0 < 1.6, "Emoji en couleur gardé sur un texte déformé", "%d -> %d" % (n0, n1))
+        t2 = Gimp.TextLayer.new(im, "I", Gimp.Font.get_by_name("Sans-serif"), 200.0, Gimp.Unit.pixel()); im.insert_layer(t2, None, 0)
+        t2.set_outline(Gimp.TextOutline.STROKE_ONLY); t2.set_outline_width(4.0, Gimp.Unit.pixel())
+        t2.set_outline_direction(Gimp.TextOutlineDirection.OUTER)
+        def opaque(l_):
+            b_ = bytes(l_.get_buffer().get(Gegl.Rectangle.new(0, 0, l_.get_width(), l_.get_height()), 1.0,
+                                           "R'G'B'A u8", Gegl.AbyssPolicy.NONE))
+            return sum(b_[3::4]) / 255.0
+        n0 = opaque(t2)
+        run("chopgimp-text-fx-set", layer=t2, spec="warp=arc;bend=5", **{"push-undo": True})
+        n1 = opaque(t2)
+        report(n0 > 100 and 0.8 < n1 / n0 < 1.25, "Contour seul, extérieur : l'intérieur reste vide avec un effet",
+               "%d -> %d" % (n0, n1))
+        im.delete()
+    except Exception:
+        report(False, "4.5.13 Contrôle du code", traceback.format_exc().replace("\n", " | ")[:500])
+    # 4.5.13 — contrôle du code : greffons
+    try:
+        import re, shutil, sys
+        NI = {"run-mode": Gimp.RunMode.NONINTERACTIVE}
+        base = os.path.join(TMP, "greffons-4513"); shutil.rmtree(base, ignore_errors=True); os.makedirs(base)
+        for p_ in ("chopgimp_text", "chopgimp_studio", "chopgimp_atelier", "chopgimp_pdf", "chopgimp_update"):
+            sys.path.insert(0, next(d for d in (os.path.join(b, "plug-ins", p_) for b in (Gimp.directory(), "/app/lib/gimp/3.0"))
+                                    if os.path.isdir(d)))
+        import bd, chopgimp_text, chopgimp_studio, chopgimp_pdf, chopgimp_update
+
+        def walk513(ls):
+            for l_ in ls:
+                yield l_
+                if l_.is_group():
+                    yield from walk513(l_.get_children())
+
+        # contour : chaque objet garde sa couleur
+        im_, vl_, _c = scene(300, 300, [square(20, 20, 60), square(150, 150, 80)])
+        x_ = vxml(vl_).replace('color="1 1 1 1"', 'color="1 0 0 1"', 1).replace('color="1 1 1 1"', 'color="0 0 1 1"', 1)
+        run("chopgimp-vobjects-set-xml", layer=vl_, xml=x_)
+        run("chopgimp-contour-offset", **NI, image=im_, drawables=[vl_], distance=5.0)
+        l_ = im_.get_layers()[0]
+        report(rgba_at(l_, 50, 50)[:3] == (255, 0, 0) and rgba_at(l_, 190, 190)[:3] == (0, 0, 255),
+               "Contours : styles gardés sur un calque à plusieurs objets")
+
+        # redresser avec une sélection
+        im_ = Gimp.Image.new(200, 200, 0)
+        l_ = Gimp.Layer.new(im_, "f", 200, 200, 1, 100, 28); im_.insert_layer(l_, None, 0); l_.fill(Gimp.FillType.WHITE)
+        p_ = Gimp.Path.new(im_, "p"); im_.insert_path(p_, None, 0)
+        s_ = p_.bezier_stroke_new_moveto(20, 90); p_.bezier_stroke_lineto(s_, 180, 110); im_.set_selected_paths([p_])
+        im_.select_rectangle(Gimp.ChannelOps.REPLACE, 0, 0, 60, 60)
+        run("chopgimp-straighten", **NI, image=im_, drawables=[l_])
+        report(im_.get_floating_sel() is None and len(im_.get_layers()) == 1, "Redresser avec une sélection")
+
+        # rechercher / remplacer dans un texte à styles
+        new_, n_ = chopgimp_text.markup_subn(re.compile("chat"), "A&B", "<markup>un <b>chat</b> &amp; moi</markup>")
+        report((new_, n_) == ("<markup>un <b>A&amp;B</b> &amp; moi</markup>", 1), "Remplacer : styles gardés", new_)
+
+        # « Si » : masque repeint gardé ; Camera Raw : curseurs relus
+        im_ = Gimp.Image.new(60, 60, 0)
+        l_ = Gimp.Layer.new(im_, "f", 60, 60, 1, 100, 28); im_.insert_layer(l_, None, 0); l_.fill(Gimp.FillType.WHITE)
+        chopgimp_studio.cr_apply(l_, {"exposure": 1.25, "grain": 37, "vignette": 30})
+        report(chopgimp_studio.cr_values(l_) == {"exposure": 1.25, "grain": 37, "vignette": 30}, "Camera Raw : réglages relus")
+        chopgimp_studio.blend_if_apply(im_, l_, (10, 20, 255, 255), (0, 0, 255, 255))
+        m_ = l_.get_mask(); m_.get_buffer().set(Gegl.Rectangle.new(0, 0, 5, 5), "Y u8", bytes(25)); m_.get_buffer().flush(); m_.update(0, 0, 5, 5)
+        report(chopgimp_studio.blend_if_apply(im_, l_, (0, 0, 255, 255), (0, 0, 255, 255)) and l_.get_mask() is not None,
+               "« Si » : masque repeint gardé")
+
+        # BD : 11 planches, ordre et noms libres
+        im_ = Gimp.Image.new(440, 30, 0)
+        l_ = Gimp.Layer.new(im_, "f", 440, 30, 1, 100, 28); im_.insert_layer(l_, None, 0); l_.fill(Gimp.FillType.WHITE)
+        for i_ in range(11):
+            run("chopgimp-artboards-command", image=im_, command="add:%d:0:40:30:Planche %d" % (i_ * 40, i_ + 1))
+        w1_, w2_ = [], []
+        e_ = bd.export_pages(im_, "png", base + "/alb", 20, w1_) or bd.export_pages(im_, "png", base + "/alb", 20, w2_)
+        report(not e_ and [os.path.basename(f) for f in w1_] == ["alb-Planche %d.png" % (i + 1) for i in range(11)] and
+               w2_[0].endswith("alb-Planche 1 (2).png"), "BD : ordre des planches, rien d'écrasé", str(e_))
+
+        # BD : réglages du texte gardés (ils étaient posés avant l'insertion)
+        im_ = Gimp.Image.new(400, 300, 0)
+        bd.onomatopoeia(im_, "BOUM", 20, color(1, 0, 0), color(0, 0, 1), 0.8)
+        t_ = im_.get_selected_layers()[0]
+        c_ = [round(v) for v in t_.get_color().get_rgba()[:3]]
+        report(c_ == [1, 0, 0] and t_.get_outline() == Gimp.TextOutline.STROKE_FILL,
+               "BD : couleur et contour d'une onomatopée", str(c_))
+        bd.balloon(im_, *list(bd.BUBBLE_STYLE)[:1], "none", "Salut", 300.0)
+        t_ = next(l_ for l_ in walk513(im_.get_layers()) if l_.is_text_layer() and l_.get_text() == "Salut")
+        report(t_.get_justification() == Gimp.TextJustification.CENTER, "BD : texte d'une bulle centré")
+
+        # PDF : pages ; SVG : symbole accentué, <use> en cascade
+        def pages_(s):
+            try:
+                return chopgimp_pdf.parse_pages(s, 3)
+            except ValueError:
+                return "refus"
+        report([pages_(s) for s in ("1;3", "2-", "abc", "9")] == [[0, 2], [1, 2], "refus", "refus"], "PDF : choix des pages")
+        def svg_(name, body):
+            f = os.path.join(base, name)
+            open(f, "w", encoding="utf-8").write('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink='
+                '"http://www.w3.org/1999/xlink" width="100" height="100">%s</svg>' % body)
+            return run("file-chopgimp-svg-load", **NI, file=Gio.File.new_for_path(f)).index(1)
+        im_ = svg_("s.svg", '<symbol id="étoile"><rect width="20" height="20"/></symbol><use xlink:href="#étoile"/>')
+        report(im_ is not None and im_.get_parasite("chopgimp-symbols") is not None, "SVG : symbole au nom accentué")
+        g_ = "".join('<g id="g%d">%s</g>' % (i, '<use xlink:href="#g%d"/>' % (i - 1) * 8 if i else '<rect width="3" height="3"/>')
+                     for i in range(6))
+        im_ = svg_("b.svg", "<defs>%s</defs><use xlink:href='#g5'/>" % g_)
+        report(im_ is not None and len(im_.get_layers()) == 1, "SVG : <use> en cascade importés en image")
+
+        # PSD : l'ombre d'un groupe revient
+        im_ = Gimp.Image.new(200, 200, 0)
+        g_ = Gimp.GroupLayer.new(im_, "Groupe"); im_.insert_layer(g_, None, 0); g_.set_mode(Gimp.LayerMode.NORMAL)
+        l_ = Gimp.Layer.new(im_, "f", 60, 60, 1, 100, 28); im_.insert_layer(l_, g_, 0); l_.set_offsets(50, 50); l_.fill(Gimp.FillType.WHITE)
+        g_.append_filter(Gimp.DrawableFilter.new(g_, "gegl:dropshadow", "Ombre portée"))
+        f_ = Gio.File.new_for_path(os.path.join(base, "groupe.psd"))
+        Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im_, f_, None)
+        im_ = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, f_)
+        n_ = [f.get_operation_name() for l in im_.get_layers() if l.is_group() for f in l.get_filters() or []]
+        report(n_ == ["gegl:dropshadow"], "PSD : ombre d'un groupe gardée", str(n_))
+
+        # mise à jour : jamais sans empreinte (aucun réseau)
+        d_ = object.__new__(chopgimp_update.UpdateDialog); d_.assets, d_.digests = {}, {}
+        f_ = os.path.join(base, "p.flatpak"); open(f_, "wb").write(b"x")
+        r1_ = d_.check_sum(f_, None); d_.digests = {"p.flatpak": "0" * 64}
+        report(r1_ is None and d_.check_sum(f_, None) is False, "Mise à jour : refusée sans empreinte ou si elle diffère")
+    except Exception:
+        report(False, "Greffons (contrôle du code)", traceback.format_exc().replace("\n", " | ")[-400:])
+    # 4.5.13 — contrôle du code : scripts
+    try:
+        import tempfile
+        # 4.5.13 : scripts/python (PDF multi-pages, planche contact, fusion CSV, aligner)
+        def scripts_python():
+            d = tempfile.mkdtemp(prefix="scripts-", dir=TMP)
+            im = Gimp.Image.new(200, 100, Gimp.ImageBaseType.RGB)
+            fond = Gimp.Layer.new(im, "Fond", 200, 100, Gimp.ImageType.RGB_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(fond, None, 0)
+            fond.fill(Gimp.FillType.WHITE)
+            a = Gimp.Layer.new(im, "a", 40, 40, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(a, None, 0)
+            a.set_offsets(20, 20)
+            Gimp.context_set_foreground(Gegl.Color.new("#c86432"))
+            a.edit_fill(Gimp.FillType.FOREGROUND)
+
+            def call(name, **kw):
+                p = Gimp.get_pdb().lookup_procedure(name)
+                c = p.create_config()
+                c.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
+                c.set_property("image", im)
+                c.set_core_object_array("drawables", [a])
+                for k, v in kw.items():
+                    c.set_property(k.replace("_", "-"), v)
+                return p.run(c)
+            good = lambda r: r.index(0) == Gimp.PDBStatusType.SUCCESS
+
+            # 1. PDF : une page par calque visible, jamais d'écrasement
+            pdf = os.path.join(d, "x.pdf")
+            r = [good(call("photogimp-multi-page-pdf", output_file=pdf)) for _i in range(2)]
+            pages = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(pdf))
+            n = len(pages.get_layers()) if pages else 0
+            report(all(r) and n == 2 and os.path.isfile(os.path.join(d, "x (2).pdf")),
+                   "PDF multi-pages", "%d page(s)" % n)
+            if pages:
+                pages.delete()
+
+            # 2. Planche contact : remplie ; un dossier illisible est un échec
+            src = os.path.join(d, "src")
+            os.makedirs(src)
+            with open(os.path.join(src, "casse.png"), "w") as f:
+                f.write("x")
+            vide = good(call("python-fu-contact-sheet", input_folder=Gio.File.new_for_path(src)))
+            Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, im, Gio.File.new_for_path(os.path.join(src, "a.png")), None)
+            r = call("python-fu-contact-sheet", input_folder=Gio.File.new_for_path(src), columns=1, thumb_size=200, spacing=0)
+            sheet = r.index(1) if good(r) else None
+            px = sheet.get_layers()[0].get_pixel(40, 90).get_rgba() if sheet else None
+            report(not vide and px is not None and abs(px[0] - 0.578) < 0.03, "Planche contact", str(px))
+            if sheet:
+                sheet.delete()
+
+            # 3. Aligner : seul le calque choisi bouge
+            b = Gimp.Layer.new(im, "b", 40, 40, Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+            im.insert_layer(b, None, 0)
+            b.set_offsets(100, 50)
+            ok = good(call("python-fu-align-right"))
+            report(ok and tuple(a.get_offsets())[1:] == (160, 20) and tuple(b.get_offsets())[1:] == (100, 50),
+                   "Aligner à droite", "a %s, b %s" % (tuple(a.get_offsets())[1:], tuple(b.get_offsets())[1:]))
+            im.delete()
+
+
+        scripts_python()
+    except Exception:
+        report(False, "Scripts (contrôle du code)", traceback.format_exc().replace("\n", " | ")[-400:])
 except Exception:
     report(False, "Exception", traceback.format_exc().replace("\n", " | ")[:400])
 
-open(OUT, "w").write("\n".join(results) + "\n")
+open(OUT, "w").write("\n".join(results) + "\nFIN\n")
 pdb.lookup_procedure("gimp-quit").run(pdb.lookup_procedure("gimp-quit").create_config())

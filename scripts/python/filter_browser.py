@@ -37,39 +37,39 @@ FILTER_CATALOG = [
 
     # --- Couleur (Color) ---
     ("gegl:saturation",         "Saturation",             "color",    {"scale": 1.5}),
-    ("gegl:hue-chroma",         "Teinte / Chroma",        "color",    {"hue": 0.0, "chroma": 0.0, "lightness": 0.0}),
+    ("gegl:hue-chroma",         "Teinte / Chroma",        "color",    {"hue": 30.0, "chroma": 10.0, "lightness": 0.0}),
     ("gegl:color-temperature",  "Temperature couleur",    "color",    {"original-temperature": 6500.0, "intended-temperature": 5000.0}),
     ("gegl:brightness-contrast","Luminosite / Contraste", "color",    {"brightness": 0.0, "contrast": 0.2}),
     ("gegl:exposure",           "Exposition",             "color",    {"exposure": 0.5}),
-    ("gegl:levels",             "Niveaux",                "color",    {"in-low": 0.0, "in-high": 1.0, "out-low": 0.0, "out-high": 1.0}),
+    ("gegl:levels",             "Niveaux",                "color",    {"in-low": 0.05, "in-high": 0.9, "out-low": 0.0, "out-high": 1.0}),
     ("gegl:invert-linear",      "Inverser",               "color",    {}),
     ("gegl:mono-mixer",         "Melangeur mono (N&B)",   "color",    {"preserve-luminosity": True}),
-    ("gegl:threshold",          "Seuil",                  "color",    {"value": 0.5}),
-    ("gegl:posterize",          "Posteriser",             "color",    {"levels": 4}),
-    ("gegl:color-rotate",       "Rotation de couleurs",   "color",    {}),
+    ("gimp:threshold",          "Seuil",                  "color",    {"low": 0.5}),
+    ("gimp:posterize",          "Posteriser",             "color",    {"levels": 4}),
+    ("gegl:color-rotate",       "Rotation de couleurs",   "color",    {"src-from": 0.0, "src-to": 90.0, "dest-from": 120.0, "dest-to": 210.0}),
 
     # --- Distorsion (Distort) ---
     ("gegl:spherize",           "Spheriser",              "distort",  {"amount": 1.0}),
     ("gegl:shift",              "Decalage",               "distort",  {"shift": 10.0}),
     ("gegl:ripple",             "Ondulation",             "distort",  {"amplitude": 10.0, "period": 80.0}),
-    ("gegl:whirl-pinch",        "Tourbillon",             "distort",  {"whirl": 90.0, "pinch": 0.0, "radius": 300.0}),
-    ("gegl:polar-coordinates",  "Coordonnees polaires",   "distort",  {}),
+    ("gegl:whirl-pinch",        "Tourbillon",             "distort",  {"whirl": 90.0, "pinch": 0.0, "radius": 1.0}),
+    ("gegl:waves",              "Vagues",                 "distort",  {"amplitude": 10.0, "period": 60.0}),
 
     # --- Artistique (Artistic) ---
     ("gegl:cartoon",            "Bande dessinee",         "artistic", {"mask-radius": 7.0, "pct-black": 0.2}),
-    ("gegl:oil-painting",       "Peinture a l'huile",    "artistic", {"mask-radius": 4, "exponent": 8}),
+    ("gegl:oilify",             "Peinture a l'huile",    "artistic", {"mask-radius": 4, "exponent": 8}),
     ("gegl:softglow",           "Lueur douce",            "artistic", {"glow-radius": 10.0, "brightness": 0.3, "sharpness": 0.85}),
     ("gegl:emboss",             "Relief / Estampage",     "artistic", {"azimuth": 315.0, "elevation": 45.0, "depth": 2}),
     ("gegl:waterpixels",        "Aquarelle pixels",       "artistic", {"size": 32, "smoothness": 1.0}),
 
     # --- Lumiere (Light) ---
-    ("gegl:vignette",           "Vignette",               "light",    {"softness": 3.0, "strength": 1.0}),
+    ("gegl:vignette",           "Vignette",               "light",    {"softness": 0.8}),
     ("gegl:bloom",              "Halo lumineux (Bloom)",  "light",    {"threshold": 50.0, "softness": 25.0, "radius": 10.0, "strength": 50.0}),
     ("gegl:lens-flare",         "Halo de lentille",       "light",    {"pos-x": 0.5, "pos-y": 0.5}),
     ("gegl:shadows-highlights", "Ombres / Hautes lum.",   "light",    {"shadows": 50.0, "highlights": -50.0}),
 
     # --- Bruit / Rendu (Render/Noise) ---
-    ("gegl:noise-hsv",          "Bruit HSV (grain)",      "render",   {"dulling": 4, "value-distance": 0.1}),
+    ("gegl:noise-hsv",          "Bruit HSV (grain)",      "render",   {"holdness": 4, "value-distance": 0.1}),
 ]
 
 # Category labels (French)
@@ -82,6 +82,17 @@ CATEGORY_LABELS = {
     "light":    "Lumiere",
     "render":   "Rendu / Bruit",
 }
+
+
+def _make_filter(drawable, op, props):
+    """Crée l'effet avec les réglages du catalogue (non attaché au calque)."""
+    filt = Gimp.DrawableFilter.new(drawable, op, "")
+    if filt is None:
+        raise RuntimeError(f"opération {op} absente")
+    fc = filt.get_config()
+    for k, v in props.items():
+        fc.set_property(k, v)
+    return filt
 
 
 def filter_browser_run(procedure, run_mode, image, drawables, config, data):
@@ -160,7 +171,12 @@ def filter_browser_run(procedure, run_mode, image, drawables, config, data):
         hbox.pack_start(info_scroll, False, True, 0)
 
         # State tracking
-        state = {"selected_index": -1}
+        state = {"selected_index": -1, "preview": []}
+
+        def clear_preview():
+            for filt in state["preview"]:
+                filt.delete()
+            state["preview"] = []
 
         def on_category_changed(selection):
             model, treeiter = selection.get_selected()
@@ -186,20 +202,16 @@ def filter_browser_run(procedure, run_mode, image, drawables, config, data):
             else:
                 params_label.set_text("Aucun parametre configurable.")
 
-            # Apply preview using DrawableFilter
+            # Aperçu : effet posé sur le calque, retiré au choix suivant ou à la fermeture
+            clear_preview()
             for drawable in drawables:
                 try:
-                    filt = Gimp.DrawableFilter.new(drawable, op, "")
-                    fc = filt.get_config()
-                    for k, v in props.items():
-                        try:
-                            fc.set_property(k, v)
-                        except Exception:
-                            pass
-                    filt.update()
-                    Gimp.displays_flush()
-                except Exception:
-                    pass
+                    filt = _make_filter(drawable, op, props)
+                    drawable.append_filter(filt)
+                    state["preview"].append(filt)
+                except Exception as e:
+                    params_label.set_text(f"Aperçu impossible : {e}")
+            Gimp.displays_flush()
 
         cat_tree.get_selection().connect("changed", on_category_changed)
         filter_tree.get_selection().connect("changed", on_filter_changed)
@@ -208,11 +220,16 @@ def filter_browser_run(procedure, run_mode, image, drawables, config, data):
         cat_tree.get_selection().select_iter(cat_store.get_iter_first())
 
         dialog.show_all()
-        response = dialog.run()
+        image.undo_freeze()   # l'aperçu ne laisse pas d'étape d'annulation
+        try:
+            response = dialog.run()
+        finally:
+            clear_preview()
+            image.undo_thaw()
+            Gimp.displays_flush()
         dialog.destroy()
 
         if response != Gtk.ResponseType.OK:
-            # Remove any pending preview filter
             return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
 
         if state["selected_index"] < 0:
@@ -234,22 +251,22 @@ def filter_browser_run(procedure, run_mode, image, drawables, config, data):
     Gimp.context_push()
     image.undo_group_start()
 
+    failed = []
     for drawable in drawables:
         try:
-            filt = Gimp.DrawableFilter.new(drawable, op, "")
-            fc = filt.get_config()
-            for k, v in props.items():
-                try:
-                    fc.set_property(k, v)
-                except Exception:
-                    pass
-            drawable.merge_filter(filt)
-        except Exception:
-            Gimp.message(f"Impossible d'appliquer le filtre : {op}")
+            drawable.merge_filter(_make_filter(drawable, op, props))
+        except Exception as e:
+            failed.append(f"{drawable.get_name()} : {e}")
 
     Gimp.displays_flush()
     image.undo_group_end()
     Gimp.context_pop()
+    if failed:
+        message = f"Filtre « {label} » non appliqué :\n" + "\n".join(failed)
+        if len(failed) == len(drawables):
+            return procedure.new_return_values(
+                Gimp.PDBStatusType.EXECUTION_ERROR, GLib.Error(message))
+        Gimp.message(message)
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 

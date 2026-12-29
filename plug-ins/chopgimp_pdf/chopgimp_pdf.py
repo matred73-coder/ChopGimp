@@ -27,6 +27,7 @@ groupes <g> avec leurs noms, transformations, découpes, dégradés.
 
 Le mode « image (comme avant) » appelle l'import PDF de GIMP.
 """
+import errno
 import math
 import os
 import re
@@ -51,7 +52,8 @@ import ocg  # noqa: E402
 import printer  # noqa: E402
 import vobjects  # noqa: E402
 from chopgimp_common import (pdb_run, pdb_call, srgb, set_parasite_text, dialog_box,  # noqa: E402
-                             vbox, spin_scale, form_grid, frame, ok, fail)
+                             vbox, spin_scale, form_grid, frame, ok, fail, free_path,
+                             get_parasite_text)
 
 PROC = "file-chopgimp-pdf-load"
 PROC_THUMB = "file-chopgimp-pdf-load-thumb"
@@ -67,6 +69,7 @@ PROC_ECI = "plug-in-chopgimp-cmyk-download"
 PROC_SVG_PASTE = "plug-in-chopgimp-svg-to-vobjects"   # 4.2.1 : coller un SVG
 MAX_SIDE = 16384          # côté maximal d'un rendu en pixels (la résolution est réduite)
 MAX_OBJECTS = 50000       # au-delà, la page est importée en image
+MAX_PIXELS = 128 << 20    # image liée à un SVG : au-delà, elle n'est pas importée
 
 
 # ─── outils ─────────────────────────────────────────────────────────────
@@ -753,7 +756,19 @@ def options_dialog(n_pages, n_layers):
     opt_box.pack_start(hidden, False, False, 0)
     main.pack_start(frame("Options", opt_box), False, False, 0)
     dialog.show_all()
-    resp = dialog.run()
+    while True:
+        resp = dialog.run()
+        if resp != Gtk.ResponseType.OK or mode.get_active_id() == "image":
+            break
+        try:
+            parse_pages(pages.get_text(), n_pages)
+            break
+        except ValueError as e:         # à corriger dans la fenêtre
+            m = Gtk.MessageDialog(transient_for=dialog, modal=True, message_type=Gtk.MessageType.ERROR,
+                                  buttons=Gtk.ButtonsType.OK, text=str(e))
+            m.run()
+            m.destroy()
+            pages.grab_focus()
     opts = None
     if resp == Gtk.ResponseType.OK:
         opts = {"mode": mode.get_active_id(), "pages": pages.get_text(), "text": text.get_active_id(),
@@ -764,17 +779,23 @@ def options_dialog(n_pages, n_layers):
 
 
 def parse_pages(spec, n):
+    """« 1, 3-5 » ou « 1;3 » → indices de pages (0 = la première).
+    ValueError (message pour l'utilisateur) : saisie illisible, ou aucune de
+    ces pages dans le document."""
     out = []
-    for part in (spec or "1").replace(" ", "").split(","):
+    for part in re.split(r"[,;]", re.sub(r"\s+", "", spec or "") or "1"):
         if not part:
             continue
-        if "-" in part:
-            a, _, b = part.partition("-")
-            a, b = int(a or 1), int(b or n)
-            out += list(range(a, b + 1))
-        else:
-            out.append(int(part))
-    return [p - 1 for p in out if 1 <= p <= n] or [0]
+        m = re.fullmatch(r"(\d*)([-–—]?)(\d*)", part)
+        if not m or part in "-–—":
+            raise ValueError("Pages « %s » : saisie non comprise (exemple : 1, 3-5)." % spec)
+        a = int(m.group(1) or 1)
+        b = int(m.group(3) or n) if m.group(2) else a
+        a, b = min(a, b), max(a, b)
+        out += range(max(a, 1), min(b, n) + 1)
+    if not out:
+        raise ValueError("Pages « %s » : aucune dans ce document (%d page(s))." % (spec, n))
+    return [p - 1 for p in out]
 
 
 # ─── EPS / PostScript / ancien Illustrator : Ghostscript (libgs) → PDF ───
@@ -885,16 +906,30 @@ def svg_text_layer(image, it, parent, fonts, text_mode):
 def svg_image_layer(image, it, parent, n, base_dir, report):
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
-    data = vobjects.image_bytes(it["href"], base_dir)
+    try:
+        data = vobjects.image_bytes(it["href"], base_dir)
+    except ValueError as e:
+        report.add("Image liée non importée (%s) : %s" % (e, it["href"][:60]))
+        return None
     pb = None
+    big = []
+
+    def prepared(loader, iw, ih):
+        if iw * ih > MAX_PIXELS:
+            big.append((iw, ih))
+            loader.set_size(0, 0)       # refusée avant de réserver la mémoire
     if data:
         try:
             loader = GdkPixbuf.PixbufLoader()
+            loader.connect("size-prepared", prepared)
             loader.write(data)
             loader.close()
             pb = loader.get_pixbuf()
         except GLib.Error:
             pb = None
+    if big:
+        report.add("Image liée non importée (%d × %d px, trop grande) : %s" % (big[0] + (it["href"][:60],)))
+        return None
     if pb is None:
         report.add("Image illisible : %s" % it["href"][:60])
         return None
@@ -976,7 +1011,12 @@ def import_svg(image, path, opts, report, fonts):
     # découpes, dégradés et transformations conservés
     imp = vobjects.SvgImport(root, vobjects.svg_base_matrix(root, w0, h0, zoom),
                              os.path.basename(path), opts["hidden_layers"], opts["text"] != "none")
-    items = imp.plan()
+    imp.max_objects = opts["max_objects"]
+    try:
+        items = imp.plan()
+    except vobjects.TooManyObjects as e:
+        report.add("SVG : %s : importé en image." % e)
+        return False
     n_objs = vobjects.count_plan(items)
     if n_objs > opts["max_objects"]:
         report.add("SVG : %d objets (plafond %d) : importé en image." % (n_objs, opts["max_objects"]))
@@ -1003,10 +1043,9 @@ def import_svg(image, path, opts, report, fonts):
     symbols = vobjects.collect_symbols(items) if vobjects_available() else {}
     build_svg_items(image, items, None, ctx)
     if symbols:
-        par = image.get_parasite("chopgimp-symbols")
-        old_text = bytes(par.get_data()).decode("utf-8", "replace") if par else ""
+        old_text = get_parasite_text(image, "chopgimp-symbols") or ""
         text = vobjects.symbols_parasite_text(old_text, symbols)
-        image.attach_parasite(Gimp.Parasite.new("chopgimp-symbols", 3, list(text.encode("utf-8"))))
+        set_parasite_text(image, "chopgimp-symbols", text, 3)
         report.add("SVG : %d symbole(s) (<symbol> / <use>) repris dans le panneau Symboles."
                    % len(symbols))
 
@@ -1136,6 +1175,9 @@ def svg_paste(procedure, config, data):
         nodes = svg_paste_nodes(config.get_property("svg") or "")
         xml = vobjects.to_xml(nodes) if nodes else ""
         n = sum(x.count() for x in nodes)
+    except vobjects.TooManyObjects as e:
+        Gimp.message("SVG collé : %s : rien n'est collé en objets." % e)
+        xml, n = "", 0
     except Exception:  # noqa: BLE001 — SVG illisible : rien à coller
         xml, n = "", 0
     return Gimp.ValueArray.new_from_values([
@@ -1175,6 +1217,10 @@ def load(procedure, run_mode, file, metadata, flags, config, data, classic_file=
     if opts["mode"] == "image":
         return or_error(procedure, classic(classic_file, run_mode), "Import d'origine absent"), flags
 
+    try:
+        pages = parse_pages(opts["pages"], doc.get_n_pages())
+    except ValueError as e:
+        return fail(procedure, str(e)), flags
     pw, ph = doc.get_page(0).get_size()
     scale = fit_scale(pw, ph, opts["dpi"])
     image = Gimp.Image.new(max(1, int(math.ceil(pw * scale))), max(1, int(math.ceil(ph * scale))),
@@ -1183,14 +1229,22 @@ def load(procedure, run_mode, file, metadata, flags, config, data, classic_file=
     image.set_resolution(opts["dpi"], opts["dpi"])
     report = Report()
     fonts = fonts_resolver() if opts["text"] != "none" else None
-    for p in parse_pages(opts["pages"], doc.get_n_pages()):
+    for p in pages:
+        before = {i.get_id() for i in image.get_layers() + image.get_paths()}
         try:
             vector = import_page(image, doc, p, opts, report, fonts)
         except Exception as e:
             report.add("Page %d : import vectoriel impossible (%s) : importée en image." % (p + 1, e))
             vector = False
         if not vector:
-            # trop d'objets ou échec : la page entière en calque de pixels
+            # trop d'objets ou échec : la page entière en calque de pixels, sans
+            # les calques et tracés déjà posés
+            for i in image.get_layers():
+                if i.get_id() not in before:
+                    image.remove_layer(i)
+            for i in image.get_paths():
+                if i.get_id() not in before:
+                    image.remove_path(i)
             try:
                 import_page_image(image, doc, p, opts)
             except Exception as e:
@@ -1409,8 +1463,37 @@ def print_pages(image, mode):
     return pages
 
 
-def export_for_printer(image, path, opts):
-    """→ liste des fichiers écrits"""
+def place_file(src, target):
+    """Range un fichier fini à sa place ; en échec, rien de tronqué ne reste."""
+    part = target + ".part"
+    try:
+        shutil.copyfile(src, part)
+        os.replace(part, target)
+        os.unlink(src)
+    except OSError:
+        if os.path.exists(part):
+            os.unlink(part)
+        raise
+
+
+def error_text(e, *folders):
+    """Message clair, disque plein compris (dossier de travail ou d'arrivée)."""
+    full = isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
+    if not isinstance(e, OSError):      # échec d'une procédure de GIMP : elle ne dit pas pourquoi
+        for d in folders:
+            try:
+                full = full or shutil.disk_usage(d).free < 1 << 20
+            except OSError:
+                pass
+    if full:
+        return "disque plein, le fichier n'a pas été écrit"
+    if isinstance(e, OSError) and e.strerror:
+        return "%s%s" % (e.strerror, " (%s)" % e.filename if e.filename else "")
+    return str(e)
+
+
+def export_for_printer(image, path, opts, written=None):
+    """→ liste des fichiers écrits (aussi dans @written, au fur et à mesure)"""
     res = image.get_resolution()           # (réussite, x, y) ou (x, y)
     xres, yres = res[-2], res[-1]
     xres = xres or 300.0
@@ -1424,20 +1507,23 @@ def export_for_printer(image, path, opts):
         ext = ".tif" if fmt == "tiff" else ".pdf"
     split = fmt == "tiff" or opts["artboards"] == "files"
     title = os.path.basename(base)
-    written = []
+    written = [] if written is None else written
     tmp = tempfile.mkdtemp(prefix="chopgimp-print-")
     try:
         opts["profile"], target_icc = print_target(image, opts["profile_choice"], tmp)
         doc = None
         srgb_cs = None
         for n, (x, y, w, h, name) in enumerate(pages):
-            target = path if not (split and len(pages) > 1) else \
-                "%s-%02d-%s%s" % (base, n + 1, re.sub(r"[^\w.-]+", "-", name) or "page", ext)
+            # noms déduits, pas choisis : un fichier déjà là n'est pas remplacé
+            target = path if not (split and len(pages) > 1) else free_path(
+                os.path.dirname(base), "%s-%02d-%s" % (os.path.basename(base), n + 1,
+                                                       re.sub(r"[^\w.-]+", "-", name) or "page"),
+                ext[1:])
             w_pt, h_pt = w * 72.0 / xres, h * 72.0 / yres
             if fmt == "tiff":
                 tif = os.path.join(tmp, "page.tif")
                 print_raster(image, (x, y, w, h), bleed, opts, tmp, tif)
-                shutil.move(tif, target)
+                place_file(tif, target)
                 written.append(target)
                 continue
             raster = None
@@ -1485,6 +1571,25 @@ def export_for_printer(image, path, opts):
     return written
 
 
+def print_path(config):
+    """Le fichier choisi, à l'extension du format (None : aucun)."""
+    f = config.get_property("file")
+    path = f.get_path() if f else None
+    if not path:
+        return None
+    tiff = config.get_property("format") == "tiff"
+    if not path.lower().endswith((".tif", ".tiff") if tiff else ".pdf"):
+        path = os.path.splitext(path)[0] + (".tif" if tiff else ".pdf")
+    return path
+
+
+def print_split(image, config):
+    """Vrai si l'export fait plusieurs fichiers (noms déduits du nom choisi)."""
+    mode = config.get_property("artboards")
+    return (config.get_property("format") == "tiff" or mode == "files") and \
+        len(print_pages(image, mode)) > 1
+
+
 def print_export(procedure, run_mode, image, drawables, config, data):
     if run_mode == Gimp.RunMode.INTERACTIVE:
         GimpUi.init("chopgimp-print")
@@ -1496,18 +1601,31 @@ def print_export(procedure, run_mode, image, drawables, config, data):
             config.set_property("file", Gio.File.new_for_path(os.path.join(folder, name)))
         dialog = GimpUi.ProcedureDialog.new(procedure, config, "Exporter pour l'imprimeur")
         dialog.fill(None)
-        if not dialog.run():
-            dialog.destroy()
-            return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+        while True:
+            if not dialog.run():
+                dialog.destroy()
+                return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+            # la fenêtre propose un nom : un fichier déjà là n'est remplacé qu'avec accord
+            path = print_path(config)
+            if not path or not os.path.exists(path) or print_split(image, config):
+                break
+            q = Gtk.MessageDialog(transient_for=dialog, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.YES_NO,
+                                  text="« %s » existe déjà. Le remplacer ?" % os.path.basename(path))
+            yes = q.run() == Gtk.ResponseType.YES
+            q.destroy()
+            if yes:
+                break
         dialog.destroy()
-    f = config.get_property("file")
-    if f is None or not f.get_path():
+    path = print_path(config)
+    if not path:
         return fail(procedure, "Aucun fichier choisi")
     fmt = config.get_property("format")
-    path = f.get_path()
-    want = ".tif" if fmt == "tiff" else ".pdf"
-    if not path.lower().endswith((want, ".tiff") if fmt == "tiff" else want):
-        path = os.path.splitext(path)[0] + want
+    if run_mode != Gimp.RunMode.INTERACTIVE and path != config.get_property("file").get_path():
+        # extension corrigée : ce n'est plus le fichier demandé
+        path = free_path(os.path.dirname(path), os.path.splitext(os.path.basename(path))[0],
+                         os.path.splitext(path)[1][1:])
     opts = {"format": fmt, "profile_choice": config.get_property("profile"),
             "bpc": config.get_property("bpc"),
             "bleed_mm": config.get_property("bleed"), "marks": config.get_property("crop-marks"),
@@ -1516,10 +1634,15 @@ def print_export(procedure, run_mode, image, drawables, config, data):
     intent = {"perceptual": 0, "relative": 1, "saturation": 2, "absolute": 3}
     opts["intent"] = intent.get(str(config.get_property("intent")), 1)
     Gimp.progress_init("Export pour l'imprimeur")
+    files = []
     try:
-        files = export_for_printer(image, path, opts)
+        export_for_printer(image, path, opts, files)
     except Exception as e:  # noqa: BLE001 — message clair, jamais de plantage
-        return fail(procedure, "Export pour l'imprimeur : %s" % e)
+        msg = "Export pour l'imprimeur : %s" % error_text(e, tempfile.gettempdir(),
+                                                          os.path.dirname(path))
+        if files:
+            msg += " (déjà écrits : %s)" % ", ".join(os.path.basename(x) for x in files)
+        return fail(procedure, msg)
     if run_mode == Gimp.RunMode.INTERACTIVE:
         Gimp.message("Export pour l'imprimeur : %s" % ", ".join(os.path.basename(x) for x in files))
     return ok(procedure)

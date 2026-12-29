@@ -5,13 +5,13 @@ Subject: [PATCH 15/25] ChopGimp T14: vectoriser
 
 Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
 ---
- app/core/chopgimp-trace-layer.c               |  976 +++++++
+ app/core/chopgimp-trace-layer.c               | 1000 +++++++
  app/core/chopgimp-trace-layer.h               |  128 +
- app/dialogs/chopgimp-trace-dialog.c           | 1720 ++++++++++++
+ app/dialogs/chopgimp-trace-dialog.c           | 1761 ++++++++++++
  app/dialogs/chopgimp-trace-dialog.h           |   21 +
  app/display/chopgimp-canvastrace.c            |  203 ++
  app/display/chopgimp-canvastrace.h            |   54 +
- app/path/chopgimp-trace.cc                    | 2380 +++++++++++++++++
+ app/path/chopgimp-trace.cc                    | 2450 +++++++++++++++++
  app/path/chopgimp-trace.h                     |  217 ++
  app/path/gimppath.c                           |   38 +
  app/path/meson.build                          |   60 +-
@@ -73,7 +73,7 @@ Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
  .../trace/depixelize/priv/simplifiedvoronoi.h | 1707 ++++++++++++
  .../trace/depixelize/priv/splines-kopf2011.h  |  167 ++
  app/path/trace/depixelize/splines.h           |  120 +
- 68 files changed, 18661 insertions(+), 1 deletion(-)
+ 68 files changed, 18796 insertions(+), 1 deletion(-)
  create mode 100644 app/core/chopgimp-trace-layer.c
  create mode 100644 app/core/chopgimp-trace-layer.h
  create mode 100644 app/dialogs/chopgimp-trace-dialog.c
@@ -143,10 +143,10 @@ Anciens patchs : 0127, 0128, 0129, 0130, 0131, 0132, 0133, 0137.
 
 diff --git a/app/core/chopgimp-trace-layer.c b/app/core/chopgimp-trace-layer.c
 new file mode 100644
-index 0000000..ffe5784
+index 0000000..8f2a656
 --- /dev/null
 +++ b/app/core/chopgimp-trace-layer.c
-@@ -0,0 +1,976 @@
+@@ -0,0 +1,1000 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-trace-layer.c — ChopGimp 3.27.3 (lot V5, lot V6 point 4):
 + * « Vectoriser » into a vector layer, live traces (see the header)
@@ -172,6 +172,7 @@ index 0000000..ffe5784
 +
 +#include "core-types.h"
 +
++#include "gimp.h"
 +#include "gimpchannel.h"
 +#include "gimpcontext.h"
 +#include "gimpdrawable.h"
@@ -533,7 +534,22 @@ index 0000000..ffe5784
 +  {
 +    cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32,
 +                                                           r->width, r->height);
-+    GByteArray      *bytes   = g_byte_array_new ();
++    GByteArray      *bytes;
++
++    /*  a side past 32767 pixels (long strips): no source is kept  */
++    if (cairo_surface_status (surface) != CAIRO_STATUS_SUCCESS)
++      {
++        GimpImage *image = gimp_item_get_image (GIMP_ITEM (layer));
++
++        cairo_surface_destroy (surface);
++        gimp_message (image->gimp, NULL, GIMP_MESSAGE_WARNING,
++                      _("L'image vectorisée est trop grande (%d × %d pixels) pour être "
++                        "gardée avec le tracé : ses options ne pourront plus être "
++                        "modifiées après coup."), r->width, r->height);
++        return FALSE;
++      }
++
++    bytes = g_byte_array_new ();
 +
 +    cairo_surface_flush (surface);
 +    gegl_buffer_get (source->buffer, r, 1.0, babl_format ("cairo-ARGB32"),
@@ -1081,10 +1097,18 @@ index 0000000..ffe5784
 +  if (! chopgimp_trace_layer_is_live (GIMP_ITEM (layer)))
 +    return FALSE;
 +
++  if (push_undo)
++    gimp_image_undo_group_start (gimp_item_get_image (GIMP_ITEM (layer)),
++                                 GIMP_UNDO_GROUP_ITEM_PROPERTIES,
++                                 _("Décomposer la vectorisation"));
++
 +  gimp_item_parasite_detach (GIMP_ITEM (layer), CHOPGIMP_TRACE_PARASITE, push_undo);
 +  if (gimp_item_parasite_find (GIMP_ITEM (layer), CHOPGIMP_TRACE_MATRIX_PARASITE))
 +    gimp_item_parasite_detach (GIMP_ITEM (layer), CHOPGIMP_TRACE_MATRIX_PARASITE,
 +                               push_undo);
++
++  if (push_undo)
++    gimp_image_undo_group_end (gimp_item_get_image (GIMP_ITEM (layer)));
 +
 +  return TRUE;
 +}
@@ -1259,10 +1283,10 @@ index 0000000..f908873
 +                                                      gboolean               push_undo);
 diff --git a/app/dialogs/chopgimp-trace-dialog.c b/app/dialogs/chopgimp-trace-dialog.c
 new file mode 100644
-index 0000000..5756cf6
+index 0000000..5aa431d
 --- /dev/null
 +++ b/app/dialogs/chopgimp-trace-dialog.c
-@@ -0,0 +1,1720 @@
+@@ -0,0 +1,1761 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-trace-dialog.c — ChopGimp 3.27.3 (lot V5, lot V6 point 4):
 + * « Vectoriser… », Illustrator's Image Trace panel
@@ -1356,6 +1380,9 @@ index 0000000..5756cf6
 +  gboolean              stale;        /* @result is not of the options       */
 +  GCancellable         *cancellable;  /* of the running trace                */
 +  gboolean              running;
++  gint                  ref_count;    /* the container, the running thread   */
++  gboolean              in_thread;    /* a thread works, one at a time       */
++  gboolean              restart;      /* when it is done (new options)       */
 +  gboolean              commit;       /* apply when the trace is done        */
 +  gdouble               fraction;     /* written by the thread               */
 +  gint64                started;
@@ -1986,17 +2013,34 @@ index 0000000..5756cf6
 +            GAsyncResult *res,
 +            gpointer      data)
 +{
-+  GtkWidget           *dialog = GTK_WIDGET (object);
-+  Dialog              *d      = g_object_get_data (G_OBJECT (dialog), "chopgimp-trace");
-+  GCancellable        *cancel = g_task_get_cancellable (G_TASK (res));
++  TraceJob            *job    = g_task_get_task_data (G_TASK (res));
++  Dialog              *d      = job->d;
 +  GError              *error  = NULL;
 +  ChopGimpTraceResult *result = g_task_propagate_pointer (G_TASK (res), &error);
 +
-+  /*  an older run (cancelled and replaced), or the dialog went away  */
-+  if (! d || d->closed || cancel != d->cancellable)
++  /*  4.5.13: the reference of the thread is given back here, in the main
++   *  thread (the task itself may be freed in the other one)
++   */
++  job->d       = NULL;
++  d->in_thread = FALSE;
++
++  /*  the dialog went away  */
++  if (d->closed)
 +    {
 +      g_clear_pointer (&result, chopgimp_trace_result_free);
 +      g_clear_error (&error);
++      dialog_free (d);
++      return;
++    }
++
++  dialog_free (d);   /* its container still holds it */
++
++  /*  cancelled for newer options  */
++  if (d->restart)
++    {
++      g_clear_pointer (&result, chopgimp_trace_result_free);
++      g_clear_error (&error);
++      start_trace (d);
 +      return;
 +    }
 +
@@ -2066,7 +2110,24 @@ index 0000000..5756cf6
 +
 +  if (d->cancellable)
 +    g_cancellable_cancel (d->cancellable);
++
++  /*  4.5.13: one thread at a time: the cancelled ones, still in a long
++   *  step, piled up with their copies of the pixels
++   */
++  if (d->in_thread)
++    {
++      d->restart = TRUE;
++      d->running = TRUE;
++      d->stale   = FALSE;
++      stats_update (d);
++      return;
++    }
++
 +  g_clear_object (&d->cancellable);
++
++  d->restart   = FALSE;
++  d->in_thread = TRUE;
++  d->ref_count++;
 +
 +  job          = g_new0 (TraceJob, 1);
 +  job->d       = d;
@@ -2080,8 +2141,8 @@ index 0000000..5756cf6
 +  d->fraction    = 0.0;
 +  d->started     = g_get_monotonic_time ();
 +
-+  /*  the task keeps the dialog widget (and so @d) alive  */
-+  task = g_task_new (d->dialog, d->cancellable, trace_done, NULL);
++  /*  the job holds @d, whatever its container becomes  */
++  task = g_task_new (NULL, d->cancellable, trace_done, NULL);
 +  g_task_set_task_data (task, job, (GDestroyNotify) trace_job_free);
 +  g_task_run_in_thread (task, trace_thread);
 +  g_object_unref (task);
@@ -2125,7 +2186,8 @@ index 0000000..5756cf6
 +  if (d->cancellable)
 +    g_cancellable_cancel (d->cancellable);
 +
-+  d->commit = FALSE;
++  d->restart = FALSE;
++  d->commit  = FALSE;
 +}
 +
 +static void
@@ -2325,6 +2387,9 @@ index 0000000..5756cf6
 +static void
 +dialog_free (Dialog *d)
 +{
++  if (--d->ref_count > 0)
++    return;
++
 +  if (d->display)
 +    g_object_remove_weak_pointer (G_OBJECT (d->display), (gpointer *) &d->display);
 +
@@ -2478,9 +2543,8 @@ index 0000000..5756cf6
 +
 +  gtk_widget_destroy (old);
 +
-+  /*  a run belongs to its container: start it again in the new one  */
-+  if (d->running)
-+    start_trace (d);
++  if (d->running && d->commit)
++    set_ok_sensitive (d, FALSE);
 +}
 +
 +static void
@@ -2693,6 +2757,7 @@ index 0000000..5756cf6
 +  g_return_if_fail (GIMP_IS_DRAWABLE (drawable));
 +
 +  d          = g_new0 (Dialog, 1);
++  d->ref_count = 1;
 +  d->image   = g_object_ref (image);
 +  d->context = context;
 +  d->drawable = g_object_ref (drawable);
@@ -3281,10 +3346,10 @@ index 0000000..381d80e
 +                                                   const gdouble        matrix[6]);
 diff --git a/app/path/chopgimp-trace.cc b/app/path/chopgimp-trace.cc
 new file mode 100644
-index 0000000..cba488c
+index 0000000..8d563f2
 --- /dev/null
 +++ b/app/path/chopgimp-trace.cc
-@@ -0,0 +1,2380 @@
+@@ -0,0 +1,2450 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-trace.cc — ChopGimp 3.27.3 (lot V5): « Vectoriser » engines
 + * 3.27.5: seams, lighten, pixel art at its native size, matrix
@@ -3322,6 +3387,7 @@ index 0000000..cba488c
 +#include <chrono>
 +#include <condition_variable>
 +#include <mutex>
++#include <new>
 +#include <string>
 +#include <thread>
 +#include <vector>
@@ -3349,6 +3415,9 @@ index 0000000..cba488c
 +#undef N_
 +#undef _
 +#include "gimp-intl.h"
++
++/*  core/gimp-utils.h  */
++extern "C" guint64 gimp_get_physical_memory_size (void);
 +
 +
 +namespace {
@@ -3975,6 +4044,11 @@ index 0000000..cba488c
 +
 +  const int w = job.w, h = job.h;
 +  const gsize n = (gsize) w * h;
++
++  /*  the pixels are numbered in 32 bits  */
++  if (n > (gsize) G_MAXINT32)
++    return;
++
 +  std::vector<gint32> comp (n, -1);
 +  std::vector<gint32> stack;
 +  std::vector<gint32> members;
@@ -4421,6 +4495,10 @@ index 0000000..cba488c
 +  for (gsize i = 0; i < n; i++)
 +    not_eroded[i] = ! (d[i] > r * r);
 +  std::vector<float>  d2 = distance_transform (not_eroded, w, h);
++
++  /*  the pixels are numbered in 32 bits below  */
++  if (n > (gsize) G_MAXINT32)
++    return false;
 +
 +  thin.assign (n, 0);
 +  bool any = false;
@@ -5156,8 +5234,8 @@ index 0000000..cba488c
 +  return FALSE;
 +}
 +
-+extern "C" ChopGimpTraceResult *
-+chopgimp_trace_run (GeglBuffer                 *buffer,
++static ChopGimpTraceResult *
++trace_run (GeglBuffer                 *buffer,
 +                    const GeglRectangle        *rect,
 +                    GeglBuffer                 *mask,
 +                    const ChopGimpTraceOptions *options,
@@ -5199,6 +5277,22 @@ index 0000000..cba488c
 +  job.cancellable = cancellable;
 +
 +  const gsize n = (gsize) job.w * job.h;
++
++  /*  4.5.13: about 20 bytes per pixel, plus 8 per pixel and per color
++   *  traced at the same time: refused above half of the memory (and above
++   *  the 32-bit indices), and fewer colors at the same time when it is short
++   */
++  const guint64 physical = gimp_get_physical_memory_size ();
++  const guint64 memory   = physical > 0 ? physical : (guint64) 8 << 30;
++
++  if ((guint64) n * 20 > memory / 2 || n > (gsize) G_MAXINT32)
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
++                   _("L'image est trop grande pour être vectorisée sur cet ordinateur "
++                     "(%d × %d pixels). Réduisez-la, ou sélectionnez une zone plus petite."),
++                   job.w, job.h);
++      return NULL;
++    }
 +
 +  auto report = [&] (double f)
 +    {
@@ -5333,6 +5427,9 @@ index 0000000..cba488c
 +          int nthreads = (int) MIN ((guint) passes.size (), MAX (1u, g_get_num_processors ()));
 +          if (options->engine == CHOPGIMP_TRACE_ENGINE_CENTERLINE)
 +            nthreads = MIN (nthreads, 2);   /* autotrace is serialized */
++          nthreads = (int) CLAMP (memory / 4 / ((guint64) n * 8), 1, (guint64) MAX (1, nthreads));
++
++          std::atomic<bool>       no_memory { false };
 +
 +          std::vector<std::thread> workers;
 +          for (int t = 0; t < nthreads; t++)
@@ -5343,7 +5440,15 @@ index 0000000..cba488c
 +                    int p = next++;
 +                    if (p >= (int) passes.size () || job.is_cancelled ())
 +                      break;
-+                    run_pass (job, passes, order_of, p, job.pass_shapes[p]);
++                    try
++                      {
++                        if (! no_memory)
++                          run_pass (job, passes, order_of, p, job.pass_shapes[p]);
++                      }
++                    catch (const std::bad_alloc &)
++                      {
++                        no_memory = true;
++                      }
 +                    finished++;
 +                    std::lock_guard<std::mutex> g (m);
 +                    cv.notify_all ();
@@ -5363,6 +5468,9 @@ index 0000000..cba488c
 +          }
 +          for (std::thread &t : workers)
 +            t.join ();
++
++          if (no_memory)
++            throw std::bad_alloc ();
 +
 +          if (cancelled ())
 +            return NULL;
@@ -5435,6 +5543,31 @@ index 0000000..cba488c
 +  return res;
 +}
 +
++extern "C" ChopGimpTraceResult *
++chopgimp_trace_run (GeglBuffer                 *buffer,
++                    const GeglRectangle        *rect,
++                    GeglBuffer                 *mask,
++                    const ChopGimpTraceOptions *options,
++                    GCancellable               *cancellable,
++                    ChopGimpTraceProgress       progress,
++                    gpointer                    progress_data,
++                    GError                    **error)
++{
++  try
++    {
++      return trace_run (buffer, rect, mask, options, cancellable,
++                        progress, progress_data, error);
++    }
++  catch (const std::bad_alloc &)
++    {
++      if (error && ! *error)
++        g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                     _("Mémoire insuffisante pour vectoriser cette image : réduisez-la, "
++                       "ou sélectionnez une zone plus petite."));
++      return NULL;
++    }
++}
++
 +extern "C" void
 +chopgimp_trace_result_free (ChopGimpTraceResult *result)
 +{
@@ -5502,6 +5635,8 @@ index 0000000..cba488c
 +
 +  const ResultPriv *rp  = (const ResultPriv *) result;
 +  const bool        tfm = ! matrix_is_identity (matrix);
++  /*  4.5.13: the widths follow the scale of the layer too  */
++  const gdouble     k   = tfm ? sqrt (fabs (matrix[0] * matrix[3] - matrix[1] * matrix[2])) : 1.0;
 +
 +  GString *s  = g_string_new (NULL);
 +  gint     id = 0;
@@ -5550,7 +5685,7 @@ index 0000000..cba488c
 +          color_attr (sh->color);
 +          g_string_append_printf (s, "\" width=\"%s\" align=\"center\" cap=\"round\" "
 +                                  "join=\"round\" miter=\"4\"/>\n",
-+                                  g_ascii_formatd (c[0], sizeof (c[0]), "%.3g", sh->width));
++                                  g_ascii_formatd (c[0], sizeof (c[0]), "%.3g", sh->width * k));
 +        }
 +      else
 +        {
@@ -5563,7 +5698,7 @@ index 0000000..cba488c
 +              color_attr (sh->color);
 +              g_string_append_printf (s, "\" width=\"%s\" align=\"center\" cap=\"round\" "
 +                                      "join=\"round\" miter=\"4\" follow-fill=\"1\"/>\n",
-+                                      g_ascii_formatd (c[0], sizeof (c[0]), "%.3g", sh->bleed));
++                                      g_ascii_formatd (c[0], sizeof (c[0]), "%.3g", sh->bleed * k));
 +            }
 +          else
 +            {

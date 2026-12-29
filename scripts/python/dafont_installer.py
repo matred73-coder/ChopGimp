@@ -35,52 +35,70 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/1
 
 
 class DaFontParser(HTMLParser):
-    """Parse DaFont search results to extract font names and download slugs."""
+    """Résultats de DaFont → fonts : [{name, slug}] (nom et licence affichés,
+    identifiant du téléchargement).
+
+    Chaque police : <div class="lv1left …">Nom … by auteur</div>, sa licence
+    dans <div class="lv2right">, puis <a class="dl" href="//dl.dafont.com/dl/?f=…">."""
 
     def __init__(self):
         super().__init__()
         self.fonts = []
-        self._in_preview = False
-        self._current_font = None
-        self._in_author = False
-        self._current_author = None
+        self._zone = None       # "name", "licence" ou None
+        self._skip = False      # repères « à », « € » à côté du nom
+        self._name = self._licence = ""
 
     def handle_starttag(self, tag, attrs):
-        attrs_dict = dict(attrs)
-        # Font preview links: <a class="preview" href="/fontname.font">
-        if tag == "a":
-            href = attrs_dict.get("href", "")
-            cls = attrs_dict.get("class", "")
-            if "preview" in cls and href.endswith(".font"):
-                slug = href.rsplit("/", 1)[-1].replace(".font", "")
-                self._current_font = slug
-                self._in_preview = True
-
-    def handle_data(self, data):
-        if self._in_preview and self._current_font:
-            name = data.strip()
-            if name:
-                self.fonts.append({
-                    "name": name,
-                    "slug": self._current_font,
-                })
-                self._in_preview = False
-                self._current_font = None
+        a = {k: v or "" for k, v in attrs}
+        cls = a.get("class", "").split()
+        if tag == "div":
+            self._zone = None
+            if "lv1left" in cls:
+                self._zone, self._name, self._licence = "name", "", ""
+        elif tag == "span":
+            self._skip = "contain" in cls
+        elif tag == "a":
+            if "faq.php" in a.get("href", ""):
+                self._zone = "licence"
+            elif self._zone == "name":
+                self._zone = None               # l'auteur
+            if "dl" in cls:
+                query = urllib.parse.urlsplit(a.get("href", "")).query
+                slug = urllib.parse.parse_qs(query).get("f", [""])[0]
+                name = " ".join(self._name.split())
+                if name.endswith(" by"):
+                    name = name[:-3]
+                if slug:
+                    licence = " ".join(self._licence.split())
+                    self.fonts.append({"name": "%s — %s" % (name or slug, licence) if licence
+                                       else name or slug, "slug": slug})
 
     def handle_endtag(self, tag):
-        if tag == "a":
-            self._in_preview = False
+        if tag == "span":
+            self._skip = False
+        elif tag in ("a", "div") and self._zone == "licence":
+            self._zone = None
+
+    def handle_data(self, data):
+        if self._zone == "name" and not self._skip:
+            self._name += data
+        elif self._zone == "licence":
+            self._licence += data
 
 
 def search_dafont(keyword):
-    """Search DaFont and return list of font dicts."""
+    """Search DaFont → (list of font dicts, error message or None)."""
     url = DAFONT_SEARCH.format(urllib.parse.quote(keyword))
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read()
+        try:
+            html = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            html = raw.decode("cp1252", errors="replace")
     except Exception as e:
-        return []
+        return [], str(e)
 
     parser = DaFontParser()
     parser.feed(html)
@@ -92,7 +110,22 @@ def search_dafont(keyword):
         if f["slug"] not in seen:
             seen.add(f["slug"])
             unique.append(f)
-    return unique
+    return unique, None
+
+
+def write_font(basename, data):
+    """Écrit une police → son nom de fichier ; un fichier différent du même nom est gardé."""
+    base, ext = os.path.splitext(basename)
+    dest, i = os.path.join(FONTS_DIR, basename), 2
+    while os.path.lexists(dest):
+        if os.path.isfile(dest):
+            with open(dest, "rb") as f:
+                if f.read() == data:
+                    return os.path.basename(dest)   # déjà installée
+        dest, i = os.path.join(FONTS_DIR, "%s (%d)%s" % (base, i, ext)), i + 1
+    with open(dest, "wb") as f:
+        f.write(data)
+    return os.path.basename(dest)
 
 
 def download_and_install_font(slug):
@@ -119,10 +152,7 @@ def download_and_install_font(slug):
                         basename = os.path.basename(member)
                         if not basename:
                             continue
-                        dest = os.path.join(FONTS_DIR, basename)
-                        with zf.open(member) as src, open(dest, "wb") as dst:
-                            dst.write(src.read())
-                        installed.append(basename)
+                        installed.append(write_font(basename, zf.read(member)))
         finally:
             os.unlink(tmp_path)
 
@@ -133,9 +163,13 @@ def download_and_install_font(slug):
         except Exception:
             pass
 
+    except zipfile.BadZipFile:
+        return [], "le site n'a pas renvoyé d'archive de polices"
     except Exception as e:
         return [], str(e)
 
+    if not installed:
+        return [], "aucun fichier .ttf ou .otf dans l'archive"
     return installed, None
 
 
@@ -213,7 +247,10 @@ def run_dafont_browser(procedure, run_mode, image, drawables, config, data):
             while Gtk.events_pending():
                 Gtk.main_iteration()
 
-            results = search_dafont(keyword)
+            results, err = search_dafont(keyword)
+            if err:
+                status_label.set_text(f"Recherche impossible : {err}")
+                return
             if not results:
                 status_label.set_text("No fonts found.")
                 return
@@ -240,11 +277,7 @@ def run_dafont_browser(procedure, run_mode, image, drawables, config, data):
                     total_installed.extend(files)
 
             # Refresh GIMP fonts
-            pdb = Gimp.get_pdb()
-            try:
-                pdb.run_procedure("gimp-fonts-refresh", [])
-            except Exception:
-                pass
+            Gimp.fonts_refresh()
 
             if errors:
                 status_label.set_text(
@@ -260,6 +293,10 @@ def run_dafont_browser(procedure, run_mode, image, drawables, config, data):
         dialog.show_all()
         dialog.run()
         dialog.destroy()
+    else:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.CALLING_ERROR,
+            GLib.Error("Parcourir DaFont ne fonctionne qu'avec sa fenêtre."))
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 

@@ -21,8 +21,8 @@ Anciens patchs : 0180.
  app/display/gimpdisplayshell-handlers.c   |  82 ++++
  app/display/gimpdisplayshell-title.c      |   5 +
  app/pdb/meson.build                       |   5 +-
- libgimp/gimpprocedureconfig.c             |  16 +
- 13 files changed, 1252 insertions(+), 9 deletions(-)
+ libgimp/gimpprocedureconfig.c             |  57 +++
+ 13 files changed, 1293 insertions(+), 9 deletions(-)
  create mode 100644 app/core/chopgimp-cmyk.c
  create mode 100644 app/core/chopgimp-cmyk.h
 
@@ -1622,15 +1622,26 @@ index 2bb52b9..5091330 100644
    sources: [
      pdbgen
 diff --git a/libgimp/gimpprocedureconfig.c b/libgimp/gimpprocedureconfig.c
-index e14dbc7..4ac44fa 100644
+index e14dbc7..f304190 100644
 --- a/libgimp/gimpprocedureconfig.c
 +++ b/libgimp/gimpprocedureconfig.c
-@@ -951,6 +951,22 @@ _gimp_procedure_config_begin_run (GimpProcedureConfig  *config,
+@@ -46,6 +46,9 @@
+  **/
+ 
+ 
++#define CHOPGIMP_CMYK_CHOICE "chopgimp-cmyk-choice"
++
++
+ enum
+ {
+   PROP_0,
+@@ -951,6 +954,36 @@ _gimp_procedure_config_begin_run (GimpProcedureConfig  *config,
          }
      }
  
 +  /*  ChopGimp 4.2.0: an image in « CMJN » mode exports in CMYK (TIFF, JPEG,
-+   *  PSD…) by default, through its simulation profile
++   *  PSD…) by default, through its simulation profile; 4.5.13: unless the
++   *  last export of this image, since it was opened, had it off
 +   */
 +  if (priv->image && run_mode != GIMP_RUN_NONINTERACTIVE)
 +    {
@@ -1640,11 +1651,55 @@ index e14dbc7..4ac44fa 100644
 +      if (cmyk_pspec && G_IS_PARAM_SPEC_BOOLEAN (cmyk_pspec) &&
 +          (parasite = gimp_image_get_parasite (priv->image, "chopgimp-cmyk-mode")))
 +        {
-+          g_object_set (config, "cmyk", TRUE, NULL);
++          gboolean cmyk = TRUE;
++
 +          gimp_parasite_free (parasite);
++
++          parasite = gimp_image_get_parasite (priv->image, CHOPGIMP_CMYK_CHOICE);
++          if (parasite)
++            {
++              guint32      size;
++              const gchar *data = gimp_parasite_get_data (parasite, &size);
++
++              cmyk = ! (data && size > 0 && data[0] == '0');
++              gimp_parasite_free (parasite);
++            }
++
++          g_object_set (config, "cmyk", cmyk, NULL);
 +        }
 +    }
 +
    /* Always set the run-mode in the end, which should be influenced neither by
     * the default property value, nor last run's value.
     */
+@@ -1014,6 +1047,30 @@ _gimp_procedure_config_end_run (GimpProcedureConfig *config,
+         gimp_procedure_config_save_parasite (config, priv->image,
+                                              NULL);
+ 
++      /*  ChopGimp: see _gimp_procedure_config_begin_run(); not in the file,
++       *  no undo step
++       */
++      if (priv->image)
++        {
++          GParamSpec   *cmyk_pspec = g_object_class_find_property (G_OBJECT_GET_CLASS (config), "cmyk");
++          GimpParasite *parasite;
++
++          if (cmyk_pspec && G_IS_PARAM_SPEC_BOOLEAN (cmyk_pspec) &&
++              (parasite = gimp_image_get_parasite (priv->image, "chopgimp-cmyk-mode")))
++            {
++              gboolean cmyk;
++
++              gimp_parasite_free (parasite);
++
++              g_object_get (config, "cmyk", &cmyk, NULL);
++
++              parasite = gimp_parasite_new (CHOPGIMP_CMYK_CHOICE, 0,
++                                            1, cmyk ? "1" : "0");
++              gimp_image_attach_parasite (priv->image, parasite);
++              gimp_parasite_free (parasite);
++            }
++        }
++
+       if (! gimp_procedure_config_save_last (config, &error))
+         {
+           g_printerr ("Saving last used values to disk failed: %s\n",

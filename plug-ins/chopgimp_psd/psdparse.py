@@ -309,17 +309,20 @@ def parse_engine_data(data):
 
 
 def parse_path(data, width, height):
-    """Retourne (sous-chemins, inversé). Sous-chemin : (fermé, points),
-    point = (entrée, ancre, sortie) en pixels du document."""
+    """Retourne (sous-chemins, inversé, plein au départ, désactivé).
+    Sous-chemin : (fermé, points), point = (entrée, ancre, sortie) en pixels
+    du document. « Plein au départ » : masque « Tout faire apparaître »."""
     r = Reader(data)
     r.u32()                     # version 3
     flags = r.u32()
     subs, cur, closed = [], None, False
+    full, ops = False, []
     while r.left() >= 26:
         sel = r.u16()
         if sel in (0, 3):
             r.u16()
-            r.skip(22)
+            ops.append(r.i16())         # 2 : soustraire ; -1 : suite du précédent
+            r.skip(20)
             closed = sel == 0
             cur = []
             subs.append((closed, cur))
@@ -332,9 +335,16 @@ def parse_path(data, width, height):
                 cur = []
                 subs.append((sel in (1, 2), cur))
             cur.append(tuple(pts))
+        elif sel == 8:                  # remplissage initial : 1 = tout visible
+            full = r.u16() == 1
+            r.skip(22)
         else:
             r.skip(24)
-    return subs, bool(flags & 1)
+    subs = [s for s in subs if s[1]]
+    inverted = bool(flags & 1)
+    if full and subs and any(o == 2 for o in ops) and all(o in (2, -1) for o in ops):
+        inverted = not inverted         # tout visible, moins les tracés
+    return subs, inverted, full, bool(flags & 4)
 
 
 # ─── modèle de données ──────────────────────────────────────────────────
@@ -366,6 +376,9 @@ class ShapeInfo:
     def __init__(self):
         self.paths = []             # sous-chemins (voir parse_path)
         self.inverted = False
+        self.full = False           # sans tracé : tout est visible (sinon rien)
+        self.disabled = False       # masque désactivé dans Photoshop
+        self.unknown_color = None   # couleur sans valeurs (Pantone…) : son nom
         self.fill = None            # (r, g, b) 0..1, ou None
         self.fill_kind = None       # "solid", "gradient", "pattern" ou None
         self.fill_enabled = True
@@ -373,8 +386,38 @@ class ShapeInfo:
         self.is_shape = False       # calque de forme (sinon : masque vectoriel)
 
 
+def cmyk_naive(c, m, y, k):
+    """CMJN 0..1 → sRGB 0..1 sans profil."""
+    return ((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k))
+
+
+# conversion CMJN → sRGB ; remplacée par celle d'un profil (chopgimp_psd)
+cmyk_to_rgb = cmyk_naive
+
+
+def lab_to_rgb(L, a, b):
+    """Lab de Photoshop (D50, L 0..100) → sRGB 0..1."""
+    fy = (L + 16.0) / 116.0
+    x, y, z = ((f ** 3 if f > 6 / 29 else (f - 4 / 29) * 3 * (6 / 29) ** 2) * w
+               for f, w in ((fy + a / 500.0, 0.96422), (fy, 1.0), (fy - b / 200.0, 0.82521)))
+    out = []
+    for v in (3.1338561 * x - 1.6168667 * y - 0.4906146 * z,       # Bradford D50 → D65
+              -0.9787684 * x + 1.9161415 * y + 0.0334540 * z,
+              0.0719453 * x - 0.2289914 * y + 1.4052427 * z):
+        v = 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+        out.append(min(1.0, max(0.0, v)))
+    return tuple(out)
+
+
+def color_name(d):
+    """Nom d'une couleur de nuancier (Pantone…) : elle n'a pas de valeurs."""
+    c = d.get("Clr ", d) if isinstance(d, dict) else None
+    return str(c.get("Nm  ") or "de nuancier") if isinstance(c, dict) else "inconnue"
+
+
 def _color(d):
-    """Couleur d'un descripteur (RGBC, Grsc, CMYC, HSBC) → (r, g, b) 0..1."""
+    """Couleur d'un descripteur (RGBC, Grsc, CMYC, LbCl, HSBC) → (r, g, b)
+    0..1, ou None (couleur de nuancier sans valeurs)."""
     if not isinstance(d, dict):
         return None
     c = d.get("Clr ", d)
@@ -388,8 +431,9 @@ def _color(d):
         v = 1.0 - c["Gry "] / 100.0
         return (v, v, v)
     if "Cyn " in c:
-        cy, m, y, k = (c[x] / 100.0 for x in ("Cyn ", "Mgnt", "Ylw ", "Blck"))
-        return ((1 - cy) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k))
+        return cmyk_to_rgb(*(min(1.0, max(0.0, c[x] / 100.0)) for x in ("Cyn ", "Mgnt", "Ylw ", "Blck")))
+    if "Lmnc" in c:
+        return lab_to_rgb(c["Lmnc"], c["A   "], c["B   "])
     if "H   " in c:
         import colorsys
         return colorsys.hsv_to_rgb((c["H   "] % 360) / 360.0, c["Strt"] / 100.0, c["Brgh"] / 100.0)
@@ -398,7 +442,13 @@ def _color(d):
 
 def _engine_color(v):
     if isinstance(v, dict) and "Values" in v:
-        a, r, g, b = (list(v["Values"]) + [0, 0, 0, 0])[:4]
+        vals = [float(x) for x in v["Values"]]
+        kind = v.get("Type", 1)                 # 0 gris, 1 RVB, 2 CMJN
+        if kind == 0 and len(vals) >= 2:
+            return (vals[1], vals[1], vals[1], vals[0])
+        if kind == 2 and len(vals) >= 5:
+            return tuple(cmyk_to_rgb(*vals[1:5])) + (vals[0], )
+        a, r, g, b = (vals + [0.0, 0.0, 0.0, 0.0])[:4]
         return (r, g, b, a)
     return None
 
@@ -534,6 +584,9 @@ def parse_stroke(desc):
         st["color"] = _color(content)
         if st["color"] is None:
             st["kind"] = "gradient" if "Grad" in content else "pattern"
+            if "Clr " in content:
+                st["kind"] = "solid"
+                st["unknown_color"] = color_name(content)
     return st
 
 
@@ -568,7 +621,8 @@ class Layer:
             return None
         s = ShapeInfo()
         try:
-            s.paths, s.inverted = parse_path(self.blocks[key], self.psd.width, self.psd.height)
+            s.paths, s.inverted, s.full, s.disabled = parse_path(
+                self.blocks[key], self.psd.width, self.psd.height)
         except PARSE_ERRORS:
             return None
         if "vscg" in self.blocks:
@@ -577,14 +631,20 @@ class Layer:
             s.fill_kind = {"SoCo": "solid", "GdFl": "gradient", "PtFl": "pattern"}.get(kind)
             if kind == "SoCo":
                 try:
-                    s.fill = _color(descriptor_block(self.blocks["vscg"][4:], 0))
+                    desc = descriptor_block(self.blocks["vscg"][4:], 0)
+                    s.fill = _color(desc)
+                    if s.fill is None:
+                        s.unknown_color = color_name(desc)
                 except PARSE_ERRORS:
                     pass
         elif "SoCo" in self.blocks:
             s.is_shape = True
             s.fill_kind = "solid"
             try:
-                s.fill = _color(descriptor_block(self.blocks["SoCo"], 0))
+                desc = descriptor_block(self.blocks["SoCo"], 0)
+                s.fill = _color(desc)
+                if s.fill is None:
+                    s.unknown_color = color_name(desc)
             except PARSE_ERRORS:
                 pass
         elif "GdFl" in self.blocks or "PtFl" in self.blocks:
@@ -748,6 +808,12 @@ def _parse_map(m, path):
 
 # ─── 3.32.0 : motifs du document (Patt) ─────────────────────────────────
 
+# motif piégé : « 1 000 000 × 1 000 000 » dans un fichier de quelques octets
+MAX_PATTERN = 32 << 20        # pixels d'un motif
+MAX_PATTERNS = 64 << 20       # pixels de tous les motifs du fichier
+MAX_CHANNELS = 56             # limite de Photoshop
+
+
 def _unpack_rle(data, w, h):
     """PackBits ligne par ligne (en-tête : longueur de chaque ligne)."""
     r = Reader(data)
@@ -769,12 +835,16 @@ def _unpack_rle(data, w, h):
     return bytes(out)
 
 
-def _vm_array(r):
-    """Un tableau de mémoire virtuelle : (largeur, hauteur, octets 8 bits) ou None."""
+def _vm_array(r, wanted=True):
+    """Un tableau de mémoire virtuelle : (largeur, hauteur, octets 8 bits) ou
+    None ; wanted=False : passé sans être décodé."""
     if not r.u32():
         return None
     n = r.u32()
     if not n:
+        return None
+    if not wanted:
+        r.sub(n)
         return None
     end = r.pos + n
     depth = r.u32()
@@ -783,18 +853,19 @@ def _vm_array(r):
     comp = r.u8()
     data = r.read(end - r.pos)
     w, h = right - left, bottom - top
+    if depth not in (8, 16) or w <= 0 or h <= 0 or w * h > MAX_PATTERN:
+        return None
     if comp == 1:
         data = _unpack_rle(data, w * (depth // 8 or 1), h)
     if depth == 16:
         data = data[0::2]
-    elif depth != 8:
-        return None
     return w, h, data
 
 
 def parse_patterns(data):
     """Bloc Patt / Pat2 / Pat3 → {identifiant: (nom, largeur, hauteur, RGBA)}."""
     out = {}
+    total = 0
     r = Reader(data)
     while r.left() >= 4:
         n = r.u32()
@@ -814,7 +885,10 @@ def parse_patterns(data):
             end = sub.pos + sub.u32()
             sub.fmt("4I")
             nch = sub.u32()
-            chans = [_vm_array(sub) for _ in range(nch + 2)]
+            if w <= 0 or h <= 0 or w * h > MAX_PATTERN or total + w * h > MAX_PATTERNS or \
+               nch > MAX_CHANNELS:
+                continue
+            chans = [_vm_array(sub, i < 3 or i == nch) for i in range(nch + 2)]
             sub.pos = end
         except PARSE_ERRORS:
             continue
@@ -826,6 +900,7 @@ def parse_patterns(data):
             planes = [planes[0]] * 3
         w, h = planes[0][0], planes[0][1]
         size = w * h
+        total += size
         if any(len(p[2]) < size for p in planes[:3]) or (alpha and len(alpha[2]) < size):
             continue
         rgba = bytearray(size * 4)

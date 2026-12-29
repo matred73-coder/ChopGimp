@@ -10,14 +10,14 @@ Anciens patchs : 0079, 0080, 0081, 0163, 0172.
  app/widgets/gimpfileprocview.c      |  201 ++
  app/widgets/gimpfileprocview.h      |    6 +
  app/widgets/gimpsavedialog.c        |    9 +
- plug-ins/common/file-pdf-chopgimp.h | 2014 ++++++++++++++++
- plug-ins/common/file-pdf-export.c   |  190 +-
+ plug-ins/common/file-pdf-chopgimp.h | 2085 +++++++++++++++++
+ plug-ins/common/file-pdf-export.c   |  192 +-
  plug-ins/file-psd/meson.build       |    1 +
- plug-ins/file-psd/psd-chopgimp.c    | 3348 +++++++++++++++++++++++++++
+ plug-ins/file-psd/psd-chopgimp.c    | 3352 +++++++++++++++++++++++++++
  plug-ins/file-psd/psd-chopgimp.h    |   38 +
- plug-ins/file-psd/psd-export.c      |   53 +-
+ plug-ins/file-psd/psd-export.c      |   55 +-
  plug-ins/file-psd/psd.c             |   89 +-
- 12 files changed, 6413 insertions(+), 32 deletions(-)
+ 12 files changed, 6492 insertions(+), 32 deletions(-)
  create mode 100644 plug-ins/common/file-pdf-chopgimp.h
  create mode 100644 plug-ins/file-psd/psd-chopgimp.c
  create mode 100644 plug-ins/file-psd/psd-chopgimp.h
@@ -865,10 +865,10 @@ index 6bb5a33..cde0313 100644
    gtk_container_add (GTK_CONTAINER (dialog->compat_info), reasons);
 diff --git a/plug-ins/common/file-pdf-chopgimp.h b/plug-ins/common/file-pdf-chopgimp.h
 new file mode 100644
-index 0000000..3bb131b
+index 0000000..22205c6
 --- /dev/null
 +++ b/plug-ins/common/file-pdf-chopgimp.h
-@@ -0,0 +1,2014 @@
+@@ -0,0 +1,2085 @@
 +/* GIMP - The GNU Image Manipulation Program
 + *
 + * file-pdf-chopgimp.h — ChopGimp 3.31.0 (lot 4b): vector PDF and EPS
@@ -2708,7 +2708,15 @@ index 0000000..3bb131b
 +    }
 +  cairo_surface_destroy (cp->surface);
 +  cp->surface = NULL;
-+  fclose (fp);
++
++  /*  the last block may fail to be written (disk full)  */
++  if (fclose (fp) != 0 && ok)
++    {
++      g_set_error (cp->error, G_FILE_ERROR, g_file_error_from_errno (errno),
++                   _("Error writing '%s': %s"),
++                   gimp_filename_to_utf8 (target), g_strerror (errno));
++      ok = FALSE;
++    }
 +
 +  if (layered)
 +    {
@@ -2786,6 +2794,61 @@ index 0000000..3bb131b
 +  return out;
 +}
 +
++/*  one file per artboard: the export dialog asked only about the name of
++ *  the document, which is not written; ask about the files replaced
++ */
++static gboolean
++chop_boards_confirm (const gchar     *path,
++                     const ChopBoard *boards,
++                     gint             n_boards)
++{
++  GString  *names = g_string_new (NULL);
++  gint      n     = 0;
++  gboolean  ok    = TRUE;
++
++  for (gint i = 0; i < n_boards; i++)
++    {
++      gchar *p = chop_board_path (path, i, boards[i].name);
++
++      if (g_file_test (p, G_FILE_TEST_EXISTS) && ++n <= 10)
++        {
++          gchar *base = g_path_get_basename (p);
++
++          g_string_append_printf (names, "%s%s", n > 1 ? "\n" : "",
++                                  gimp_filename_to_utf8 (base));
++          g_free (base);
++        }
++      g_free (p);
++    }
++
++  if (n > 10)
++    g_string_append (names, "\n…");
++
++  if (n > 0)
++    {
++      GtkWidget *dialog;
++
++      dialog = gtk_message_dialog_new (NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
++                                       n > 1 ?
++                                       _("%d fichiers existent déjà dans ce dossier. Les remplacer ?") :
++                                       _("%d fichier existe déjà dans ce dossier. Le remplacer ?"),
++                                       n);
++      gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
++                                                "%s", names->str);
++      gtk_dialog_add_buttons (GTK_DIALOG (dialog),
++                              _("_Annuler"),   GTK_RESPONSE_CANCEL,
++                              _("_Remplacer"), GTK_RESPONSE_OK,
++                              NULL);
++      gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
++      ok = gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK;
++      gtk_widget_destroy (dialog);
++    }
++
++  g_string_free (names, TRUE);
++
++  return ok;
++}
++
 +/*  the export: @image is the export image (effects merged); @artboards:
 + *  "image", "pages" or "files"
 + */
@@ -2794,6 +2857,7 @@ index 0000000..3bb131b
 +                 GimpProcedureConfig *config,
 +                 const gchar         *path,
 +                 gboolean             eps,
++                 gboolean             interactive,
 +                 GError             **error)
 +{
 +  ChopPdf                 cp    = { 0, };
@@ -2862,6 +2926,13 @@ index 0000000..3bb131b
 +
 +  if (mode == 2 || (eps && n_boards > 1))
 +    {
++      if (interactive && ! chop_boards_confirm (path, boards, n_boards))
++        {
++          g_free (boards);
++          chopgimp_plug_in_artboards_free (ab, n_ab);
++          return GIMP_PDB_CANCEL;
++        }
++
 +      for (gint i = 0; i < n_boards && ok; i++)
 +        {
 +          gchar *p = chop_board_path (path, i, boards[i].name);
@@ -2884,7 +2955,7 @@ index 0000000..3bb131b
 +  return ok ? GIMP_PDB_SUCCESS : GIMP_PDB_EXECUTION_ERROR;
 +}
 diff --git a/plug-ins/common/file-pdf-export.c b/plug-ins/common/file-pdf-export.c
-index af07b05..65f94ac 100644
+index af07b05..80373cd 100644
 --- a/plug-ins/common/file-pdf-export.c
 +++ b/plug-ins/common/file-pdf-export.c
 @@ -283,6 +283,20 @@ static GtkTreeModel *model;
@@ -2972,7 +3043,7 @@ index af07b05..65f94ac 100644
      }
    else if (! strcmp (name, EXPORT_MULTI_PROC))
      {
-@@ -508,9 +572,118 @@ pdf_export (GimpProcedure        *procedure,
+@@ -508,9 +572,120 @@ pdf_export (GimpProcedure        *procedure,
      }
  
    if (status == GIMP_PDB_SUCCESS)
@@ -2998,7 +3069,8 @@ index af07b05..65f94ac 100644
 +          if (run_mode != GIMP_RUN_NONINTERACTIVE)
 +            gimp_progress_init_printf (_("Exporting '%s'"), gimp_file_get_utf8_name (file));
 +
-+          status = chop_pdf_export (eimage, config, file_name, FALSE, &error);
++          status = chop_pdf_export (eimage, config, file_name, FALSE,
++                                    run_mode == GIMP_RUN_INTERACTIVE, &error);
 +          gimp_image_delete (eimage);
 +        }
 +      else
@@ -3086,7 +3158,8 @@ index af07b05..65f94ac 100644
 +      if (run_mode != GIMP_RUN_NONINTERACTIVE)
 +        gimp_progress_init_printf (_("Exporting '%s'"), gimp_file_get_utf8_name (file));
 +
-+      status = chop_pdf_export (eimage, config, path, TRUE, &error);
++      status = chop_pdf_export (eimage, config, path, TRUE,
++                                run_mode == GIMP_RUN_INTERACTIVE, &error);
 +
 +      g_free (path);
 +      gimp_image_delete (eimage);
@@ -3094,7 +3167,7 @@ index af07b05..65f94ac 100644
  
    return gimp_procedure_new_return_values (procedure, status, error);
  }
-@@ -990,6 +1163,8 @@ gui_single (GimpProcedure       *procedure,
+@@ -990,6 +1165,8 @@ gui_single (GimpProcedure       *procedure,
      }
  
    dialog_props = g_list_prepend (dialog_props, "fill-background-color");
@@ -3103,7 +3176,7 @@ index af07b05..65f94ac 100644
    dialog_props = g_list_prepend (dialog_props, "ignore-hidden");
    dialog_props = g_list_prepend (dialog_props, "vectorize");
    dialog_props = g_list_prepend (dialog_props, "apply-masks");
-@@ -2173,7 +2348,14 @@ draw_layer (GimpImage            *image,
+@@ -2173,7 +2350,14 @@ draw_layer (GimpImage            *image,
  
            if (vectorize && single_color)
              {
@@ -3133,10 +3206,10 @@ index 6d07c9b..2efbc5e 100644
    'psd.c',
 diff --git a/plug-ins/file-psd/psd-chopgimp.c b/plug-ins/file-psd/psd-chopgimp.c
 new file mode 100644
-index 0000000..6716214
+index 0000000..c87de5c
 --- /dev/null
 +++ b/plug-ins/file-psd/psd-chopgimp.c
-@@ -0,0 +1,3348 @@
+@@ -0,0 +1,3352 @@
 +/*
 + * ChopGimp — PSD export of editable layers (Photoshop-like)
 + *
@@ -4680,6 +4753,10 @@ index 0000000..6716214
 +{
 +  if (! ctx)
 +    return;
++
++  /*  writing the layers added lines (texts, shapes) to the report  */
++  if (chop_last_report)
++    g_string_assign (chop_last_report, ctx->report->str);
 +
 +  g_hash_table_destroy (ctx->layers);
 +  g_string_free (ctx->report, TRUE);
@@ -6530,7 +6607,7 @@ index 0000000..05d036c
 +
 +#endif
 diff --git a/plug-ins/file-psd/psd-export.c b/plug-ins/file-psd/psd-export.c
-index 2198a85..189010c 100644
+index 2198a85..0ddfe42 100644
 --- a/plug-ins/file-psd/psd-export.c
 +++ b/plug-ins/file-psd/psd-export.c
 @@ -78,6 +78,7 @@
@@ -6576,12 +6653,14 @@ index 2198a85..189010c 100644
        IFDBG(1) g_debug ("\t\tFlags: %u", flags);
        WRITE_RETURN (gchar, output, flags, "Flags", ;);
  
-@@ -1720,6 +1731,13 @@ save_layer_and_mask (GOutputStream       *output,
+@@ -1720,6 +1731,15 @@ save_layer_and_mask (GOutputStream       *output,
        WRITE_RETURN (gint16, output, 0, "sheet color unused value", ;);
        WRITE_RETURN (gint16, output, 0, "sheet color unused value", ;);
  
-+      /* ChopGimp: shapes and texts stay editable in Photoshop */
-+      if (psd_layer->type == PSD_LAYER_TYPE_LAYER &&
++      /* ChopGimp: shapes and texts stay editable in Photoshop; the
++       * effects of the layers, and of the groups (in the group header)
++       */
++      if (psd_layer->type != PSD_LAYER_TYPE_GROUP_END &&
 +          ! chopgimp_psd_write_editable (output, image, psd_layer->layer, chop_psd,
 +                                         options->editable_shapes,
 +                                         options->editable_text, error))
@@ -6590,7 +6669,7 @@ index 2198a85..189010c 100644
        /* Group layer section divider */
        if (psd_layer->type != PSD_LAYER_TYPE_LAYER)
          {
-@@ -1804,6 +1822,14 @@ save_layer_and_mask (GOutputStream       *output,
+@@ -1804,6 +1824,14 @@ save_layer_and_mask (GOutputStream       *output,
    gimp_progress_update (PSDImageData.nLayers / (PSDImageData.nLayers + 1.0));
    eof_pos = g_seekable_tell (G_SEEKABLE (output));
  
@@ -6605,7 +6684,7 @@ index 2198a85..189010c 100644
    /* Write actual size of Layer info section */
  
    if (! g_seekable_seek (G_SEEKABLE (output), LayerInfoPos, G_SEEK_SET, NULL, error))
-@@ -1832,23 +1858,23 @@ save_layer_and_mask (GOutputStream       *output,
+@@ -1832,23 +1860,23 @@ save_layer_and_mask (GOutputStream       *output,
  
    if (! options->psb)
      {
@@ -6634,7 +6713,7 @@ index 2198a85..189010c 100644
  }
  
  static gboolean
-@@ -2358,6 +2384,9 @@ export_image (GFile          *file,
+@@ -2358,6 +2386,9 @@ export_image (GFile          *file,
                  "clippingpath",         &resource_options.clipping_path,
                  "clippingpathname",     &resource_options.clipping_path_name,
                  "clippingpathflatness", &resource_options.clipping_path_flatness,
@@ -6644,7 +6723,7 @@ index 2198a85..189010c 100644
                  NULL);
  
    IFDBG(1) g_debug ("Function: export_image");
-@@ -2406,6 +2435,15 @@ export_image (GFile          *file,
+@@ -2406,6 +2437,15 @@ export_image (GFile          *file,
  
    get_image_data (image, error);
  
@@ -6660,7 +6739,7 @@ index 2198a85..189010c 100644
    /* Need to check each of the layers size individually also */
    for (iter = PSDImageData.lLayers; iter; iter = iter->next)
      {
-@@ -2498,6 +2536,8 @@ clean:
+@@ -2498,6 +2538,8 @@ clean:
      gimp_item_delete (GIMP_ITEM (PSDImageData.merged_layer));
  
    clear_image_data ();
@@ -6669,7 +6748,7 @@ index 2198a85..189010c 100644
  
    IFDBG(1) g_debug ("----- Closing PSD file, done -----\n");
  
-@@ -2984,7 +3024,8 @@ save_dialog (GimpImage     *image,
+@@ -2984,7 +3026,8 @@ save_dialog (GimpImage     *image,
    gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
  
    gimp_procedure_dialog_fill (GIMP_PROCEDURE_DIALOG (dialog),

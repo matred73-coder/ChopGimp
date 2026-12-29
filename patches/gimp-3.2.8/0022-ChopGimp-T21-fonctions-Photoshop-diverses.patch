@@ -6,32 +6,32 @@ Subject: [PATCH 22/25] ChopGimp T21: fonctions Photoshop diverses
 Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
 ---
  app/actions/edit-actions.c           |  17 +-
- app/actions/edit-commands.c          | 265 ++++++++++
+ app/actions/edit-commands.c          | 265 ++++++++
  app/actions/edit-commands.h          |   6 +
  app/app.c                            |   6 +
  app/config/gimpguiconfig.c           |   2 +-
- app/core/chopgimp-layer-grow.c       | 140 ++++++
- app/core/chopgimp-layer-grow.h       |  28 ++
- app/dialogs/quit-dialog.c            | 133 +++--
- app/dialogs/welcome-dialog.c         | 568 +++++++++++++--------
+ app/core/chopgimp-layer-grow.c       | 144 +++++
+ app/core/chopgimp-layer-grow.h       |  28 +
+ app/dialogs/quit-dialog.c            | 145 ++++-
+ app/dialogs/welcome-dialog.c         | 568 +++++++++++------
  app/display/gimpdisplayshell-close.c |   5 +-
  app/file/file-open.c                 |  37 ++
- app/file/file-save.c                 |  71 +++
- app/gui/chopgimp-autosave.c          | 705 +++++++++++++++++++++++++++
+ app/file/file-save.c                 |  75 +++
+ app/gui/chopgimp-autosave.c          | 873 +++++++++++++++++++++++++++
  app/gui/chopgimp-autosave.h          |   8 +
- app/gui/chopgimp-timelapse.c         | 135 +++++
+ app/gui/chopgimp-timelapse.c         | 162 +++++
  app/gui/chopgimp-timelapse.h         |   6 +
  app/gui/meson.build                  |   2 +
- app/paint/gimpbrushcore.c            | 408 +++++++++++++++-
+ app/paint/gimpbrushcore.c            | 424 ++++++++++++-
  app/plug-in/gimpplugin.c             |   7 +
- app/tools/gimpbucketfilltool.c       |  56 +++
+ app/tools/gimpbucketfilltool.c       |  56 ++
  app/tools/gimptransformgridtool.h    |   6 +
  app/tools/tool_manager.c             |  10 +-
  app/widgets/gimpaction-history.c     |  72 +++
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 26 files changed, 2507 insertions(+), 236 deletions(-)
+ 26 files changed, 2738 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -473,10 +473,10 @@ index 5a118f2..2057731 100644
    GIMP_CONFIG_PROP_INT (object_class, PROP_FILTER_TOOL_MAX_RECENT,
 diff --git a/app/core/chopgimp-layer-grow.c b/app/core/chopgimp-layer-grow.c
 new file mode 100644
-index 0000000..24edbb6
+index 0000000..5751600
 --- /dev/null
 +++ b/app/core/chopgimp-layer-grow.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,144 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * chopgimp-layer-grow.c — ChopGimp: layers without edges for filling
 + *
@@ -562,6 +562,10 @@ index 0000000..24edbb6
 +
 +  if (nx1 == lx && ny1 == ly && nx2 == lx + lw && ny2 == ly + lh)
 +    return FALSE;
++
++  /*  without alpha the new area would be black, not transparent  */
++  if (! gimp_drawable_has_alpha (drawable))
++    gimp_layer_add_alpha (GIMP_LAYER (drawable));
 +
 +  gimp_item_resize (item, context, GIMP_FILL_TRANSPARENT,
 +                    nx2 - nx1, ny2 - ny1, lx - nx1, ly - ny1);
@@ -652,7 +656,7 @@ index 0000000..5ee0e7c
 + */
 +gchar    * chopgimp_layer_paint_warning   (GimpDrawable *drawable);
 diff --git a/app/dialogs/quit-dialog.c b/app/dialogs/quit-dialog.c
-index 7ca54b9..be2ea01 100644
+index 7ca54b9..d20f892 100644
 --- a/app/dialogs/quit-dialog.c
 +++ b/app/dialogs/quit-dialog.c
 @@ -57,6 +57,9 @@
@@ -665,17 +669,18 @@ index 7ca54b9..be2ea01 100644
  typedef struct _QuitDialog QuitDialog;
  
  struct _QuitDialog
-@@ -71,6 +74,9 @@ struct _QuitDialog
+@@ -71,6 +74,10 @@ struct _QuitDialog
    GimpContainerTreeView *tree_view;
    GtkTreeViewColumn     *save_column;
    GtkWidget             *ok_button;
 +  GtkWidget             *save_button;
 +  gboolean               saving_all;
++  gpointer               saving_image; /* compared only, never used */
 +  guint                  save_idle_id;
    GimpMessageBox        *box;
    GtkWidget             *lost_label;
    GtkWidget             *hint_label;
-@@ -113,6 +119,10 @@ static gboolean    quit_close_all_dialog_query_tooltip     (GtkWidget         *w
+@@ -113,6 +120,10 @@ static gboolean    quit_close_all_dialog_query_tooltip     (GtkWidget         *w
                                                              GtkTooltip        *tooltip,
                                                              QuitDialog        *private);
  static gboolean    quit_close_all_idle                     (QuitDialog        *private);
@@ -686,7 +691,7 @@ index 7ca54b9..be2ea01 100644
  
  static void        quit_style_updated                      (GimpGuiConfig     *config,
                                                              GParamSpec        *pspec,
-@@ -184,8 +194,11 @@ quit_close_all_dialog_new (Gimp     *gimp,
+@@ -184,8 +195,11 @@ quit_close_all_dialog_new (Gimp     *gimp,
  
    private->ok_button = gtk_dialog_add_button (GTK_DIALOG (private->dialog),
                                                "", GTK_RESPONSE_OK);
@@ -698,7 +703,7 @@ index 7ca54b9..be2ea01 100644
                                              GTK_RESPONSE_OK,
                                              GTK_RESPONSE_CANCEL,
                                              -1);
-@@ -333,6 +346,18 @@ quit_close_all_dialog_response (GtkWidget  *dialog,
+@@ -333,6 +347,19 @@ quit_close_all_dialog_response (GtkWidget  *dialog,
    Gimp     *gimp    = private->gimp;
    gboolean  do_quit = private->do_quit;
  
@@ -709,7 +714,8 @@ index 7ca54b9..be2ea01 100644
 +   */
 +  if (response_id == RESPONSE_SAVE)
 +    {
-+      private->saving_all = TRUE;
++      private->saving_all   = TRUE;
++      private->saving_image = NULL;
 +      quit_close_all_dialog_save_next (private);
 +      return;
 +    }
@@ -717,7 +723,7 @@ index 7ca54b9..be2ea01 100644
    gtk_widget_destroy (dialog);
  
    if (response_id == GTK_RESPONSE_OK)
-@@ -400,6 +425,7 @@ quit_close_all_dialog_container_changed (GimpContainer *images,
+@@ -400,6 +427,7 @@ quit_close_all_dialog_container_changed (GimpContainer *images,
                      "use-stock", TRUE,
                      "image",     NULL,
                      NULL);
@@ -725,7 +731,7 @@ index 7ca54b9..be2ea01 100644
  
        gtk_widget_grab_default (private->ok_button);
  
-@@ -434,15 +460,21 @@ quit_close_all_dialog_container_changed (GimpContainer *images,
+@@ -434,15 +462,30 @@ quit_close_all_dialog_container_changed (GimpContainer *images,
  #warning GTK4 removed the GtkButton use-stock property: g_object_set() will skip it and every property after it at runtime
  #endif
        g_object_set (private->ok_button,
@@ -743,13 +749,22 @@ index 7ca54b9..be2ea01 100644
 -                                       GTK_RESPONSE_CANCEL);
 +                                       RESPONSE_SAVE);
 +
++      /*  the chain goes on only when the image it asked to save has left
++       *  the list: after a cancelled « Enregistrer sous », saving another
++       *  image by hand does not start it again
++       */
++      if (private->saving_all && image &&
++          (gpointer) image != private->saving_image &&
++          ! gimp_container_have (images, image))
++        private->saving_all = FALSE;
++
 +      if (private->saving_all && ! private->save_idle_id)
 +        private->save_idle_id =
 +          g_idle_add ((GSourceFunc) quit_close_all_dialog_save_next, private);
      }
  
    markup = g_strdup_printf ("<i><small>%s</small></i>", hint);
-@@ -558,7 +590,6 @@ quit_close_all_dialog_save_clicked (GtkCellRenderer *cell,
+@@ -558,7 +601,6 @@ quit_close_all_dialog_save_clicked (GtkCellRenderer *cell,
      {
        GimpViewRenderer *renderer;
        GimpImage        *image;
@@ -757,7 +772,7 @@ index 7ca54b9..be2ea01 100644
  
        gtk_tree_model_get (private->tree_view->model, &iter,
                            GIMP_CONTAINER_TREE_STORE_COLUMN_RENDERER, &renderer,
-@@ -567,42 +598,80 @@ quit_close_all_dialog_save_clicked (GtkCellRenderer *cell,
+@@ -567,42 +609,81 @@ quit_close_all_dialog_save_clicked (GtkCellRenderer *cell,
        image = GIMP_IMAGE (renderer->viewable);
        g_object_unref (renderer);
  
@@ -860,6 +875,7 @@ index 7ca54b9..be2ea01 100644
 +    {
 +      gimp_container_view_set_1_selected (GIMP_CONTAINER_VIEW (private->tree_view),
 +                                          GIMP_VIEWABLE (image));
++      private->saving_image = image;
 +      quit_close_all_dialog_save_image (private, image, FALSE);
 +    }
 +
@@ -1900,7 +1916,7 @@ index 2657bfe..a319fca 100644
  
    return image;
 diff --git a/app/file/file-save.c b/app/file/file-save.c
-index 239fc91..f685449 100644
+index 239fc91..b2f4b61 100644
 --- a/app/file/file-save.c
 +++ b/app/file/file-save.c
 @@ -20,6 +20,8 @@
@@ -1932,7 +1948,7 @@ index 239fc91..f685449 100644
  
    g_return_val_if_fail (GIMP_IS_GIMP (gimp), GIMP_PDB_CALLING_ERROR);
    g_return_val_if_fail (GIMP_IS_IMAGE (image), GIMP_PDB_CALLING_ERROR);
-@@ -181,6 +187,31 @@ file_save (Gimp                *gimp,
+@@ -181,6 +187,32 @@ file_save (Gimp                *gimp,
        g_free (my_path);
      }
  
@@ -1947,7 +1963,8 @@ index 239fc91..f685449 100644
 +            gimp_item_parasite_find (iter->data, "chopgimp-sketch"))
 +          {
 +            gimp_item_set_visible (iter->data, FALSE, FALSE);
-+            hidden_sketches = g_list_prepend (hidden_sketches, iter->data);
++            hidden_sketches = g_list_prepend (hidden_sketches,
++                                              g_object_ref (iter->data));
 +          }
 +      g_list_free (all);
 +      if (hidden_sketches)
@@ -1964,7 +1981,7 @@ index 239fc91..f685449 100644
    return_vals =
      gimp_pdb_execute_procedure_by_name (image->gimp->pdb,
                                          gimp_get_user_context (gimp),
-@@ -193,6 +224,19 @@ file_save (Gimp                *gimp,
+@@ -193,6 +225,22 @@ file_save (Gimp                *gimp,
                                          G_TYPE_NONE);
    status = g_value_get_enum (gimp_value_array_index (return_vals, 0));
  
@@ -1976,15 +1993,18 @@ index 239fc91..f685449 100644
 +    {
 +      GList *iter;
 +
++      /*  (one may have been removed while the plug-in was running)  */
 +      for (iter = hidden_sketches; iter; iter = iter->next)
-+        gimp_item_set_visible (iter->data, TRUE, FALSE);
-+      g_clear_pointer (&hidden_sketches, g_list_free);
++        if (gimp_item_is_attached (iter->data))
++          gimp_item_set_visible (iter->data, TRUE, FALSE);
++      g_list_free_full (hidden_sketches, g_object_unref);
++      hidden_sketches = NULL;
 +    }
 +
    gimp_value_array_unref (return_vals);
  
    if (local_file)
-@@ -278,6 +322,33 @@ file_save (Gimp                *gimp,
+@@ -278,6 +326,33 @@ file_save (Gimp                *gimp,
                                         g_slist_nth_data (file_proc->mime_types_list, 0),
                                         image,
                                         NULL);
@@ -2020,10 +2040,10 @@ index 239fc91..f685449 100644
      {
 diff --git a/app/gui/chopgimp-autosave.c b/app/gui/chopgimp-autosave.c
 new file mode 100644
-index 0000000..0a2a293
+index 0000000..d8381a8
 --- /dev/null
 +++ b/app/gui/chopgimp-autosave.c
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,873 @@
 +/* ChopGimp — enregistrement automatique et récupération
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -2033,8 +2053,8 @@ index 0000000..0a2a293
 + *
 + * Toutes les N minutes (chopgimprc [autosave] minutes, 5 par défaut,
 + * 0 = désactivé), chaque image modifiée depuis sa dernière copie est
-+ * enregistrée en XCF dans <gimpdir>/autosave/<id>.xcf, avec une fiche
-+ * <id>.txt (nom affiché, fichier d'origine). L'écriture passe par
++ * enregistrée en XCF dans <gimpdir>/autosave/session-<…>/<id>.xcf, avec
++ * une fiche <id>.txt (nom affiché, fichier d'origine). L'écriture passe par
 + * xcf_save_stream : l'image ne change pas d'état (ni « enregistrée », ni
 + * dans les documents récents). Jamais pendant un trait ou une
 + * transformation (outil actif) ni dans les 2 s qui suivent une action de
@@ -2047,12 +2067,30 @@ index 0000000..0a2a293
 + * Au démarrage, des copies restantes viennent d'une session interrompue :
 + * elles sont mises de côté (autosave/recuperation/) et une fenêtre
 + * propose de les rouvrir, sous leur nom d'origine et marquées modifiées.
++ *
++ * Plusieurs ChopGimp peuvent tourner ensemble (--new-instance) : chacun a
++ * son dossier de session, gardé par un verrou (session-<…>.lock) que le
++ * système libère même après un plantage. Un dossier dont le verrou est
++ * pris appartient à un ChopGimp ouvert : on n'y touche pas. Un seul
++ * ChopGimp à la fois s'occupe de recuperation/ (recuperation.lock). Les
++ * numéros de processus ne conviennent pas : deux Flatpak ont les mêmes.
 + */
 +
 +#include "config.h"
 +
++#include <errno.h>
++#include <fcntl.h>
 +#include <stdlib.h>
 +#include <string.h>
++
++#ifdef G_OS_WIN32
++#include <io.h>
++#include <share.h>
++#include <sys/stat.h>
++#else
++#include <sys/file.h>
++#include <unistd.h>
++#endif
 +
 +#include <glib/gstdio.h>
 +#include <gegl.h>
@@ -2096,7 +2134,12 @@ index 0000000..0a2a293
 + */
 +#define RECOVERY_KEY         "chopgimp-recovery-copy"
 +
-+static gchar      *autosave_dir      = NULL;
++#define SESSION_PREFIX       "session-"
++#define LOCK_SUFFIX          ".lock"
++
++static gchar      *autosave_dir      = NULL;   /*  of this session  */
++static gint        session_lock      = -1;
++static gint        recovery_lock     = -1;     /*  held until the end: recuperation/ is ours  */
 +static GHashTable *saved_times       = NULL;   /*  image id → SavedCopy  */
 +static guint       timer_id          = 0;
 +static guint       period            = 0;      /*  seconds between autosaves  */
@@ -2143,6 +2186,58 @@ index 0000000..0a2a293
 +                                              "chopgimp-serial"));
 +}
 +
++
++/*  take the lock file "path" (created if needed), without waiting.  The
++ *  system releases it when the process ends, whatever the reason.
++ *
++ *  Returns FALSE when another ChopGimp holds it.  When the file system has
++ *  no locks, returns TRUE with *fd possibly -1: same as no other instance.
++ */
++static gboolean
++autosave_lock (const gchar *path,
++               gint        *fd)
++{
++#ifdef G_OS_WIN32
++  wchar_t *wpath = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
++  errno_t  err   = EINVAL;
++
++  *fd = -1;
++  if (wpath)
++    err = _wsopen_s (fd, wpath, _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT,
++                     _SH_DENYRW, _S_IREAD | _S_IWRITE);
++  g_free (wpath);
++
++  if (err != 0)
++    *fd = -1;
++
++  return err != EACCES;
++#else
++  *fd = g_open (path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
++
++  if (*fd >= 0 && flock (*fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK)
++    {
++      close (*fd);
++      *fd = -1;
++      return FALSE;
++    }
++
++  return TRUE;
++#endif
++}
++
++static void
++autosave_unlock (gint *fd)
++{
++  if (*fd >= 0)
++    g_close (*fd, NULL);
++  *fd = -1;
++}
++
++static gboolean
++autosave_is_copy (const gchar *name)
++{
++  return (g_str_has_suffix (name, ".xcf") || g_str_has_suffix (name, ".txt"));
++}
 +
 +static gchar *
 +autosave_path (gint id, const gchar *ext)
@@ -2615,9 +2710,102 @@ index 0000000..0a2a293
 +}
 +
 +
++/*  move the copies left in "dir" to recuperation/.  The prefix is the same
++ *  for all the files of a folder (a copy and its .txt stay together) and
++ *  different for each folder (they all have a 1.xcf).
++ */
++static void
++recovery_collect (const gchar *path,
++                  const gchar *recup,
++                  gint         n)
++{
++  GDir        *dir = g_dir_open (path, 0, NULL);
++  const gchar *name;
++  gchar       *prefix;
++
++  if (! dir)
++    return;
++
++  prefix = g_strdup_printf ("%" G_GINT64_FORMAT "-%d",
++                            g_get_real_time () / 1000, n);
++
++  while ((name = g_dir_read_name (dir)))
++    {
++      gchar *src = g_build_filename (path, name, NULL);
++
++      if (autosave_is_copy (name))
++        {
++          gchar *stamp = g_strdup_printf ("%s-%s", prefix, name);
++          gchar *dst   = g_build_filename (recup, stamp, NULL);
++
++          g_rename (src, dst);
++          g_free (stamp);
++          g_free (dst);
++        }
++      else if (g_str_has_suffix (name, ".part"))
++        {
++          g_unlink (src);
++        }
++
++      g_free (src);
++    }
++
++  g_free (prefix);
++  g_dir_close (dir);
++}
++
++/*  leftovers of the interrupted sessions: aside, for the recovery dialog.
++ *  The folders of the other running instances are locked.
++ */
++static void
++recovery_collect_all (const gchar *base,
++                      const gchar *recup)
++{
++  GDir        *dir;
++  const gchar *name;
++  GSList      *sessions = NULL;
++  GSList      *iter;
++  gint         n        = 0;
++
++  /*  before 4.5.13 the copies were directly in autosave/  */
++  recovery_collect (base, recup, n++);
++
++  if (! (dir = g_dir_open (base, 0, NULL)))
++    return;
++
++  while ((name = g_dir_read_name (dir)))
++    if (g_str_has_prefix (name, SESSION_PREFIX) &&
++        ! g_str_has_suffix (name, LOCK_SUFFIX))
++      sessions = g_slist_prepend (sessions, g_build_filename (base, name, NULL));
++  g_dir_close (dir);
++
++  for (iter = sessions; iter; iter = iter->next)
++    {
++      const gchar *path = iter->data;
++      gchar       *lock = g_strconcat (path, LOCK_SUFFIX, NULL);
++      gint         fd;
++
++      if (autosave_lock (lock, &fd))
++        {
++          recovery_collect (path, recup, n++);
++          g_rmdir (path);
++          autosave_unlock (&fd);
++          g_unlink (lock);
++        }
++
++      g_free (lock);
++    }
++
++  g_slist_free_full (sessions, g_free);
++}
++
++
 +void
 +chopgimp_autosave_init (Gimp *gimp)
 +{
++  gchar       *base;
++  gchar       *session;
++  gchar       *lock;
 +  gchar       *recup;
 +  GDir        *dir;
 +  const gchar *name;
@@ -2625,44 +2813,38 @@ index 0000000..0a2a293
 +  gchar       *minutes;
 +  gint         m;
 +
-+  autosave_dir = g_build_filename (gimp_directory (), "autosave", NULL);
-+  recup        = g_build_filename (autosave_dir, "recuperation", NULL);
++  base        = g_build_filename (gimp_directory (), "autosave", NULL);
++  recup       = g_build_filename (base, "recuperation", NULL);
 +  g_mkdir_with_parents (recup, 0700);
-+  saved_times  = g_hash_table_new_full (NULL, NULL, NULL, g_free);
++  saved_times = g_hash_table_new_full (NULL, NULL, NULL, g_free);
 +
-+  /*  leftovers of an interrupted session: aside, for the recovery dialog
-+   *  (image ids start again at 1 in this session)
++  /*  another instance already takes care of recuperation/ (its dialog may
++   *  be open, or its images reopened from there): what is left waits for
++   *  the next start
 +   */
-+  if ((dir = g_dir_open (autosave_dir, 0, NULL)))
-+    {
-+      while ((name = g_dir_read_name (dir)))
-+        {
-+          if (g_str_has_suffix (name, ".xcf") || g_str_has_suffix (name, ".txt"))
-+            {
-+              gchar *src   = g_build_filename (autosave_dir, name, NULL);
-+              gchar *stamp = g_strdup_printf ("%" G_GINT64_FORMAT "-%s",
-+                                              g_get_real_time () / 1000000, name);
-+              gchar *dst   = g_build_filename (recup, stamp, NULL);
++  lock = g_strconcat (recup, LOCK_SUFFIX, NULL);
++  if (autosave_lock (lock, &recovery_lock))
++    recovery_collect_all (base, recup);
++  else
++    g_clear_pointer (&recup, g_free);
++  g_free (lock);
 +
-+              g_rename (src, dst);
-+              g_free (src);
-+              g_free (stamp);
-+              g_free (dst);
-+            }
-+          else if (g_str_has_suffix (name, ".part"))
-+            {
-+              gchar *src = g_build_filename (autosave_dir, name, NULL);
-+
-+              g_unlink (src);
-+              g_free (src);
-+            }
-+        }
-+      g_dir_close (dir);
-+    }
++  /*  the lock is taken before the folder exists: no other instance can
++   *  see the folder of this session without its lock
++   */
++  session      = g_strdup_printf (SESSION_PREFIX "%" G_GINT64_FORMAT "-%08x",
++                                  g_get_real_time () / 1000, g_random_int ());
++  autosave_dir = g_build_filename (base, session, NULL);
++  lock         = g_strconcat (autosave_dir, LOCK_SUFFIX, NULL);
++  autosave_lock (lock, &session_lock);
++  g_mkdir_with_parents (autosave_dir, 0700);
++  g_free (lock);
++  g_free (session);
++  g_free (base);
 +
 +  r = g_new0 (Recovery, 1);
 +  r->gimp = gimp;
-+  if ((dir = g_dir_open (recup, 0, NULL)))
++  if (recup && (dir = g_dir_open (recup, 0, NULL)))
 +    {
 +      while ((name = g_dir_read_name (dir)))
 +        if (g_str_has_suffix (name, ".xcf"))
@@ -2695,6 +2877,7 @@ index 0000000..0a2a293
 +{
 +  GDir        *dir;
 +  const gchar *name;
++  gchar       *lock;
 +
 +  if (timer_id)
 +    g_source_remove (timer_id);
@@ -2719,8 +2902,7 @@ index 0000000..0a2a293
 +
 +  /*  normal exit: this session's copies are no longer needed  */
 +  while ((name = g_dir_read_name (dir)))
-+    if (g_str_has_suffix (name, ".xcf") || g_str_has_suffix (name, ".txt") ||
-+        g_str_has_suffix (name, ".part"))
++    if (autosave_is_copy (name) || g_str_has_suffix (name, ".part"))
 +      {
 +        gchar *path = g_build_filename (autosave_dir, name, NULL);
 +
@@ -2728,6 +2910,12 @@ index 0000000..0a2a293
 +        g_free (path);
 +      }
 +  g_dir_close (dir);
++
++  g_rmdir (autosave_dir);
++  lock = g_strconcat (autosave_dir, LOCK_SUFFIX, NULL);
++  autosave_unlock (&session_lock);
++  g_unlink (lock);
++  g_free (lock);
 +}
 diff --git a/app/gui/chopgimp-autosave.h b/app/gui/chopgimp-autosave.h
 new file mode 100644
@@ -2745,10 +2933,10 @@ index 0000000..407bc90
 +guint   chopgimp_image_change_serial (GimpImage *image);
 diff --git a/app/gui/chopgimp-timelapse.c b/app/gui/chopgimp-timelapse.c
 new file mode 100644
-index 0000000..bd84cff
+index 0000000..adfa7d9
 --- /dev/null
 +++ b/app/gui/chopgimp-timelapse.c
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,162 @@
 +/* ChopGimp — enregistrement en accéléré (timelapse)
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -2765,6 +2953,7 @@ index 0000000..bd84cff
 +
 +#include "config.h"
 +
++#include <glib/gstdio.h>
 +#include <gegl.h>
 +#include <gtk/gtk.h>
 +
@@ -2784,6 +2973,30 @@ index 0000000..bd84cff
 +static guint       timer   = 0;
 +static GHashTable *last_dt = NULL;   /*  image id → change serial of the last frame  */
 +static GHashTable *n_frame = NULL;   /*  image id → next frame number  */
++
++/*  image ids start again at 1 in each session: the frames found in the
++ *  folder at the first capture are those of another drawing
++ */
++static void
++remove_old_frames (const gchar *path)
++{
++  GDir        *dir = g_dir_open (path, 0, NULL);
++  const gchar *name;
++
++  if (! dir)
++    return;
++
++  while ((name = g_dir_read_name (dir)))
++    if (g_str_has_suffix (name, ".png"))
++      {
++        gchar *frame = g_build_filename (path, name, NULL);
++
++        g_unlink (frame);
++        g_free (frame);
++      }
++
++  g_dir_close (dir);
++}
 +
 +static void
 +capture (GimpImage *image)
@@ -2806,6 +3019,8 @@ index 0000000..bd84cff
 +
 +  dir  = g_strdup_printf ("%s/timelapse/image-%d", gimp_directory (), id);
 +  g_mkdir_with_parents (dir, 0700);
++  if (! g_hash_table_contains (n_frame, GINT_TO_POINTER (id)))
++    remove_old_frames (dir);
 +  name = g_strdup_printf ("%06d.png", n);
 +  path = g_build_filename (dir, name, NULL);
 +
@@ -2910,7 +3125,7 @@ index dc87159..ca270f6 100644
    'gimpdbusservice.c',
    'gimpuiconfigurer.c',
 diff --git a/app/paint/gimpbrushcore.c b/app/paint/gimpbrushcore.c
-index c0baf62..3027498 100644
+index c0baf62..2fbff6d 100644
 --- a/app/paint/gimpbrushcore.c
 +++ b/app/paint/gimpbrushcore.c
 @@ -38,9 +38,16 @@
@@ -2944,7 +3159,7 @@ index c0baf62..3027498 100644
  
    for (i = 0; i < KERNEL_SUBSAMPLE + 1; i++)
      for (j = 0; j < KERNEL_SUBSAMPLE + 1; j++)
-@@ -350,6 +364,188 @@ gimp_brush_core_post_paint (GimpPaintCore    *paint_core,
+@@ -350,6 +364,204 @@ gimp_brush_core_post_paint (GimpPaintCore    *paint_core,
      }
  }
  
@@ -2979,6 +3194,13 @@ index c0baf62..3027498 100644
 +  gint         w, h, n, i, axis;
 +  gint         hist[1024] = { 0 };
 +
++  /*  the grain last computed: every stroke starts here, and a large
++   *  pattern takes long. The reference keeps the address of the buffer
++   *  from being used again by another one.
++   */
++  static GimpTempBuf *last_mask = NULL;
++  static gfloat      *last_lum  = NULL;
++
 +  if (GIMP_DATA (pattern) == gimp_pattern_get_standard (context) ||
 +      (name && def && ! strcmp (name, def)))
 +    {
@@ -2996,6 +3218,13 @@ index c0baf62..3027498 100644
 +  w    = gimp_temp_buf_get_width  (mask);
 +  h    = gimp_temp_buf_get_height (mask);
 +  n    = w * h;
++
++  *width  = w;
++  *height = h;
++
++  if (last_lum && mask == last_mask)
++    return g_memdup2 (last_lum, sizeof (gfloat) * n);
++
 +  lum  = g_new (gfloat, n);
 +  data = gimp_temp_buf_lock (mask, babl_format ("Y'A float"), GEGL_ACCESS_READ);
 +
@@ -3124,8 +3353,10 @@ index c0baf62..3027498 100644
 +  for (i = 0; i < n; i++)
 +    lum[i] = (hi - lo > 1e-3f) ? CLAMP ((lum[i] - lo) / (hi - lo), 0.0f, 1.0f) : 1.0f;
 +
-+  *width  = w;
-+  *height = h;
++  g_clear_pointer (&last_mask, gimp_temp_buf_unref);
++  g_free (last_lum);
++  last_mask = gimp_temp_buf_ref (mask);
++  last_lum  = g_memdup2 (lum, sizeof (gfloat) * n);
 +
 +  return lum;
 +}
@@ -3133,7 +3364,7 @@ index c0baf62..3027498 100644
  static gboolean
  gimp_brush_core_start (GimpPaintCore     *paint_core,
                         GList             *drawables,
-@@ -365,6 +561,17 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
+@@ -365,6 +577,17 @@ gimp_brush_core_start (GimpPaintCore     *paint_core,
  
    gimp_brush_core_set_brush (core, gimp_context_get_brush (context));
  
@@ -3151,7 +3382,7 @@ index c0baf62..3027498 100644
    if (gimp_paint_options_are_dynamics_enabled (paint_options))
      {
        gimp_brush_core_set_dynamics (core, gimp_context_get_dynamics (context));
-@@ -963,6 +1170,180 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
+@@ -963,6 +1186,180 @@ gimp_brush_core_set_dynamics (GimpBrushCore *core,
      g_signal_emit (core, core_signals[SET_DYNAMICS], 0, dynamics);
  }
  
@@ -3332,7 +3563,7 @@ index c0baf62..3027498 100644
  void
  gimp_brush_core_paste_canvas (GimpBrushCore            *core,
                                GimpDrawable             *drawable,
-@@ -994,13 +1375,26 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
+@@ -994,13 +1391,26 @@ gimp_brush_core_paste_canvas (GimpBrushCore            *core,
        off_x = (x < 0) ? -x : 0;
        off_y = (y < 0) ? -y : 0;
  

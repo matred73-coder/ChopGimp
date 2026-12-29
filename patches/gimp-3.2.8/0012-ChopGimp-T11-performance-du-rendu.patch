@@ -10,12 +10,12 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/config/gimpdisplayconfig.h                |    3 +
  app/core/chopgimp-alpha-bounds.c              |  600 ++++
  app/core/chopgimp-alpha-bounds.h              |   48 +
- app/core/chopgimp-fx-cache.c                  | 1661 +++++++++
+ app/core/chopgimp-fx-cache.c                  | 1752 ++++++++++
  app/core/chopgimp-fx-cache.h                  |   29 +
  app/core/chopgimp-fx-render-version.h         |   60 +
  app/core/gimpboundary.c                       |   87 +-
  app/core/gimpchannel.c                        |   13 +-
- app/core/gimpdrawable-filters.c               |  151 +-
+ app/core/gimpdrawable-filters.c               |  161 +-
  app/core/gimpdrawable-fused-styles.c          |  456 +++
  app/core/gimpdrawable-fused-styles.h          |   31 +
  app/core/gimpdrawable-preview.c               |  556 ++-
@@ -40,7 +40,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/gegl/meson.build                          |    1 +
  app/operations/chopgimp-layer-styles.h        |  250 ++
  .../gimpoperationbuffersourcevalidate.c       |    9 +-
- app/operations/gimpoperationlayerstylefused.c | 2985 +++++++++++++++++
+ app/operations/gimpoperationlayerstylefused.c | 3003 +++++++++++++++++
  app/operations/gimpoperationlayerstylefused.h |  153 +
  app/propgui/gimppropgui-layer-style.c         | 1403 ++++++++
  app/propgui/gimppropgui-layer-style.h         |   70 +
@@ -65,7 +65,7 @@ Anciens patchs : 0096, 0097, 0102, 0103, 0104, 0105, 0106, 0107, 0110, 0111.
  app/xcf/xcf-load.c                            |   66 +
  app/xcf/xcf-private.h                         |   12 +
  app/xcf/xcf-save.c                            |   61 +
- 60 files changed, 15934 insertions(+), 283 deletions(-)
+ 60 files changed, 16053 insertions(+), 283 deletions(-)
  create mode 100644 app/core/chopgimp-alpha-bounds.c
  create mode 100644 app/core/chopgimp-alpha-bounds.h
  create mode 100644 app/core/chopgimp-fx-cache.c
@@ -1040,10 +1040,10 @@ index 0000000..9be28e0
 +                                             gint         *height);
 diff --git a/app/core/chopgimp-fx-cache.c b/app/core/chopgimp-fx-cache.c
 new file mode 100644
-index 0000000..67edbbd
+index 0000000..0b48c0e
 --- /dev/null
 +++ b/app/core/chopgimp-fx-cache.c
-@@ -0,0 +1,1661 @@
+@@ -0,0 +1,1752 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -1128,6 +1128,7 @@ index 0000000..67edbbd
 +#include "core-types.h"
 +
 +#include "operations/gimpoperationcontour.h"
++#include "operations/gimpoperationlayerstylefused.h"
 +
 +#include "gimpdrawable.h"
 +#include "gimpdrawable-private.h"
@@ -1662,14 +1663,93 @@ index 0000000..67edbbd
 +    }
 +}
 +
++static void   fx_key_properties (FxKey         *key,
++                                 GeglNode      *node,
++                                 GeglOperation *op,
++                                 const gchar   *operation);
++
++/*  the shadows, glows and strokes rendered together by one node
++ *  (gimpdrawable-fused-styles.c): what gimp_fused_style_equal() compares,
++ *  without the serial, which only tells that something changed
++ */
 +static void
-+fx_key_properties (FxKey       *key,
-+                   GeglNode    *node,
-+                   const gchar *operation)
++fx_key_fused_style (FxKey                *key,
++                    const GimpFusedStyle *style)
++{
++  gint i;
++
++  fx_key_str (key, "fused");
++  fx_key_int (key, style->n_effects);
++
++  for (i = 0; i < style->n_effects && ! key->failure; i++)
++    {
++      const GimpFusedEffect *effect = &style->effects[i];
++
++      fx_key_int    (key, effect->type);
++      fx_key_int    (key, effect->mode);
++      fx_key_int    (key, effect->blend_space);
++      fx_key_int    (key, effect->composite_space);
++      fx_key_int    (key, effect->composite_mode);
++      fx_key_double (key, effect->opacity);
++
++      if (effect->type == GIMP_FUSED_EFFECT_STROKE)
++        {
++          const gchar *operation;
++
++          if (! effect->stroke)
++            {
++              fx_key_fail (key, "fused stroke without operation");
++              return;
++            }
++
++          operation = GEGL_OPERATION_GET_CLASS (effect->stroke)->name;
++
++          fx_key_str (key, operation);
++          fx_key_properties (key, NULL, effect->stroke, operation);
++        }
++      else
++        {
++          fx_key_int    (key, effect->x);
++          fx_key_int    (key, effect->y);
++          fx_key_double (key, effect->radius);
++          fx_key_int    (key, effect->grow_shape);
++          fx_key_double (key, effect->grow_radius);
++          fx_key_object (key, "chopgimp:layer-style-fused", NULL,
++                         G_OBJECT (effect->color));
++          fx_key_double (key, effect->effect_opacity);
++          fx_key_double (key, effect->cover);
++        }
++    }
++}
++
++/*  the properties of @node, or of @op when it is in no graph (@node NULL)  */
++static void
++fx_key_properties (FxKey         *key,
++                   GeglNode      *node,
++                   GeglOperation *op,
++                   const gchar   *operation)
 +{
 +  GParamSpec **pspecs;
 +  guint        n_pspecs = 0;
 +  guint        i;
++
++  /*  4.5.13: these modes are computed in the image's color space, no
++   *  longer in sRGB: the pixels stored before are not used
++   */
++  if (GIMP_IS_OPERATION_CONTOUR (op))
++    {
++      switch (GIMP_OPERATION_CONTOUR (op)->mode)
++        {
++        case GIMP_LAYER_MODE_LUMINANCE:
++        case GIMP_LAYER_MODE_LUMA_DARKEN_ONLY:
++        case GIMP_LAYER_MODE_LUMA_LIGHTEN_ONLY:
++          fx_key_str (key, "luminance-space");
++          break;
++
++        default:
++          break;
++        }
++    }
 +
 +  pspecs = gegl_operation_list_properties (operation, &n_pspecs);
 +
@@ -1683,7 +1763,10 @@ index 0000000..67edbbd
 +        continue;
 +
 +      g_value_init (&value, pspec->value_type);
-+      gegl_node_get_property (node, pspec->name, &value);
++      if (node)
++        gegl_node_get_property (node, pspec->name, &value);
++      else
++        g_object_get_property (G_OBJECT (op), pspec->name, &value);
 +
 +      /*  gegl:dropshadow's "blend-mode" (GEGL patch 0007) at its default
 +       *  renders as before it existed: left out, so that the keys of the
@@ -1708,8 +1791,6 @@ index 0000000..67edbbd
 +           ! strcmp (operation, "chopgimp:satin") ||
 +           ! strcmp (operation, "chopgimp:pattern-overlay")))
 +        {
-+          GeglOperation *op = gegl_node_get_gegl_operation (node);
-+
 +          if (g_param_value_defaults (pspec, &value))
 +            {
 +              g_value_unset (&value);
@@ -1815,6 +1896,10 @@ index 0000000..67edbbd
 +            {
 +              fx_key_str (key, NULL);
 +            }
++          else if (pspec->value_type == GIMP_TYPE_FUSED_STYLE)
++            {
++              fx_key_fused_style (key, g_value_get_boxed (&value));
++            }
 +          else if (pspec->value_type == GEGL_TYPE_MATRIX3)
 +            {
 +              GeglMatrix3 *matrix = g_value_get_boxed (&value);
@@ -1911,7 +1996,7 @@ index 0000000..67edbbd
 +      return;
 +    }
 +
-+  fx_key_properties (key, node, operation);
++  fx_key_properties (key, node, gegl_node_get_gegl_operation (node), operation);
 +
 +  if (! key->failure)
 +    {
@@ -2526,6 +2611,12 @@ index 0000000..67edbbd
 +  zsize     = fx_get_u32 (&r);
 +  zdata     = fx_get_bytes (&r, zsize);
 +
++  /*  the rectangles don't overlap: more than the whole box is a forged
++   *  file, made to be decompressed for hours
++   */
++  if (total > (guint64) stored_bounds.width * stored_bounds.height * bpp)
++    r.ok = FALSE;
++
 +  if (! r.ok || raw_size != total || zsize == 0)
 +    {
 +      *failure = g_strdup ("corrupt data");
@@ -3001,7 +3092,7 @@ index 62f4f5b..0304714 100644
  
    return channel;
 diff --git a/app/core/gimpdrawable-filters.c b/app/core/gimpdrawable-filters.c
-index 41fd9f4..8fd12ad 100644
+index 41fd9f4..759881d 100644
 --- a/app/core/gimpdrawable-filters.c
 +++ b/app/core/gimpdrawable-filters.c
 @@ -35,6 +35,7 @@
@@ -3026,7 +3117,7 @@ index 41fd9f4..8fd12ad 100644
  #include "gimp-intl.h"
  
  
-@@ -291,6 +296,76 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
+@@ -291,6 +296,86 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
    gimp_image_undo_group_start (image, GIMP_UNDO_GROUP_DRAWABLE,
                                 _("Rasterize filters"));
  
@@ -3047,6 +3138,7 @@ index 41fd9f4..8fd12ad 100644
 +          GeglRectangle          r;
 +          GeglBuffer            *buf;
 +          GimpLayer             *nl;
++          GimpLayerMask         *mask;
 +          gint                   ox, oy;
 +
 +          if (! b->knockout || ! GIMP_IS_DRAWABLE_FILTER (b->filter) ||
@@ -3062,10 +3154,19 @@ index 41fd9f4..8fd12ad 100644
 +          buf = gegl_buffer_new (&r, gimp_drawable_get_format_with_alpha (drawable));
 +          gegl_node_blit_buffer (b->knockout, buf, &r, 0, GEGL_ABYSS_NONE);
 +
++          /*  the filter's opacity is already in the knockout; the effect
++           *  is shown through the opacity and the mask of the layer
++           */
++          mask = gimp_layer_get_mask (GIMP_LAYER (drawable));
++          if (mask && gimp_layer_get_apply_mask (GIMP_LAYER (drawable)))
++            gimp_gegl_apply_opacity (buf, NULL, NULL, buf,
++                                     gimp_drawable_get_buffer (GIMP_DRAWABLE (mask)),
++                                     0, 0, 1.0);
++
 +          nl = gimp_layer_new_from_gegl_buffer (buf, image,
 +                                                gimp_drawable_get_format_with_alpha (drawable),
 +                                                gimp_object_get_name (b->filter),
-+                                                gimp_drawable_filter_get_opacity (GIMP_DRAWABLE_FILTER (b->filter)),
++                                                gimp_layer_get_opacity (GIMP_LAYER (drawable)),
 +                                                chopgimp_behind_effects_get_filter_mode (b->filter),
 +                                                NULL);
 +          g_object_unref (buf);
@@ -3103,7 +3204,7 @@ index 41fd9f4..8fd12ad 100644
    /* We do not commit filters individually because we'd end up in the
     * situation where we'd force cast back to the image's precision after
     * every effect. See #12614.
-@@ -331,9 +406,26 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
+@@ -331,9 +416,26 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
            output_rect = gegl_node_get_bounding_box (output);
            buffer      = gegl_buffer_new (&output_rect, gimp_drawable_get_format (drawable));
  
@@ -3133,7 +3234,7 @@ index 41fd9f4..8fd12ad 100644
            gimp_drawable_set_buffer (drawable, TRUE, NULL, buffer);
            g_clear_object (&buffer);
          }
-@@ -361,6 +453,8 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
+@@ -361,6 +463,8 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
          }
      }
  
@@ -3142,7 +3243,7 @@ index 41fd9f4..8fd12ad 100644
    gimp_image_undo_group_end (gimp_item_get_image (GIMP_ITEM (drawable)));
  
    /* Restore selection after merging down */
-@@ -374,6 +468,18 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
+@@ -374,6 +478,18 @@ gimp_drawable_merge_filters (GimpDrawable *drawable)
    gimp_drawable_filters_changed (drawable);
  }
  
@@ -3161,7 +3262,7 @@ index 41fd9f4..8fd12ad 100644
  gboolean
  gimp_drawable_merge_filter (GimpDrawable *drawable,
                              GimpFilter   *filter,
-@@ -383,6 +489,45 @@ gimp_drawable_merge_filter (GimpDrawable *drawable,
+@@ -383,6 +499,45 @@ gimp_drawable_merge_filter (GimpDrawable *drawable,
                              gboolean      clip,
                              gboolean      cancellable,
                              gboolean      update)
@@ -10033,10 +10134,10 @@ index d277653..cd81512 100644
  
 diff --git a/app/operations/gimpoperationlayerstylefused.c b/app/operations/gimpoperationlayerstylefused.c
 new file mode 100644
-index 0000000..aad92e3
+index 0000000..abecf2d
 --- /dev/null
 +++ b/app/operations/gimpoperationlayerstylefused.c
-@@ -0,0 +1,2985 @@
+@@ -0,0 +1,3003 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -12761,6 +12862,24 @@ index 0000000..aad92e3
 +    }
 +
 +  self->generation++;
++
++  /*  a layer changed again and again without being rendered (hidden, out
++   *  of the view): the rectangles waiting become one per effect
++   */
++  if (self->style->n_effects > 0 &&
++      self->pending->len >= 256 * (guint) self->style->n_effects)
++    {
++      guint n = self->style->n_effects;
++
++      for (guint i = n; i < self->pending->len; i++)
++        {
++          GeglRectangle *r = &g_array_index (self->pending, GeglRectangle, i % n);
++
++          *r = rect_union (r, &g_array_index (self->pending, GeglRectangle, i));
++        }
++
++      g_array_set_size (self->pending, n);
++    }
 +
 +  for (k = 0; k < self->style->n_effects; k++)
 +    {

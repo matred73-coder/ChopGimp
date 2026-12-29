@@ -46,60 +46,89 @@ def _read_style(filepath):
         return json.load(f)
 
 
+def _safe_name(name):
+    """Nom de fichier d'un style."""
+    return "".join(c if c.isalnum() or c in '-_ ' else '_' for c in name.strip())
+
+
+def _write_style(name, style):
+    """Écrit le style → (nom, chemin). Un style lisible du même nom est gardé :
+    le nouveau s'appelle « nom 2 »."""
+    _ensure_styles_dir()
+    base = _safe_name(name)
+    final, i = base, 2
+    while True:
+        filepath = os.path.join(STYLES_DIR, f"{final}.json")
+        if not os.path.lexists(filepath):
+            break
+        try:
+            if isinstance(_read_style(filepath), dict):
+                final, i = f"{base} {i}", i + 1
+                continue
+        except ValueError:
+            pass   # fichier abîmé par les anciennes versions : remplacé
+        break
+
+    # écrit à côté puis renommé : jamais de fichier à moitié écrit
+    text = json.dumps(style, indent=2, ensure_ascii=False)
+    with open(filepath + ".tmp", 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(filepath + ".tmp", filepath)
+    return final, filepath
+
+
 def _get_text_layer_style(layer):
     """Extract text style properties from a text layer."""
     font = layer.get_font()
-    font_name = font.get_name() if font else "Sans"
-    size = layer.get_font_size()
-    size_val = size.size if hasattr(size, 'size') else size
+    size = layer.get_font_size()   # (valeur, unité)
+    size_px = size[0]
+    if size.unit != Gimp.Unit.pixel():
+        resolution = layer.get_image().get_resolution()
+        size_px = Gimp.units_to_pixels(size[0], size.unit, resolution.yresolution)
 
-    color = layer.get_color()
+    # valeurs de GeglColor, relues telles quelles par set_rgba()
+    rgba = layer.get_color().get_rgba()
 
-    # Try to get letter and line spacing
-    letter_spacing = layer.get_letter_spacing()
-    line_spacing = layer.get_line_spacing()
-
-    style = {
-        "font": font_name,
-        "size": size_val,
-        "color": {
-            "r": color.r() if hasattr(color, 'r') else 0.0,
-            "g": color.g() if hasattr(color, 'g') else 0.0,
-            "b": color.b() if hasattr(color, 'b') else 0.0,
-        },
-        "letter_spacing": letter_spacing,
-        "line_spacing": line_spacing,
+    return {
+        "font": font.get_name() if font else "Sans-serif",
+        "size": size_px,
+        "color": {"r": rgba.red, "g": rgba.green, "b": rgba.blue},
+        "letter_spacing": layer.get_letter_spacing(),
+        "line_spacing": layer.get_line_spacing(),
     }
-    return style
 
 
 def _apply_style_to_layer(layer, style):
-    """Apply a style dict to a text layer."""
+    """Apply a style dict to a text layer → list of what could not be applied."""
+    failed = []
 
     # Font
     if "font" in style:
         font = Gimp.Font.get_by_name(style["font"])
-        if font:
-            layer.set_font(font)
+        if not font or not layer.set_font(font):
+            failed.append(f"police « {style['font']} »")
 
     # Size
-    if "size" in style:
-        layer.set_font_size(style["size"], Gimp.Unit.px())
+    if "size" in style and not layer.set_font_size(style["size"], Gimp.Unit.pixel()):
+        failed.append("taille")
 
     # Color
     if "color" in style:
         c = style["color"]
-        color = Gimp.RGB()
-        color.set(c.get("r", 0.0), c.get("g", 0.0), c.get("b", 0.0))
-        layer.set_color(color)
+        color = Gegl.Color.new("black")
+        color.set_rgba(c.get("r", 0.0), c.get("g", 0.0), c.get("b", 0.0), 1.0)
+        if not layer.set_color(color):
+            failed.append("couleur")
 
     # Letter spacing
-    if "letter_spacing" in style:
-        layer.set_letter_spacing(style["letter_spacing"])
+    if "letter_spacing" in style and not layer.set_letter_spacing(style["letter_spacing"]):
+        failed.append("espacement des lettres")
 
     # Line spacing
-    if "line_spacing" in style:
-        layer.set_line_spacing(style["line_spacing"])
+    if "line_spacing" in style and not layer.set_line_spacing(style["line_spacing"]):
+        failed.append("espacement des lignes")
+
+    return failed
 
 
 # ---------------------------------------------------------------------------
@@ -134,18 +163,16 @@ def save_text_style(procedure, run_mode, image, drawables, config, data):
     if text_layer is None:
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error("Veuillez selectionner un calque texte."))
+            GLib.Error("Veuillez sélectionner un calque texte."))
 
-    style = _get_text_layer_style(text_layer)
-    _ensure_styles_dir()
+    try:
+        saved_name, filepath = _write_style(style_name, _get_text_layer_style(text_layer))
+    except Exception as e:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(f"Style non enregistré : {e}"))
 
-    safe_name = "".join(c if c.isalnum() or c in '-_ ' else '_' for c in style_name.strip())
-    filepath = os.path.join(STYLES_DIR, f"{safe_name}.json")
-
-    with open(filepath, 'w', encoding='utf-8') as f:
-        json.dump(style, f, indent=2, ensure_ascii=False)
-
-    Gimp.message(f"Style '{style_name}' enregistre dans {filepath}")
+    Gimp.message(f"Style « {saved_name} » enregistré dans {filepath}")
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 
@@ -171,12 +198,12 @@ def apply_text_style(procedure, run_mode, image, drawables, config, data):
     if not styles:
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error("Aucun style enregistre. Utilisez 'Enregistrer style de texte' d'abord."))
+            GLib.Error("Aucun style enregistré. Utilisez 'Enregistrer style de texte' d'abord."))
 
     # Find the matching style
     style_path = None
     for name, path in styles:
-        if name == style_name:
+        if name in (style_name, _safe_name(style_name or '')):
             style_path = path
             break
 
@@ -184,9 +211,16 @@ def apply_text_style(procedure, run_mode, image, drawables, config, data):
         available = ", ".join(n for n, _ in styles)
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error(f"Style '{style_name}' introuvable. Styles disponibles : {available}"))
+            GLib.Error(f"Style « {style_name} » introuvable. Styles disponibles : {available}"))
 
-    style = _read_style(style_path)
+    try:
+        style = _read_style(style_path)
+        if not isinstance(style, dict):
+            raise ValueError("contenu inattendu")
+    except (OSError, ValueError) as e:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(f"Style « {style_name} » illisible : {e}"))
 
     text_layer = None
     for d in drawables:
@@ -197,18 +231,27 @@ def apply_text_style(procedure, run_mode, image, drawables, config, data):
     if text_layer is None:
         return procedure.new_return_values(
             Gimp.PDBStatusType.EXECUTION_ERROR,
-            GLib.Error("Veuillez selectionner un calque texte."))
+            GLib.Error("Veuillez sélectionner un calque texte."))
 
     Gimp.context_push()
     image.undo_group_start()
 
-    _apply_style_to_layer(text_layer, style)
+    try:
+        failed = _apply_style_to_layer(text_layer, style)
+    except Exception as e:
+        return procedure.new_return_values(
+            Gimp.PDBStatusType.EXECUTION_ERROR,
+            GLib.Error(f"Style « {style_name} » non appliqué : {e}"))
+    finally:
+        Gimp.displays_flush()
+        image.undo_group_end()
+        Gimp.context_pop()
 
-    Gimp.displays_flush()
-    image.undo_group_end()
-    Gimp.context_pop()
-
-    Gimp.message(f"Style '{style_name}' applique.")
+    if failed:
+        Gimp.message(f"Style « {style_name} » appliqué en partie. "
+                     f"Non appliqué : {', '.join(failed)}")
+    else:
+        Gimp.message(f"Style « {style_name} » appliqué.")
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
 
@@ -245,7 +288,9 @@ def manage_text_styles(procedure, run_mode, image, drawables, config, data):
                 deleted = True
                 break
         if not deleted:
-            Gimp.message(f"Style '{delete_name}' introuvable.")
+            return procedure.new_return_values(
+                Gimp.PDBStatusType.EXECUTION_ERROR,
+                GLib.Error(f"Style « {delete_name} » introuvable."))
     else:
         # Just list all styles
         lines = ["Styles de texte enregistres :\n"]

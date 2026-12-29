@@ -40,7 +40,8 @@ from gi.repository import Gimp, GimpUi, Gegl, GLib, GdkPixbuf, Gtk
 
 import bd
 from chopgimp_common import (ok, fail, srgb as color, walk_layers, pdb_call,
-                             copy_vector_style, remove_layer_and_paths, dialog_box, spin_scale)
+                             copy_vector_style, remove_layer_and_paths, dialog_box, spin_scale,
+                             vobjects_edit_paths)
 
 BD = None   # 4.4.0 : menu BD de premier niveau (tools/build_menus.py)
 PROCS = {
@@ -421,9 +422,36 @@ def vector_eraser(image, layers):
     if not new:
         return "La sélection n'a pas pu être convertie en chemin."
     sel_path = new[0]
+
+    def erase(path, _e, clip):
+        if clip:                        # le contenu découpé est effacé, pas la découpe
+            return path
+        res = pdb_call("chopgimp-path-boolean", paths=[path, sel_path], operation=1)
+        if res is None:         # vide, ou en échec : l'intersection fait la différence
+            if pdb_call("chopgimp-path-boolean", paths=[path, sel_path], operation=2) is not None:
+                return None
+            raise RuntimeError("Gomme vectorielle : le calcul a échoué pour « %s »." % path.get_name())
+        return res.index(1)
+
+    failed = []
     for vl in vls:
+        try:
+            left = vobjects_edit_paths(image, vl, erase)
+        except RuntimeError as e:
+            failed.append(str(e))
+            continue
+        if left == 0:                   # tout est effacé
+            remove_layer_and_paths(image, vl)
+        if left is not None:
+            continue
         cut = path_boolean(image, [vl.get_path(), sel_path], 1)
         if cut is None:
+            inter = path_boolean(image, [vl.get_path(), sel_path], 2)
+            if inter is None:
+                failed.append("Gomme vectorielle : le calcul a échoué pour « %s »." % vl.get_name())
+            else:                       # tout est effacé
+                image.remove_path(inter)
+                remove_layer_and_paths(image, vl)
             continue
         name = vl.get_name()
         cut.set_name(name)
@@ -433,7 +461,10 @@ def vector_eraser(image, layers):
         nv.refresh()
         remove_layer_and_paths(image, vl)
         nv.set_name(name)
-    image.remove_path(sel_path)
+    for p in new:
+        image.remove_path(p)
+    if failed:
+        return "\n".join(failed)
     Gimp.Selection.none(image)
     return None
 
@@ -585,10 +616,38 @@ def references():
 
 # ─── timelapse ──────────────────────────────────────────────────────────
 
+def gimp_start_time():
+    """Heure de lancement de GIMP (processus parent), 0 si inconnue (Windows,
+    macOS)."""
+    try:
+        with open("/proc/%d/stat" % os.getppid(), encoding="ascii", errors="replace") as f:
+            ticks = int(f.read().rpartition(")")[2].split()[19])
+        with open("/proc/stat", encoding="ascii") as f:
+            boot = next(int(l.split()[1]) for l in f if l.startswith("btime"))
+        return boot + ticks / os.sysconf("SC_CLK_TCK") - 2      # btime est arrondi
+    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+        return 0
+
+
+def timelapse_frames(folder, since=0):
+    """Nombre d'images 000000.png, 000001.png… de la session en cours. Les
+    numéros d'image GIMP resservent : les restes d'une autre session (plus
+    anciens que le lancement, ou que l'image qui les précède) sont écartés."""
+    n, last = 0, since
+    while True:
+        try:
+            t = os.stat(os.path.join(folder, "%06d.png" % n)).st_mtime
+        except OSError:
+            return n
+        if t < last:
+            return n
+        n, last = n + 1, t
+
+
 def timelapse_export(image):
     folder = os.path.join(Gimp.directory(), "timelapse", "image-%d" % image.get_id())
-    frames = sorted(f for f in os.listdir(folder) if f.endswith(".png")) if os.path.isdir(folder) else []
-    if len(frames) < 2:
+    count = timelapse_frames(folder, gimp_start_time())
+    if count < 2:
         return ("Pas d'enregistrement pour cette image : Affichage > Enregistrer en accéléré, "
                 "puis dessinez.")
     gi.require_version("Gst", "1.0")
@@ -608,8 +667,17 @@ def timelapse_export(image):
     # images numérotées 000000.png… → WebM (VP8), 12 images/s ; pipeline
     # construit élément par élément (chemins passés en propriétés, jamais
     # interprétés par gst-launch : guillemets, « ! »… sans danger)
+    msg = timelapse_encode(Gst, folder, count, target)
+    if msg is None:
+        Gimp.message("Timelapse exporté : %s (%d images)" % (target, count))
+    return msg
+
+
+def timelapse_encode(Gst, folder, count, target):
+    """→ message d'erreur, ou None."""
     pipe = Gst.Pipeline.new("timelapse")
     chain = [("multifilesrc", {"location": os.path.join(folder, "%06d.png"), "index": 0,
+                               "stop-index": count - 1,
                                "caps": Gst.Caps.from_string("image/png,framerate=12/1")}),
              ("pngdec", {}), ("videoconvert", {}), ("videoscale", {}),
              ("capsfilter", {"caps": Gst.Caps.from_string(
@@ -626,14 +694,19 @@ def timelapse_export(image):
         if elements and not elements[-1].link(e):
             return "Encodage impossible : %s → %s." % (elements[-1].get_factory().get_name(), kind)
         elements.append(e)
+    existed = os.path.exists(target)
     pipe.set_state(Gst.State.PLAYING)
     bus = pipe.get_bus()
     msg = bus.timed_pop_filtered(Gst.CLOCK_TIME_NONE, Gst.MessageType.EOS | Gst.MessageType.ERROR)
     pipe.set_state(Gst.State.NULL)
     if msg and msg.type == Gst.MessageType.ERROR:
         err, _ = msg.parse_error()
+        if not existed:                 # pas de vidéo tronquée laissée sur le disque
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
         return "Encodage impossible : %s" % err.message
-    Gimp.message("Timelapse exporté : %s (%d images)" % (target, len(frames)))
     return None
 
 

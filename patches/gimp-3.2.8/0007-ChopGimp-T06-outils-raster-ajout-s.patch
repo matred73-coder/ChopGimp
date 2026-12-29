@@ -19,7 +19,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/paint/gimpbrushcore.h            |  13 +
  app/paint/gimpmybrushcore.c          | 696 +++++++++++++++++++++++++--
  app/paint/gimpmybrushcore.h          |  16 +
- app/paint/gimpmybrushoptions.c       | 478 +++++++++++++++++-
+ app/paint/gimpmybrushoptions.c       | 528 +++++++++++++++++++-
  app/paint/gimpmybrushoptions.h       |  22 +
  app/paint/gimpmybrushsurface.c       |  68 ++-
  app/paint/gimpmybrushsurface.h       |  10 +
@@ -32,7 +32,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  app/paint/gimpsmudgeoptions.h        |   3 +
  app/pdb/context-cmds.c               |  73 +++
  app/pdb/internal-procs.c             |   2 +-
- app/tools/chopgimp-spothealtool.c    | 498 +++++++++++++++++++
+ app/tools/chopgimp-spothealtool.c    | 521 ++++++++++++++++++++
  app/tools/chopgimp-spothealtool.h    |  21 +
  app/tools/chopgimp-viewtools.c       | 253 ++++++++++
  app/tools/chopgimp-viewtools.h       |  39 ++
@@ -51,7 +51,7 @@ Anciens patchs : 0015, 0026, 0029, 0041, 0086, 0087, 0142, 0143, 0157.
  libgimp/gimpcontext_pdb.c            |  43 ++
  libgimp/gimpcontext_pdb.h            |   3 +
  pdb/groups/context.pdb               |  41 ++
- 42 files changed, 3777 insertions(+), 80 deletions(-)
+ 42 files changed, 3850 insertions(+), 80 deletions(-)
  create mode 100644 app/display/chopgimp-popup-palette.c
  create mode 100644 app/display/chopgimp-popup-palette.h
  create mode 100644 app/tools/chopgimp-spothealtool.c
@@ -1245,7 +1245,7 @@ index 50b5ced..033cace 100644
  
  #endif  /*  __GIMP_MYBRUSH_CORE_H__  */
 diff --git a/app/paint/gimpmybrushoptions.c b/app/paint/gimpmybrushoptions.c
-index 6b565f9..2088815 100644
+index 6b565f9..3939fcb 100644
 --- a/app/paint/gimpmybrushoptions.c
 +++ b/app/paint/gimpmybrushoptions.c
 @@ -17,6 +17,9 @@
@@ -1470,7 +1470,7 @@ index 6b565f9..2088815 100644
      default:
        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
        break;
-@@ -271,12 +448,304 @@ gimp_mybrush_options_get_property (GObject    *object,
+@@ -271,12 +448,354 @@ gimp_mybrush_options_get_property (GObject    *object,
        g_value_set_boolean (value, options->no_erasing);
        break;
  
@@ -1575,9 +1575,52 @@ index 6b565f9..2088815 100644
 +  return G_SOURCE_REMOVE;
 +}
 +
-+static void
-+mix_save_later (void)
++static gboolean
++mix_exit (Gimp     *gimp,
++          gboolean  force,
++          gpointer  data)
 +{
++  if (mix_save_id)
++    {
++      g_source_remove (mix_save_id);
++      mix_save (NULL);
++    }
++
++  return FALSE;
++}
++
++/*  the group of a brush in the file: « [ », « ] » and control characters
++ *  are not allowed in a group name
++ */
++static gchar *
++mix_group (GimpMybrush *brush)
++{
++  GString *group = g_string_new (NULL);
++
++  for (const gchar *c = gimp_object_get_name (brush); c && *c; c++)
++    if (*c == '[' || *c == ']' || g_ascii_iscntrl (*c))
++      g_string_append_printf (group, "%%%02X", (guint) (guchar) *c);
++    else
++      g_string_append_c (group, *c);
++
++  if (! group->len)
++    g_string_append (group, "%00");
++
++  return g_string_free (group, FALSE);
++}
++
++static void
++mix_save_later (Gimp *gimp)
++{
++  static gboolean connected = FALSE;
++
++  /*  a change made just before quitting is written too  */
++  if (! connected)
++    {
++      connected = TRUE;
++      g_signal_connect (gimp, "exit", G_CALLBACK (mix_exit), NULL);
++    }
++
 +  if (mix_save_id)
 +    g_source_remove (mix_save_id);
 +
@@ -1678,7 +1721,7 @@ index 6b565f9..2088815 100644
 +{
 +  GimpMybrush *brush;
 +  GKeyFile    *keys;
-+  const gchar *name;
++  gchar       *name;
 +
 +  if (mix_applying || mix_held || ! mix_is_tool_options (options))
 +    return;
@@ -1689,14 +1732,16 @@ index 6b565f9..2088815 100644
 +    return;
 +
 +  keys = mix_memory ();
-+  name = gimp_object_get_name (brush);
++  name = mix_group (brush);
 +
 +  g_key_file_set_double (keys, name, "mix",      options->mix);
 +  g_key_file_set_double (keys, name, "load",     options->load);
 +  g_key_file_set_double (keys, name, "fluidity", options->fluidity);
 +  g_key_file_set_double (keys, name, "wetness",  options->wetness);
 +
-+  mix_save_later ();
++  g_free (name);
++
++  mix_save_later (GIMP_CONTEXT (options)->gimp);
 +}
 +
 +/*  the brush's remembered values, else its factory ones  */
@@ -1705,7 +1750,7 @@ index 6b565f9..2088815 100644
 +             GimpMybrush        *brush)
 +{
 +  GKeyFile    *keys = mix_memory ();
-+  const gchar *name = gimp_object_get_name (brush);
++  gchar       *name = mix_group (brush);
 +  gdouble      mix, load, fluidity, drag;
 +
 +  mix_factory (brush, &mix, &load, &fluidity, &drag);
@@ -1732,6 +1777,8 @@ index 6b565f9..2088815 100644
 +      g_clear_error (&e);
 +    }
 +
++  g_free (name);
++
 +  mix_apply (options, mix, load, fluidity, drag);
 +}
 +
@@ -1757,6 +1804,7 @@ index 6b565f9..2088815 100644
 +{
 +  GimpMybrush *brush;
 +  gdouble      mix, load, fluidity, drag;
++  gchar       *name;
 +
 +  g_return_if_fail (GIMP_IS_MYBRUSH_OPTIONS (options));
 +
@@ -1765,8 +1813,10 @@ index 6b565f9..2088815 100644
 +  if (! brush)
 +    return;
 +
-+  if (g_key_file_remove_group (mix_memory (), gimp_object_get_name (brush), NULL))
-+    mix_save_later ();
++  name = mix_group (brush);
++  if (g_key_file_remove_group (mix_memory (), name, NULL))
++    mix_save_later (GIMP_CONTEXT (options)->gimp);
++  g_free (name);
 +
 +  mix_factory (brush, &mix, &load, &fluidity, &drag);
 +  mix_apply (options, mix, load, fluidity, drag);
@@ -1775,7 +1825,7 @@ index 6b565f9..2088815 100644
  static void
  gimp_mybrush_options_mybrush_changed (GimpContext *context,
                                        GimpMybrush *brush)
-@@ -294,6 +763,13 @@ gimp_mybrush_options_mybrush_changed (GimpContext *context,
+@@ -294,6 +813,13 @@ gimp_mybrush_options_mybrush_changed (GimpContext *context,
                    "posterizenum", gimp_mybrush_get_posterize_num (brush),
                    "eraser",       gimp_mybrush_get_is_eraser (brush),
                    NULL);
@@ -2466,10 +2516,10 @@ index 5ae707b..fde7d4a 100644
  internal_procs_init (GimpPDB *pdb)
 diff --git a/app/tools/chopgimp-spothealtool.c b/app/tools/chopgimp-spothealtool.c
 new file mode 100644
-index 0000000..53892bd
+index 0000000..c5ba74d
 --- /dev/null
 +++ b/app/tools/chopgimp-spothealtool.c
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,521 @@
 +/* GIMP - The GNU Image Manipulation Program
 + * Copyright (C) 1995 Spencer Kimball and Peter Mattis
 + *
@@ -2635,6 +2685,7 @@ index 0000000..53892bd
 +  GArray       *points;        /* GimpVector2, image coordinates */
 +  gdouble       cx, cy;        /* pointer, for the brush outline */
 +  gboolean      show_cursor;
++  gboolean      busy;          /* the fill is running a main loop */
 +} GimpSpotHealTool;
 +
 +typedef struct
@@ -2702,6 +2753,12 @@ index 0000000..53892bd
 +  if (press_type != GIMP_BUTTON_PRESS_NORMAL)
 +    return;
 +
++  /*  the correction of the previous stroke is not finished: it uses the
++   *  points and the selection
++   */
++  if (st->busy)
++    return;
++
 +  drawables = gimp_image_get_selected_drawables (image);
 +
 +  if (g_list_length (drawables) != 1)
@@ -2735,6 +2792,9 @@ index 0000000..53892bd
 +                            GimpDisplay      *display)
 +{
 +  GimpSpotHealTool *st = (GimpSpotHealTool *) tool;
++
++  if (st->busy)
++    return;
 +
 +  st->cx = coords->x;
 +  st->cy = coords->y;
@@ -2854,14 +2914,27 @@ index 0000000..53892bd
 +{
 +  GimpSpotHealTool *st = (GimpSpotHealTool *) tool;
 +
++  /*  the release of a stroke refused during a correction  */
++  if (st->busy || ! gimp_tool_control_is_active (tool->control))
++    return;
++
 +  gimp_tool_control_halt (tool->control);
 +
++  /*  another tool may be chosen while the correction runs  */
++  g_object_ref (st);
++
 +  if (release_type != GIMP_BUTTON_RELEASE_CANCEL && st->points->len)
-+    spot_heal_apply (st, display);
++    {
++      st->busy = TRUE;
++      spot_heal_apply (st, display);
++      st->busy = FALSE;
++    }
 +
 +  gimp_draw_tool_pause (GIMP_DRAW_TOOL (st));
 +  g_array_set_size (st->points, 0);
 +  gimp_draw_tool_resume (GIMP_DRAW_TOOL (st));
++
++  g_object_unref (st);
 +}
 +
 +static gboolean
