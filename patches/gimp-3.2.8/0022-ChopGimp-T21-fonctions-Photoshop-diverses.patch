@@ -17,7 +17,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/display/gimpdisplayshell-close.c |   5 +-
  app/file/file-open.c                 |  37 ++
  app/file/file-save.c                 |  75 +++
- app/gui/chopgimp-autosave.c          | 873 +++++++++++++++++++++++++++
+ app/gui/chopgimp-autosave.c          | 875 +++++++++++++++++++++++++++
  app/gui/chopgimp-autosave.h          |   8 +
  app/gui/chopgimp-timelapse.c         | 162 +++++
  app/gui/chopgimp-timelapse.h         |   6 +
@@ -31,7 +31,7 @@ Anciens patchs : 0077, 0078, 0082, 0083, 0084, 0085, 0088, 0089, 0093, 0136.
  app/widgets/gimpaction-history.h     |   5 +
  app/widgets/gimpaction.c             |   4 +
  libgimp/gimpui.c                     |  41 ++
- 26 files changed, 2738 insertions(+), 236 deletions(-)
+ 26 files changed, 2740 insertions(+), 236 deletions(-)
  create mode 100644 app/core/chopgimp-layer-grow.c
  create mode 100644 app/core/chopgimp-layer-grow.h
  create mode 100644 app/gui/chopgimp-autosave.c
@@ -2040,10 +2040,10 @@ index 239fc91..b2f4b61 100644
      {
 diff --git a/app/gui/chopgimp-autosave.c b/app/gui/chopgimp-autosave.c
 new file mode 100644
-index 0000000..d8381a8
+index 0000000..31b25d3
 --- /dev/null
 +++ b/app/gui/chopgimp-autosave.c
-@@ -0,0 +1,873 @@
+@@ -0,0 +1,875 @@
 +/* ChopGimp — enregistrement automatique et récupération
 + *
 + * This program is free software: you can redistribute it and/or modify
@@ -2082,6 +2082,8 @@ index 0000000..d8381a8
 +#include <fcntl.h>
 +#include <stdlib.h>
 +#include <string.h>
++
++#include <glib.h>      /* defines G_OS_WIN32 */
 +
 +#ifdef G_OS_WIN32
 +#include <io.h>
